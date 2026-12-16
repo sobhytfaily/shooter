@@ -87,6 +87,29 @@ protected:
 	UFUNCTION(NetMulticast, Reliable)
 		void MulticastShotgunFire(const TArray<FVector_NetQuantize>& TraceHitTargets);
 
+	// Server-side fire validation (NET-001). Each accepted shot costs weapon FireDelay * this scale
+	// (<1 tolerates jitter) of "fire time debt"; the debt drains in real time.
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MinFireIntervalScale = 0.8f;
+	// Extra debt (seconds) allowed so packets bunched by jitter are not rejected
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float FireJitterTolerance = 0.1f;
+	float ServerFireDebt = 0.f;
+	// Extra shots allowed in a burst before the fire-rate budget rejects
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float BurstShots = 2.f;
+	// Max pellets accepted in one ServerShotgunFire
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	int32 MaxShotgunPellets = 32;
+	// Server time of the last accepted ServerFire / ServerShotgunFire
+	double LastAcceptedServerFireTime = -1000.0;
+	// Returns true (and records the shot) if the server fire rate allows another shot
+	bool ConsumeServerFireBudget();
+public:
+	// Server state gates shared by ServerFire and the SSR score requests (weapon, ammo, CombatState)
+	bool CanServerAcceptShot(bool bShotgun) const;
+protected:
+
 
 		void TraceUnderCrosshairs(FHitResult& TraceHitResult);
 

@@ -35,7 +35,6 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void OnRep_Owner() override;
 	void SetHudAmmo();
-	virtual void Tick(float DeltaTime) override;
 
 	void ShowPickUpWidget(bool BShowWidget);
 	virtual void Fire(const FVector& HitTarget);
@@ -234,6 +233,8 @@ public:
 	void EnableCustomDepth(bool bEnable);
 	void SetWeaponState(EWeaponState State);
 	void AddAmmo(int32 AmmoToAdd);
+	// Server: send the owning client the authoritative ammo (reconciles a rejected predicted shot)
+	void ResyncOwnerAmmo() { ClientUpdateAmmo(Ammo); }
 	FORCEINLINE USphereComponent* GetAreaSphere() const { return AreaSphere; }
 	FORCEINLINE USkeletalMeshComponent* GetWeaponMesh() const { return WeaponMesh; }
 	FORCEINLINE UWidgetComponent* GetPickUpWidget() const { return PickupWidget; }

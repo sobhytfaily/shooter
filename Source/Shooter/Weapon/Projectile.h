@@ -14,7 +14,6 @@ class SHOOTER_API AProjectile : public AActor
 public:	
 
 	AProjectile();
-	virtual void Tick(float DeltaTime) override;
 	virtual void Destroyed() override;
 
 	//Used with Server side Rewind

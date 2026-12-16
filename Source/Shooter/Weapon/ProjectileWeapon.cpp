@@ -6,6 +6,8 @@
 #include "Shooter/Weapon.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Projectile.h"
+#include "ProjectileBullet.h"
+#include "Shooter/ShooterComponent/LagCompensationComponent.h"
 void AProjectileWeapon::Fire(const FVector& HitTarget)
 {
 	Super::Fire(HitTarget);
@@ -60,9 +62,17 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 							SpawnedProjectile->SourceWeapon = this;
 							SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
 							SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
+
+							// This server bullet deals no damage; the remote shooter will claim its hit via
+							// ProjectileServerScoreRequest. Grant exactly one credit for that claim.
+							AShooterCharacter* ShooterOwner = Cast<AShooterCharacter>(InstigatorPawn);
+							if (Cast<AProjectileBullet>(SpawnedProjectile) && ShooterOwner && ShooterOwner->GetLagCompansationComponent())
+							{
+								ShooterOwner->GetLagCompansationComponent()->GrantProjectileCredit();
+							}
 						}
 					}
-				}	
+				}
 			}
 			else
 			{

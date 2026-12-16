@@ -23,7 +23,7 @@ crosshair data for the HUD, camera FOV zoom.
 ## Per-frame (locally controlled only) — `TickComponent` (:73)
 `TraceUnderCrosshairs` → `HitTarget`; `SetHudCrosshairs` (spread = velocity + in-air − aim + shooting factors);
 `InterpFov` (camera zoom; TPS any weapon, FPS sniper only); `UpdateGrenadeTrajectory` (debug-line arc while
-holding grenade); `ReloadEmptyWeapon` (auto-reload).
+holding grenade). Auto-reload (`ReloadEmptyWeapon`, owner only) is event-driven, not per-tick: `FireTimerFinished`, `EquipPrimaryWeapon`, `OnRep_EuippedWeapon`, `FinishSwapWeapons`, `FinishSwap`, `ThrowGernadeFinish`, `OnRep_CarriedAmmo`, `PickUpAmmo`, and `Fire()` when the weapon is empty (fallback). `ReloadEmptyWeapon` itself returns unless locally controlled.
 
 ## Fire pipeline
 
@@ -88,4 +88,4 @@ Unused: `TrajectorySpline`, `TrajectoryMeshes`, `TrajectoryMesh/Material`, `Land
 
 ## Open issues
 BUG-005 (inverted `Controller ?` ternary → HUD not updated), BUG-028 (double hit marker), BUG-030 (null derefs),
-BUG-032 (two walk-speed sources), NET-001 (server trusts fire RPCs), NET-006 (reliable multicasts), PERF-005.
+BUG-032 (two walk-speed sources), NET-001 (fire RPCs validated server-side (T-0008): UCombatComponent::CanServerAcceptShot (weapon/ammo/CombatState, shared with SSR score requests), leaky-bucket fire budget with BurstShots, host exempt, shotgun pellet cap, rejected remote shots resync ammo via AWeapon::ResyncOwnerAmmo), NET-006 (reliable multicasts), PERF-005.

@@ -2,6 +2,7 @@
 
 #include "LagCompensationComponent.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Components/BoxComponent.h"
 #include "Shooter/Weapon.h"
 #include "Shooter/Shooter.h"
@@ -18,6 +19,11 @@ ULagCompensationComponent::ULagCompensationComponent()
 void ULagCompensationComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	// Frame history is only recorded and used on the server.
+	if (GetOwner() == nullptr || !GetOwner()->HasAuthority())
+	{
+		SetComponentTickEnabled(false);
+	}
 
 }
 
@@ -102,8 +108,81 @@ FServerSideRewindResult ULagCompensationComponent::ProjectileServerSideRewind(AS
 	return ProjectileConfirmHit(FrameToCheck, HitCharacter, TraceStart, IntialVelocity, HitTime);
 }
 
+bool ULagCompensationComponent::IsValidHitCharacter(const AShooterCharacter* HitCharacter) const
+{
+	return HitCharacter != nullptr && HitCharacter != Character && !HitCharacter->IsElimed();
+}
+
+bool ULagCompensationComponent::ValidateScoreRequest(const FVector& TraceStart, float HitTime, float MaxStartDistance, bool bProjectile, bool bShotgun)
+{
+	Character = Character == nullptr ? Cast<AShooterCharacter>(GetOwner()) : Character;
+	if (Character == nullptr || GetWorld() == nullptr) return false;
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (HitTime < Now - MaxRecordTime || HitTime > Now + MaxHitTimeFuture) return false;
+	if (FVector::DistSquared(TraceStart, Character->GetActorLocation()) > FMath::Square(MaxStartDistance)) return false;
+
+	if (bProjectile)
+	{
+		// Projectile hits arrive after flight time: each accepted ServerFire granted one credit
+		return ConsumeProjectileCredit();
+	}
+
+	// Hitscan / shotgun: same gates as ServerFire (the honest client sends this RPC before ServerFire)
+	UCombatComponent* Combat = Character->GetCombatComponent();
+	AWeapon* Weapon = Character->GetEqiuppedWeapon();
+	if (Combat == nullptr || Weapon == nullptr || !Combat->CanServerAcceptShot(bShotgun)) return false;
+
+	// The listen-server host's own pawn is the authority; never rate-limit it
+	if (Character->IsLocallyControlled()) return true;
+
+	// Every score request must be followed by a real ServerFire, which spends server ammo.
+	// Reject clients that send hits without firing (would otherwise never run out of ammo).
+	if (UnmatchedScoreRequests > FMath::CeilToInt(BurstShots)) return false;
+
+	// Leaky-bucket rate limit with a burst allowance so honest jittered/bunched requests still pass
+	const float Cost = Weapon->FireDelay * MinRequestIntervalScale;
+	const float Elapsed = static_cast<float>(FMath::Max(Now - LastScoreRequestTime, 0.0));
+	const float NewDebt = FMath::Max(ScoreRequestDebt - Elapsed, 0.f) + Cost;
+	if (NewDebt > Cost + FMath::Max(RequestJitterTolerance, BurstShots * Cost)) return false;
+	ScoreRequestDebt = NewDebt;
+	LastScoreRequestTime = Now;
+	++UnmatchedScoreRequests;
+	return true;
+}
+
+void ULagCompensationComponent::NoteServerShot()
+{
+	UnmatchedScoreRequests = FMath::Max(UnmatchedScoreRequests - 1, 0);
+}
+
+void ULagCompensationComponent::GrantProjectileCredit()
+{
+	if (GetWorld() == nullptr) return;
+	const double Now = GetWorld()->GetTimeSeconds();
+	while (ProjectileCredits.Num() > 0 && (ProjectileCredits[0] < Now - MaxRecordTime || ProjectileCredits.Num() >= MaxProjectileCredits))
+	{
+		ProjectileCredits.RemoveAt(0);
+	}
+	ProjectileCredits.Add(Now);
+}
+
+bool ULagCompensationComponent::ConsumeProjectileCredit()
+{
+	if (GetWorld() == nullptr) return false;
+	const double Now = GetWorld()->GetTimeSeconds();
+	while (ProjectileCredits.Num() > 0 && ProjectileCredits[0] < Now - MaxRecordTime)
+	{
+		ProjectileCredits.RemoveAt(0);
+	}
+	if (ProjectileCredits.Num() == 0) return false;
+	ProjectileCredits.RemoveAt(0);
+	return true;
+}
+
 void ULagCompensationComponent::ProjectileServerScoreRequest_Implementation(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize100& IntialVelocity, float HitTime)
 {
+	if (!IsValidHitCharacter(HitCharacter) || !ValidateScoreRequest(TraceStart, HitTime, MaxProjectileTraceStartDistance, true, false)) return;
 	FServerSideRewindResult Confirm = ProjectileServerSideRewind(HitCharacter, TraceStart, IntialVelocity, HitTime);
 
 	if (Character && HitCharacter && Confirm.bHitConfirmed && Character->GetEqiuppedWeapon())
@@ -195,6 +274,7 @@ FFramePackage ULagCompensationComponent::GetFrameToCheck(AShooterCharacter* HitC
 
 void ULagCompensationComponent::ServerScoreRequest_Implementation(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize& HitLocation, float HitTime)
 {
+	if (!IsValidHitCharacter(HitCharacter) || !ValidateScoreRequest(TraceStart, HitTime, MaxTraceStartDistance, false, false)) return;
 	FServerSideRewindResult Confirm = ServerSideRewind(HitCharacter, TraceStart, HitLocation, HitTime);
 
 	if (Character && HitCharacter && Character->GetEqiuppedWeapon() && Confirm.bHitConfirmed)
@@ -216,9 +296,19 @@ void ULagCompensationComponent::ShotgunServerScoreRequest_Implementation(const T
 	AWeapon* ShooterWeapon = Character ? Character->GetEqiuppedWeapon() : nullptr;
 	if (Character == nullptr || ShooterWeapon == nullptr) return;
 
-	FShotgunServerSideRewindResult Confirm = ShotgunServerSideRewind(HitCharacters, TraceStart, HitLocations, HitTime);
+	if (HitLocations.Num() == 0 || HitLocations.Num() > MaxShotgunScoreEntries || HitCharacters.Num() > MaxShotgunScoreEntries) return;
+	// Drop null / self / eliminated targets (an honest client can still pellet a corpse); keep the rest
+	TArray<AShooterCharacter*> ValidHitCharacters;
+	for (AShooterCharacter* HitCharacter : HitCharacters)
+	{
+		if (IsValidHitCharacter(HitCharacter)) ValidHitCharacters.AddUnique(HitCharacter);
+	}
+	if (ValidHitCharacters.Num() == 0) return;
+	if (!ValidateScoreRequest(TraceStart, HitTime, MaxTraceStartDistance, false, true)) return;
 
-	for (auto& HitCharacter : HitCharacters)
+	FShotgunServerSideRewindResult Confirm = ShotgunServerSideRewind(ValidHitCharacters, TraceStart, HitLocations, HitTime);
+
+	for (auto& HitCharacter : ValidHitCharacters)
 	{
 		if (HitCharacter == nullptr) continue;
 
@@ -369,7 +459,7 @@ FServerSideRewindResult ULagCompensationComponent::ConfirmHit(const FFramePackag
 			TraceEnd,
 			ECC_HitBox
 		);
-		UE_LOG(LogTemp, Warning, TEXT("got in function"));
+		UE_LOG(LogTemp, Verbose, TEXT("got in function"));
 
 		if (ConfirmHitResult.bBlockingHit)//Head hit return early 
 		{
@@ -396,7 +486,7 @@ FServerSideRewindResult ULagCompensationComponent::ConfirmHit(const FFramePackag
 					HitBoxPair.Value->SetCollisionResponseToChannel(ECC_HitBox, ECollisionResponse::ECR_Block);
 				}
 			}
-			UE_LOG(LogTemp, Warning, TEXT("got in function"));
+			UE_LOG(LogTemp, Verbose, TEXT("got in function"));
 
 			World->LineTraceSingleByChannel(
 				ConfirmHitResult,

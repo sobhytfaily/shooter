@@ -81,6 +81,7 @@ void AShooterHud::ElimAnnouncementTimerFinished(UElimAnnouncement* MsgToRemove)
 	if (MsgToRemove)
 	{
 		MsgToRemove->RemoveFromParent();
+		ElimMessages.Remove(MsgToRemove);
 	}
 }
 void AShooterHud::DrawCrosshair(UTexture2D* Texture, FVector2D ViewportCenter, FVector2D Spread, FLinearColor CrosshairColor)

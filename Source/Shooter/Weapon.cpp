@@ -18,7 +18,7 @@
 AWeapon::AWeapon()
 {
  	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
-	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
 	SetReplicateMovement(true);
 
@@ -109,12 +109,6 @@ void AWeapon::ScheduleRespawn()
 
 
 
-void AWeapon::Tick(float DeltaTime)
-{
-	Super::Tick(DeltaTime);
-
-}
-
 void AWeapon::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
 	AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(OtherActor);
@@ -144,7 +138,7 @@ void AWeapon::SpendRound()
 	// Guard clause: prevent spending ammo if magazine is empty
 	if (Ammo <= 0)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Cannot spend round - Weapon %s has no ammo!"), *GetName());
+		UE_LOG(LogTemp, Verbose, TEXT("Cannot spend round - Weapon %s has no ammo!"), *GetName());
 		return;
 	}
 
@@ -163,7 +157,7 @@ void AWeapon::SpendRound()
 	// Log and notify if weapon is now empty after firing
 	if (IsEmpty())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Weapon %s magazine is now empty - reload needed!"), *GetName());
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s magazine is now empty - reload needed!"), *GetName());
 		// Note: Reload logic should be handled by CombatComponent based on reserve ammo availability
 	}
 }
@@ -190,7 +184,7 @@ void AWeapon::AddAmmo(int32 AmmoToAdd)
 	// Handle empty-to-full transition (weapon went from empty to having ammo)
 	if (bWasEmpty && Ammo > 0)
 	{
-		UE_LOG(LogTemp, Log, TEXT("Weapon %s received ammo - now has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s received ammo - now has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
 
 		// Trigger reload logic on server if weapon had no ammo but now has some
 		if (HasAuthority())
@@ -205,18 +199,18 @@ void AWeapon::AddAmmo(int32 AmmoToAdd)
 				{
 					// Signal that weapon has ammo available for firing
 					// Actual reload trigger should be handled by CombatComponent
-					UE_LOG(LogTemp, Log, TEXT("Notifying CombatComponent that %s has ammo available"), *GetName());
+					UE_LOG(LogTemp, Verbose, TEXT("Notifying CombatComponent that %s has ammo available"), *GetName());
 				}
 			}
 		}
 	}
 	else if (IsFull())
 	{
-		UE_LOG(LogTemp, Log, TEXT("Weapon %s is now full with %d/%d rounds"), *GetName(), Ammo, MagCapacity);
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s is now full with %d/%d rounds"), *GetName(), Ammo, MagCapacity);
 	}
 	else if (Ammo > 0 && Ammo < MagCapacity)
 	{
-		UE_LOG(LogTemp, Log, TEXT("Weapon %s has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
 	}
 }
 void AWeapon::ClientAddAmmo_Implementation(int32 AmmoToAdd)
@@ -237,7 +231,7 @@ void AWeapon::ClientAddAmmo_Implementation(int32 AmmoToAdd)
 		// If weapon was empty and now has ammo, notify combat component
 		if (bWasEmpty && Ammo > 0)
 		{
-			UE_LOG(LogTemp, Log, TEXT("Client: Weapon %s now has ammo after being empty"), *GetName());
+			UE_LOG(LogTemp, Verbose, TEXT("Client: Weapon %s now has ammo after being empty"), *GetName());
 			// Combat component can trigger reload based on this state change
 		}
 
@@ -360,7 +354,7 @@ void AWeapon::SetWeaponState(EWeaponState State)
 		// Log state change information
 		const FString OldState = StaticEnum<EWeaponState>()->GetValueAsString(WeaponState);
 		const FString NewState = StaticEnum<EWeaponState>()->GetValueAsString(State);
-		UE_LOG(LogTemp, Log, TEXT("Weapon %s state changing from %s to %s (Ammo: %d/%d)"), 
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s state changing from %s to %s (Ammo: %d/%d)"), 
 			*GetName(), *OldState, *NewState, Ammo, MagCapacity);
 	}
 
@@ -421,12 +415,12 @@ void AWeapon::OnRep_Ammo()
 			if (IsEmpty())
 			{
 				// Could add additional logic here for empty state (e.g., disable firing, play sound)
-				UE_LOG(LogTemp, Warning, TEXT("Weapon %s is now empty"), *GetName());
+				UE_LOG(LogTemp, Verbose, TEXT("Weapon %s is now empty"), *GetName());
 			}
 			// Notify if weapon is full
 			else if (IsFull())
 			{
-				UE_LOG(LogTemp, Log, TEXT("Weapon %s is now full"), *GetName());
+				UE_LOG(LogTemp, Verbose, TEXT("Weapon %s is now full"), *GetName());
 			}
 		}
 	}
@@ -518,19 +512,19 @@ void AWeapon::OnWeaponEquipped()
 		if (Ammo > 0)
 		{
 			// Weapon has ammo - can proceed with normal firing
-			UE_LOG(LogTemp, Log, TEXT("Equipped weapon %s with ammo (%d/%d)"), *GetName(), Ammo, MagCapacity);
+			UE_LOG(LogTemp, Verbose, TEXT("Equipped weapon %s with ammo (%d/%d)"), *GetName(), Ammo, MagCapacity);
 		}
 		else
 		{
 			// Weapon has no ammo - inform player and potentially trigger reload
-			UE_LOG(LogTemp, Warning, TEXT("Equipped weapon %s but it has no ammo - please reload"), *GetName());
+			UE_LOG(LogTemp, Verbose, TEXT("Equipped weapon %s but it has no ammo - please reload"), *GetName());
 			// Note: Actual reload logic should be handled by CombatComponent based on available reserve ammo
 		}
 
 		// Log additional state for full magazine
 		if (IsFull())
 		{
-			UE_LOG(LogTemp, Log, TEXT("Equipped weapon %s with full magazine"), *GetName());
+			UE_LOG(LogTemp, Verbose, TEXT("Equipped weapon %s with full magazine"), *GetName());
 		}
 
 		if (bWantsServerSideRewind)

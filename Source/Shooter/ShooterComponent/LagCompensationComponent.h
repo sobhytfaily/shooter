@@ -127,6 +127,9 @@ public:
 		float HitTime
 		);
 
+	void GrantProjectileCredit();
+	// Called for every accepted ServerFire/ServerShotgunFire: pairs real shots with hitscan/shotgun score requests
+	void NoteServerShot();
 	FShotgunServerSideRewindResult ShotgunServerSideRewind(
 		const TArray<AShooterCharacter*>& HitCharacters,
 		const FVector_NetQuantize& TraceStart,
@@ -183,6 +186,43 @@ private:
 
 	UPROPERTY(EditAnywhere)
 	float MaxRecordTime = 4.f;
+
+	// --- Server-side score request validation (NET-002) ---
+	// Max seconds a claimed HitTime may be ahead of server time
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MaxHitTimeFuture = 0.2f;
+	// Max distance (uu) between claimed TraceStart and the shooter's current location (hitscan / shotgun)
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MaxTraceStartDistance = 400.f;
+	// Same for projectiles; larger because the shooter keeps moving while the projectile flies
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MaxProjectileTraceStartDistance = 2500.f;
+	// Each accepted request costs weapon FireDelay * this scale of rate "debt" (debt drains in real time)
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MinRequestIntervalScale = 0.8f;
+	// Extra debt (seconds) allowed so requests bunched by jitter are not rejected
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float RequestJitterTolerance = 0.25f;
+	// Max entries accepted in shotgun HitCharacters / HitLocations
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	int32 MaxShotgunScoreEntries = 32;
+
+	float ScoreRequestDebt = 0.f;
+	double LastScoreRequestTime = -1000.0;
+
+	bool IsValidHitCharacter(const AShooterCharacter* HitCharacter) const;
+	// Validates HitTime / TraceStart / rate and records the request if accepted
+	bool ValidateScoreRequest(const FVector& TraceStart, float HitTime, float MaxStartDistance, bool bProjectile, bool bShotgun);
+	bool ConsumeProjectileCredit();
+	// One credit per accepted projectile-weapon ServerFire; spent by ProjectileServerScoreRequest
+	TArray<double> ProjectileCredits;
+	// Extra requests (in shots) allowed in a burst before the rate limit rejects
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float BurstShots = 2.f;
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	int32 MaxProjectileCredits = 16;
+	// Hitscan/shotgun score requests not yet matched by a real ServerFire (honest clients go 0 -> 1 -> 0)
+	int32 UnmatchedScoreRequests = 0;
 
 public:
 

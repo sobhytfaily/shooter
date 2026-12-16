@@ -18,6 +18,7 @@
 #include "Sound/SoundCue.h"
 #include "Shooter/Weapon/Projectile.h"
 #include "Shooter/Weapon/Shotgun.h"
+#include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "Components/SplineComponent.h"
 #include "Components/SplineMeshComponent.h"
 #include "Components/DecalComponent.h"
@@ -83,9 +84,6 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 
 		// Update grenade trajectory while aiming
 		UpdateGrenadeTrajectory();
-
-		// Only the locally-controlled player should trigger auto-reload
-		ReloadEmptyWeapon();
 	}
 }
 
@@ -154,7 +152,7 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 }
 void UCombatComponent::InterpFov(float DeltaTime)
 {
-	if (EquippedWeapon == nullptr) return;
+	if (EquippedWeapon == nullptr || Character == nullptr) return;
 	if (bAiming)
 	{
 		if (!Character->inFirst)
@@ -225,6 +223,7 @@ void UCombatComponent::OnRep_EuippedWeapon()
 		Character->bUseControllerRotationYaw = true;
 		PlayEquipedWeaponSound(EquippedWeapon);
 		EquippedWeapon->SetHudAmmo();
+		if (Character->IsLocallyControlled()) ReloadEmptyWeapon();
 	}
 }
 void UCombatComponent::OnRep_SecondaryWeapon()
@@ -249,7 +248,12 @@ void UCombatComponent::OnRep_SecondaryWeapon()
 }
 void UCombatComponent::Fire()
 {
-	
+	// Pressing fire on an empty weapon starts a reload (fallback for any missed auto-reload trigger)
+	if (EquippedWeapon && EquippedWeapon->IsEmpty())
+	{
+		ReloadEmptyWeapon();
+		return;
+	}
 	if(CanFire())
 	{
 		bCanFire = false;
@@ -398,8 +402,42 @@ void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 	
 
 }
+bool UCombatComponent::CanServerAcceptShot(bool bShotgun) const
+{
+	if (EquippedWeapon == nullptr || EquippedWeapon->IsEmpty()) return false;
+	if (CombatState == ECombatState::ECS_Unoccupied) return true;
+	return bShotgun && CombatState == ECombatState::ECS_Reloading;
+}
+bool UCombatComponent::ConsumeServerFireBudget()
+{
+	if (EquippedWeapon == nullptr || GetWorld() == nullptr) return false;
+	// The listen-server host's own pawn is the authority; never rate-limit it
+	if (Character && Character->IsLocallyControlled()) return true;
+	const double Now = GetWorld()->GetTimeSeconds();
+	const float Cost = EquippedWeapon->FireDelay * MinFireIntervalScale;
+	// Drain the debt by the real time since the last accepted shot, then add this shot's cost
+	const float Elapsed = static_cast<float>(FMath::Max(Now - LastAcceptedServerFireTime, 0.0));
+	const float NewDebt = FMath::Max(ServerFireDebt - Elapsed, 0.f) + Cost;
+	if (NewDebt > Cost + FMath::Max(FireJitterTolerance, BurstShots * Cost)) return false;
+	ServerFireDebt = NewDebt;
+	LastAcceptedServerFireTime = Now;
+	return true;
+}
 void UCombatComponent::ServerFire_Implementation(const FVector_NetQuantize& TraceHitTarget, float FireDelay)
 {
+	// NET-001: validate against server state; ignore the client-supplied FireDelay
+	if (!CanServerAcceptShot(false) || !ConsumeServerFireBudget())
+	{
+		// Reconcile the client's predicted (now rejected) round
+		if (EquippedWeapon && Character && !Character->IsLocallyControlled()) EquippedWeapon->ResyncOwnerAmmo();
+		return;
+	}
+	// Match this real shot against an earlier hitscan score request (prevents score-only "infinite magazine").
+	// Projectile credits are granted in AProjectileWeapon::Fire, only for server-spawned rewind bullets.
+	if (Character && Character->GetLagCompansationComponent())
+	{
+		Character->GetLagCompansationComponent()->NoteServerShot();
+	}
 	MulticastFire(TraceHitTarget);
 }
 void UCombatComponent::MulticastFire_Implementation(const FVector_NetQuantize& TraceHitTarget)
@@ -409,6 +447,17 @@ void UCombatComponent::MulticastFire_Implementation(const FVector_NetQuantize& T
 }
 void UCombatComponent::ServerShotgunFire_Implementation(const TArray<FVector_NetQuantize>& TraceHitTargets, float FireDelay)
 {
+	// NET-001: validate against server state; ignore the client-supplied FireDelay
+	if (!CanServerAcceptShot(true) || TraceHitTargets.Num() == 0 || TraceHitTargets.Num() > MaxShotgunPellets || !ConsumeServerFireBudget())
+	{
+		// Reconcile the client's predicted (now rejected) round
+		if (EquippedWeapon && Character && !Character->IsLocallyControlled()) EquippedWeapon->ResyncOwnerAmmo();
+		return;
+	}
+	if (Character && Character->GetLagCompansationComponent())
+	{
+		Character->GetLagCompansationComponent()->NoteServerShot();
+	}
 	MulticastShotgunFire(TraceHitTargets);
 }
 void UCombatComponent::MulticastShotgunFire_Implementation(const TArray<FVector_NetQuantize>& TraceHitTargets)
@@ -422,10 +471,6 @@ void UCombatComponent::LocalFire(const FVector_NetQuantize& TraceHitTarget)
 	if (Character && CombatState == ECombatState::ECS_Unoccupied)
 	{
 		Character->PlayFireMontage(bAiming);
-		if (EquippedWeapon->GetWeaponType() == EWeaponType::EWT_AssualtRifle && HUDPackage.CrosshairColor == FColor::Red)
-		{
-			Character->ShowHitMarker();
-		}
 		EquippedWeapon->Fire(TraceHitTarget);
 	}
 }
@@ -564,9 +609,8 @@ void UCombatComponent::EquipPrimaryWeapon(AWeapon* WeaponToEquip)
 	EquippedWeapon->SetHudAmmo();
 	UpdateCarriedAmmo();
 	PlayEquipedWeaponSound(EquippedWeapon);
-	// Note: do NOT call ReloadEmptyWeapon() here.
-	// TickComponent already calls it every frame. Calling it during equip
-	// races with the tick and causes a double ServerReload → infinite reload loop.
+	// Auto-reload an empty weapon (owner only). Reload() is guarded by CombatState / bLocallyReloading.
+	if (Character->IsLocallyControlled()) ReloadEmptyWeapon();
 	EquippedWeapon->EnableCustomDepth(false);
 }
 void UCombatComponent::EquipSecondayWeapon(AWeapon* WeaponToEquip)
@@ -599,7 +643,8 @@ void UCombatComponent::OnRep_Aiming()
 }
 void UCombatComponent::ReloadEmptyWeapon()
 {
-
+	// Event-driven auto-reload (PERF-005); only the owning player starts reloads
+	if (Character == nullptr || !Character->IsLocallyControlled()) return;
 	if (EquippedWeapon && EquippedWeapon->IsEmpty())
 	{
 		Reload();
@@ -621,7 +666,8 @@ void UCombatComponent::UpdateCarriedAmmo()
 		CarriedAmmo = CarriedAmmoMap[EquippedWeapon->GetWeaponType()];
 	}
 
-	Controller = Controller  == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	if (Character == nullptr) return;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
 		Controller->SetHudCarriedAmmo(CarriedAmmo);
@@ -758,7 +804,8 @@ void UCombatComponent::ServerThrowGernade_Implementation()
 }
 void UCombatComponent::UpdateHudGerandes()
 {
-	Controller = Controller ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	if (Character == nullptr) return;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
 		Controller->SetHudGernades(Gerandes);
@@ -767,7 +814,8 @@ void UCombatComponent::UpdateHudGerandes()
 
 void UCombatComponent::UpdateHudSmokeGerandes()
 {
-	Controller = Controller ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	if (Character == nullptr) return;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
 		Controller->SetHudSmokeGernades(SmokeGerandes);
@@ -839,7 +887,7 @@ void UCombatComponent::UpdateShotgunAmmoValues()
 		CarriedAmmoMap[EquippedWeapon->GetWeaponType()] -= 1;
 		CarriedAmmo = CarriedAmmoMap[EquippedWeapon->GetWeaponType()];
 	}
-	Controller = Controller ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
 		Controller->SetHudCarriedAmmo(CarriedAmmo);
@@ -900,6 +948,7 @@ void UCombatComponent::FinishSwap()
 	{
 		Character->bFinishedSwaping = true;
 	}
+	ReloadEmptyWeapon(); // swapped to an empty weapon: state is Unoccupied now, so Reload() can run
 }
 void UCombatComponent::FinishSwapWeapons()
 {
@@ -921,6 +970,7 @@ void UCombatComponent::FinishSwapWeapons()
 		EquippedWeapon->SetHudAmmo();
 		UpdateCarriedAmmo();
 		PlayEquipedWeaponSound(EquippedWeapon);
+		if (Character && Character->IsLocallyControlled()) ReloadEmptyWeapon();
 	}
 
 	if (SecondaryWeapon)
@@ -946,6 +996,7 @@ void UCombatComponent::ThrowGernadeFinish()
 	CombatState = ECombatState::ECS_Unoccupied;
 	AttachActorToRightHand(EquippedWeapon);
 	bThrowingSmokeGernade = false;  // Reset flag
+	ReloadEmptyWeapon(); // e.g. the throw interrupted a reload of an empty weapon
 }
 void UCombatComponent::LunchGernade()
 {
@@ -1085,6 +1136,7 @@ bool UCombatComponent::CanFire()
 }
 void UCombatComponent::OnRep_CarriedAmmo()
 {
+	if (Character == nullptr) return;
 	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
@@ -1098,6 +1150,10 @@ void UCombatComponent::OnRep_CarriedAmmo()
 	if (bJumpToShotgunEnd)
 	{
 		JumpToShotgunEnd();
+	}
+	else if (Character->IsLocallyControlled())
+	{
+		ReloadEmptyWeapon();
 	}
 }
 void UCombatComponent::IntializeCarriedAmmo()

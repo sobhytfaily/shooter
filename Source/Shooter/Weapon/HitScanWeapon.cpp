@@ -60,7 +60,7 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 				PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(InstigatorController) : PlayerController;
 				if (PlayerCharacter && PlayerController && PlayerCharacter->GetLagCompansationComponent())
 				{
-					UE_LOG(LogTemp, Warning, TEXT("Hit Rewing"));
+					UE_LOG(LogTemp, Verbose, TEXT("Hit Rewing"));
 					PlayerCharacter->GetLagCompansationComponent()->ServerScoreRequest(
 						ShooterCharacter,
 						Start,
