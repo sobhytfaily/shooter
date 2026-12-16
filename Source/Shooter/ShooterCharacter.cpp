@@ -27,6 +27,7 @@
 #include "Particles/ParticleSystemComponent.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "OverheadWidget.h"
+#include "Misc/ScopeExit.h"
 
 AShooterCharacter::AShooterCharacter()
 {
@@ -210,6 +211,12 @@ void AShooterCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// One-time read (not gated on IsLocallyControlled: the controller may not be possessed yet on clients)
+	RefreshMouseSensitivity();
+	// Invalidate change-driven visibility cache (PERF-002)
+	LastCameraVisibilityMode = 255;
+	bExtraSkelCompsCached = false;
+
 	// Initialize walk speed to correct value on spawn
 	if (GetCharacterMovement())
 	{
@@ -326,9 +333,9 @@ void AShooterCharacter::Tick(float DeltaTime)
 		Combat->EquippedWeapon->ShowPickUpWidget(false);
 		Combat->UpdateCarriedAmmo();
 		Combat->UpdateHudGerandes();
+		UpdateHudAmmo(); // controller may not have been valid when the weapon first pushed its ammo
 		IntializedHud = true;
 	}
-	UpdateHudAmmo();
 	// Handle health regeneration
 	RegenerateHealth(DeltaTime);
 
@@ -566,11 +573,7 @@ void AShooterCharacter::MoveRight(float Value)
 }
 void AShooterCharacter::Turn(float Value)
 {
-	float Sensitivity = 1.0f;
-	if (GConfig)
-	{
-		GConfig->GetFloat(TEXT("Shooter.Settings"), TEXT("MouseSensitivity"), Sensitivity, GGameUserSettingsIni);
-	}
+	float Sensitivity = CachedMouseSensitivity;
 	// Reduce look speed when scoped in with sniper on controller
 	if (Combat && Combat->EquippedWeapon &&
 		Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle &&
@@ -580,13 +583,18 @@ void AShooterCharacter::Turn(float Value)
 	}
 	AddControllerYawInput(Value * Sensitivity);
 }
-void AShooterCharacter::LookUp(float Value)
+void AShooterCharacter::RefreshMouseSensitivity()
 {
 	float Sensitivity = 1.0f;
 	if (GConfig)
 	{
 		GConfig->GetFloat(TEXT("Shooter.Settings"), TEXT("MouseSensitivity"), Sensitivity, GGameUserSettingsIni);
 	}
+	CachedMouseSensitivity = Sensitivity;
+}
+void AShooterCharacter::LookUp(float Value)
+{
+	float Sensitivity = CachedMouseSensitivity;
 	// Reduce look speed when scoped in with sniper on controller
 	if (Combat && Combat->EquippedWeapon &&
 		Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle &&
@@ -827,17 +835,17 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 	if (bElimed || GameMode == nullptr) return;
 
 	// Debug: Log damage received
-	UE_LOG(LogTemp, Warning, TEXT("RecieveDamage called: Damage=%f, Health Before=%f"), Damage, Health);
+	UE_LOG(LogTemp, Verbose, TEXT("RecieveDamage called: Damage=%f, Health Before=%f"), Damage, Health);
 
 	Damage = GameMode->CalculateDamage(InstigatorController, Controller ,Damage);
 
 	// Debug: Log calculated damage
-	UE_LOG(LogTemp, Warning, TEXT("Calculated Damage=%f"), Damage);
+	UE_LOG(LogTemp, Verbose, TEXT("Calculated Damage=%f"), Damage);
 
 	Health = FMath::Clamp(Health - Damage, 0.f, MaxHealth);
 
 	// Debug: Log health after
-	UE_LOG(LogTemp, Warning, TEXT("Health After=%f"), Health);
+	UE_LOG(LogTemp, Verbose, TEXT("Health After=%f"), Health);
 
 	// Reset regeneration timer when taking damage
 	TimeSinceLastDamage = 0.f;
@@ -891,7 +899,7 @@ void AShooterCharacter::Landed(const FHitResult& Hit)
 	const float Alpha = FMath::Clamp((FallHeight - FallDamageMinHeight) / Range, 0.f, 1.f);
 	const float Damage = Alpha * MaxHealth;
 
-	UE_LOG(LogTemp, Warning, TEXT("[FallDamage] FallSpeed=%.1f FallHeight=%.1f Damage=%.1f"),
+	UE_LOG(LogTemp, Verbose, TEXT("[FallDamage] FallSpeed=%.1f FallHeight=%.1f Damage=%.1f"),
 		FallSpeed, FallHeight, Damage);
 
 	// nullptr InstigatorController = no kill credit to anyone. DamageCauser = self (environmental).
@@ -946,6 +954,19 @@ void AShooterCharacter::TurnInPlace(float DeltaTime)
 		TurningInPlace = ETurningInPlace::ETIP_Left;
 	}
 }
+uint8 AShooterCharacter::ComputeVisibilityBits() const
+{
+	uint8 Bits = 0;
+	const AWeapon* Equipped = Combat ? Combat->EquippedWeapon : nullptr;
+	const AWeapon* Secondary = Combat ? Combat->SecondaryWeapon : nullptr;
+	if (Equipped && Equipped->GetWeaponMesh() && Equipped->GetWeaponMesh()->bOwnerNoSee) Bits |= 1 << 0;
+	if (Secondary && Secondary->GetWeaponMesh() && Secondary->GetWeaponMesh()->bOwnerNoSee) Bits |= 1 << 1;
+	if (GetMesh() && GetMesh()->bOwnerNoSee) Bits |= 1 << 2;
+	if (GetMesh() && GetMesh()->IsVisible()) Bits |= 1 << 3;
+	if (MaskMesh && MaskMesh->IsVisible()) Bits |= 1 << 4;
+	return Bits;
+}
+
 void AShooterCharacter::HideCameraWhenCharacterClose()
 {
 	if (!IsLocallyControlled()) return;
@@ -954,16 +975,55 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 	// Treat that whole transition as third person so head/legs reappear instantly.
 	const bool bExitingFirstPerson = inFirst && Changefov;
 
+	// Cache the Blueprint-added skeletal mesh components once
+	if (!bExtraSkelCompsCached)
+	{
+		TArray<USkeletalMeshComponent*> SkelComps;
+		GetComponents<USkeletalMeshComponent>(SkelComps);
+		ExtraSkelComps.Reset();
+		for (USkeletalMeshComponent* SkelComp : SkelComps)
+		{
+			if (SkelComp != GetMesh())
+			{
+				ExtraSkelComps.Add(SkelComp);
+			}
+		}
+		bExtraSkelCompsCached = true;
+	}
+
+	// Compute the visibility state; bail out if it matches what was last applied
+	// While scoped with a sniper, the scope widget covers the whole screen.
+	// Hide weapon + arms/body from the owner so nothing pokes into the lens
+	// when pitching down. Other players still see them normally (bOwnerNoSee
+	// only hides from the local owner).
+	const bool bScopedSniper =
+		Combat && Combat->bAiming && Combat->EquippedWeapon
+		&& Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle;
+	const bool bTPClose = !bExitingFirstPerson && !inFirst && FollowCamera
+		&& (FollowCamera->GetComponentLocation() - GetActorLocation()).Size() < CameraThreshold;
+	// 0 = FPS, 1 = FPS scoped sniper, 2 = exiting FPS, 3 = TPS close, 4 = TPS far
+	uint8 VisibilityMode = 4;
+	if (bExitingFirstPerson) VisibilityMode = 2;
+	else if (inFirst) VisibilityMode = bScopedSniper ? 1 : 0;
+	else if (bTPClose) VisibilityMode = 3;
+
+	AWeapon* CurEquipped = Combat ? Combat->EquippedWeapon : nullptr;
+	AWeapon* CurSecondary = Combat ? Combat->SecondaryWeapon : nullptr;
+	if (VisibilityMode == LastCameraVisibilityMode
+		&& CurEquipped == LastVisibilityEquippedWeapon
+		&& CurSecondary == LastVisibilitySecondaryWeapon
+		&& ComputeVisibilityBits() == LastAppliedVisBits)
+	{
+		return;
+	}
+	LastCameraVisibilityMode = VisibilityMode;
+	LastVisibilityEquippedWeapon = CurEquipped;
+	LastVisibilitySecondaryWeapon = CurSecondary;
+	ON_SCOPE_EXIT { LastAppliedVisBits = ComputeVisibilityBits(); };
+
 	// In first-person mode, always show weapon, hide mask
 	if (inFirst && !bExitingFirstPerson)
 	{
-		// While scoped with a sniper, the scope widget covers the whole screen.
-		// Hide weapon + arms/body from the owner so nothing pokes into the lens
-		// when pitching down. Other players still see them normally (bOwnerNoSee
-		// only hides from the local owner).
-		const bool bScopedSniper =
-			Combat && Combat->bAiming && Combat->EquippedWeapon
-			&& Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle;
 
 		if (Combat && Combat->EquippedWeapon && Combat->EquippedWeapon->GetWeaponMesh())
 		{
@@ -991,11 +1051,9 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 
 		// Hide every extra skeletal mesh component (face, helmet, hair, etc.)
 		// that was added in Blueprint — re-applied each tick so it survives any reset.
-		TArray<USkeletalMeshComponent*> SkelComps;
-		GetComponents<USkeletalMeshComponent>(SkelComps);
-		for (USkeletalMeshComponent* SkelComp : SkelComps)
+		for (USkeletalMeshComponent* SkelComp : ExtraSkelComps)
 		{
-			if (SkelComp != GetMesh())
+			if (SkelComp)
 			{
 				SkelComp->SetOwnerNoSee(true);
 			}
@@ -1016,11 +1074,9 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 	}
 
 	// Restore extra skeletal mesh components when switching back to third person
-	TArray<USkeletalMeshComponent*> SkelComps;
-	GetComponents<USkeletalMeshComponent>(SkelComps);
-	for (USkeletalMeshComponent* SkelComp : SkelComps)
+	for (USkeletalMeshComponent* SkelComp : ExtraSkelComps)
 	{
-		if (SkelComp != GetMesh())
+		if (SkelComp)
 		{
 			SkelComp->SetOwnerNoSee(false);
 		}
@@ -1028,7 +1084,7 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 
 	// Third-person distance-based hiding (skipped while the camera is pulling back out of FPS,
 	// otherwise the body would vanish for the first frames of the transition)
-	if (!bExitingFirstPerson && (FollowCamera->GetComponentLocation() - GetActorLocation()).Size() < CameraThreshold)
+	if (bTPClose)
 	{
 		GetMesh()->SetVisibility(false);
 		if (Combat && Combat->EquippedWeapon && Combat->EquippedWeapon->GetWeaponMesh())
@@ -1731,7 +1787,7 @@ void AShooterCharacter::SprintToggleButtonPressed()
 	bSprintButtonHeld = !bSprintButtonHeld;
 }
 
-bool AShooterCharacter::CanSprint() const
+bool AShooterCharacter::CanSprintState(bool bCheckCrouch) const
 {
 	// Can't sprint if disabled
 	if (bDisableGameplay) return false;
@@ -1740,7 +1796,7 @@ bool AShooterCharacter::CanSprint() const
 	if (bIsOnLadder) return false;
 
 	// Can't sprint while crouching
-	if (bIsCrouched) return false;
+	if (bCheckCrouch && bIsCrouched) return false;
 
 	// Can't sprint while aiming
 	if (Combat && Combat->bAiming) return false;
@@ -1757,11 +1813,13 @@ bool AShooterCharacter::CanSprint() const
 	// Can't sprint while eliminated
 	if (bElimed) return false;
 
-	// Must be moving forward to sprint
-	float Speed = CalculateSpeed();
-	if (Speed < 10.f) return false;
-
 	return true;
+}
+
+bool AShooterCharacter::CanSprint() const
+{
+	// Must be moving to sprint
+	return CanSprintState() && CalculateSpeed() >= 10.f;
 }
 
 void AShooterCharacter::UpdateSprint()
@@ -1771,6 +1829,10 @@ void AShooterCharacter::UpdateSprint()
 
 	// Determine if we should be sprinting
 	bool bShouldSprint = bSprintButtonHeld && CanSprint();
+	if (bShouldSprint && GetWorld() && GetWorld()->GetTimeSeconds() < SprintRetryBlockedUntil)
+	{
+		bShouldSprint = false; // server just rejected a sprint; don't spam requests
+	}
 
 	// Update sprint state
 	if (bShouldSprint != bIsSprinting)
@@ -1790,13 +1852,31 @@ void AShooterCharacter::UpdateSprint()
 
 void AShooterCharacter::ServerSetSprinting_Implementation(bool bSprinting)
 {
-	bIsSprinting = bSprinting;
+	// Server validates the client's request (NET-003). Speed is not checked here: the server's velocity lags the
+	// client's on the first frames of movement, which would reject honest sprints.
+	const bool bAllowed = bSprinting && CanSprintState(false);
+	bIsSprinting = bAllowed;
 
 	// RepNotify doesn't run on the server, so we need to update speed manually here
 	if (GetCharacterMovement())
 	{
 		GetCharacterMovement()->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
 	}
+
+	if (bSprinting && !bAllowed)
+	{
+		ClientSprintRejected();
+	}
+}
+
+void AShooterCharacter::ClientSprintRejected_Implementation()
+{
+	bIsSprinting = false;
+	if (GetCharacterMovement())
+	{
+		GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+	}
+	SprintRetryBlockedUntil = GetWorld() ? GetWorld()->GetTimeSeconds() + 0.5f : 0.f;
 }
 
 void AShooterCharacter::OnRep_IsSprinting()

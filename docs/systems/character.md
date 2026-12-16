@@ -22,7 +22,7 @@ Axis: `MoveForward`, `MoveRight`, `Turn`, `LookUp`. Actions: `Jump`, `Equip`, `C
 Most handlers early-out on `bDisableGameplay` and on `Combat->bHoldingTheFlag`.
 
 ## Tick (:320) — does a lot every frame
-One-time HUD init → `UpdateHudAmmo` → `RegenerateHealth` (server) → `UpdateSprint` (local) → `RotateInPlace`
+One-time HUD init (ammo HUD is push-driven now, no per-frame `UpdateHudAmmo`; PERF-003) → `RegenerateHealth` (server) → `UpdateSprint` (local) → `RotateInPlace`
 (aim offset / turn-in-place for local, sim-proxy turn for remote) → first-person crouch camera offset →
 `HideCameraWhenCharacterClose` → `PollInit` (waits for PlayerState) → FPS/TPS camera transition when `Changefov`.
 
@@ -39,7 +39,7 @@ One-time HUD init → `UpdateHudAmmo` → `RegenerateHealth` (server) → `Updat
 
 ## Movement extras
 - **Sprint:** `bSprintButtonHeld` (hold or toggle) + `CanSprint()` (:1702) → `UpdateSprint` (:1735) sets `MaxWalkSpeed`
-  and calls `ServerSetSprinting`. `SprintSpeed 750`, `WalkSpeed 600`, `SprintAnimationPlayRate 2`.
+  and calls `ServerSetSprinting`. The server accepts `true` only if `CanSprintState(false)` passes (no speed or crouch check — those lag on the server); on rejection it calls `ClientSprintRejected`, which stops the client sprint and blocks re-requests for 0.5 s (NET-003). `SprintSpeed 750`, `WalkSpeed 600`, `SprintAnimationPlayRate 2`.
 - **Ladder:** `SetIsOnLadder` (:1646, BlueprintCallable — called from `BP_Ladder`) switches to `MOVE_Flying`, forward
   input becomes vertical.
 - **Crouch** toggles; `Jump` while crouched uncrouches.
@@ -47,7 +47,11 @@ One-time HUD init → `UpdateHudAmmo` → `RegenerateHealth` (server) → `Updat
 ## Camera: third ↔ first person
 `ChangeFOV` (key `V`) sets `Changefov`; Tick then either snaps to FPS (`SocketOffset (25,10,30)`, arm 0, FOV 90, owner-
 no-see on body parts, pitch clamp −60/70) or interpolates back to TPS (`(0,100,50)`, arm 300). `inFirst` is the mode flag
-(read by `UCombatComponent::InterpFov` and `AimOffset`). `HideCameraWhenCharacterClose` manages visibility in both modes;
+(read by `UCombatComponent::InterpFov` and `AimOffset`). `HideCameraWhenCharacterClose` manages visibility in both modes (change-driven: it early-outs unless the mode
+[FPS / FPS-scoped-sniper / exiting-FPS / TPS-close / TPS-far] or the equipped/secondary weapon pointer changed; extra
+skeletal mesh components are cached once in the first call after `BeginPlay`; PERF-002). Mouse sensitivity is cached
+in `CachedMouseSensitivity` (loaded in `BeginPlay`, refreshed via `RefreshMouseSensitivity()` from
+`UReturnToMainMenu::SaveSensitivity`; PERF-001);
 while leaving FPS (`inFirst && Changefov`) it treats the character as third person and skips the "camera too close"
 hide, so head/legs/body reappear on the first frame of the transition (fixed 2026-11-19).
 

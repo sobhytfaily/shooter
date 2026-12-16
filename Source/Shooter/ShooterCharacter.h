@@ -122,8 +122,15 @@ public:
 	UFUNCTION(Server, Reliable)
 	void ServerSetSprinting(bool bSprinting);
 
+	// Server rejected a sprint request: stop locally (bIsSprinting may not replicate if the server value didn't change)
+	UFUNCTION(Client, Reliable)
+	void ClientSprintRejected();
+
 	UFUNCTION(BlueprintPure, Category = "Movement|Sprint")
 	bool CanSprint() const;
+	// CanSprint without the movement-speed check (server-side validation; server speed lags the client's).
+	// bCheckCrouch=false on the server: the client's uncrouch (CMC move) can arrive after the reliable sprint RPC.
+	bool CanSprintState(bool bCheckCrouch = true) const;
 
 	UFUNCTION(BlueprintPure, Category = "Movement|Sprint")
 	FORCEINLINE bool IsSprinting() const { return bIsSprinting; }
@@ -262,6 +269,26 @@ private:
 	ETurningInPlace TurningInPlace;
 	void TurnInPlace(float DeltaTime);
 	void HideCameraWhenCharacterClose();
+
+	// Change-driven visibility cache (PERF-002)
+	uint8 LastCameraVisibilityMode = 255;
+	UPROPERTY()
+	TObjectPtr<AWeapon> LastVisibilityEquippedWeapon;
+	UPROPERTY()
+	TObjectPtr<AWeapon> LastVisibilitySecondaryWeapon;
+	UPROPERTY()
+	TArray<TObjectPtr<USkeletalMeshComponent>> ExtraSkelComps;
+	bool bExtraSkelCompsCached = false;
+	// Snapshot of the visibility flags this function last applied; other code (e.g. weapon swap) may overwrite them,
+	// in which case we re-apply even though mode/weapons are unchanged.
+	uint8 LastAppliedVisBits = 0;
+	uint8 ComputeVisibilityBits() const;
+
+	float SprintRetryBlockedUntil = 0.f;
+
+	// Cached mouse sensitivity (PERF-001)
+	float CachedMouseSensitivity = 1.f;
+
 	UPROPERTY(EditAnywhere)
 	float CameraThreshold = 150.f;
 	bool bRotateRootBone;
@@ -369,6 +396,8 @@ private:
 
 
 public:
+	/** Re-reads MouseSensitivity from GameUserSettings.ini into the cached value. */
+	void RefreshMouseSensitivity();
 	void SpawnDefaultWeapon();
 	void SetOverlappingWeapon(AWeapon* Weapon);
 	bool IsWeaponEquipped();

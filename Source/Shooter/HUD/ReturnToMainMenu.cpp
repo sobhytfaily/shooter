@@ -293,6 +293,15 @@ void UReturnToMainMenu::SaveSensitivity(float Sensitivity)
 		GConfig->SetFloat(TEXT("Shooter.Settings"), TEXT("MouseSensitivity"), Sensitivity, GGameUserSettingsIni);
 		GConfig->Flush(false, GGameUserSettingsIni);
 	}
+
+	// Apply immediately to the local character (it caches the value)
+	if (APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
+	{
+		if (AShooterCharacter* ShooterChar = Cast<AShooterCharacter>(PC->GetPawn()))
+		{
+			ShooterChar->RefreshMouseSensitivity();
+		}
+	}
 }
 
 void UReturnToMainMenu::UpdateSensitivityText(float Value)
