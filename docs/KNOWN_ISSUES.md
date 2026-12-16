@@ -26,7 +26,7 @@ Severity: **S1** crash / data corruption / game-breaking · **S2** wrong gamepla
 | BUG-023 | S2 | `Weapon.cpp:543` | `DestroyWeapon` body commented out → dropped weapons never despawn (actor count grows over a match) | restore destroy-if-still-dropped | fixed, unverified in editor (T-0004) |
 | BUG-032 | S2 verify | `CombatComponent.cpp:446,455` vs `ShooterCharacter.cpp:209,1735` | two walk-speed sources: Combat `BaseWalkSpeed/AimWalkSpeed` (BP) vs Character `WalkSpeed/SprintSpeed`; releasing aim restores `BaseWalkSpeed`, not `WalkSpeed` | single source of truth for speed | open |
 | BUG-003 | S3 | `LagCompensationComponent.cpp:239` | shotgun SSR distance averages `HitLocations` (endpoints at `TRACE_LENGHT`) → always max fall-off | use confirmed impact points | fixed, unverified in editor (T-0002) |
-| BUG-005 | S3 | `CombatComponent.cpp:756,765,831` | inverted lazy-init `Controller = Controller ? Cast(...) : Controller` → grenade/shotgun-shell HUD not updated while `Controller` is null | `Controller == nullptr ? Cast(...) : Controller` | open |
+| BUG-005 | S3 | `CombatComponent.cpp:756,765,831` | inverted lazy-init `Controller = Controller ? Cast(...) : Controller` → grenade/shotgun-shell HUD not updated while `Controller` is null | `Controller == nullptr ? Cast(...) : Controller` | fixed, unverified in editor (T-0009) |
 | BUG-006 | S3 | `Weapon/shotgun.cpp:104` | pellet hit-sound pitch `FRandRange(-.5f,.5f)` (≤0 pitch) | e.g. `FRandRange(0.8f,1.2f)` | fixed, unverified in editor (T-0003) |
 | BUG-011 | S3 | `ShooterPlayerController.cpp:654` | `ShooterGameMode->LevelStartingTime` dereferenced before null check (crash if PC is used under a non-Shooter GameMode) | null-check | fixed, unverified in editor (T-0005) |
 | BUG-012 | S3 | `ShooterGameMode.cpp:143` | `RequestRespawn` indexes `StartActors[RandRange(0,-1)]` when map has no PlayerStart | guard `Num()>0` | fixed, unverified in editor (T-0005) |
@@ -34,23 +34,23 @@ Severity: **S1** crash / data corruption / game-breaking · **S2** wrong gamepla
 | BUG-017 | S3 | `ShooterCharacter.cpp:~248-252` | `BeginPlay` checks `ElimBotSound` but plays `ElimBotSoundSpawn` | check the sound it plays | fixed, unverified in editor (T-0001) |
 | BUG-018 | S3 | `ShooterCharacter.cpp:333-335` | Tick fallback `if (!Combat) { Combat = ...; Combat->Character = this; }` dereferences null | remove (Combat is a default subobject) | fixed, unverified in editor (T-0001) |
 | BUG-019 | S3 | `ShooterCharacter.cpp:1147` | `SpawnDefaultWeapon` doesn't null-check the spawned weapon | guard | fixed, unverified in editor (T-0001) |
-| BUG-020 | S3 | `ShooterHud.cpp:69,83` | kill-feed `ElimMessages` never pruned → grows, holds removed widgets | `ElimMessages.Remove(Msg)` in timer callback | open |
+| BUG-020 | S3 | `ShooterHud.cpp:69,83` | kill-feed `ElimMessages` never pruned → grows, holds removed widgets | `ElimMessages.Remove(Msg)` in timer callback | fixed, unverified in editor (T-0009) |
 | BUG-022 | S3 | `Plugins/.../Menu.cpp:130` | `OnJoinSession` ignores `Result`, travels even on failure; Join button not re-enabled | handle non-Success | fixed, unverified in editor (T-0006) |
 | BUG-024 | S3 | `CaptureTheFlagGameMode.cpp:17`, `CaptureTheFlag/FlagZone.cpp:21` | `bValidCapture` unused; no null checks; overlap not authority-gated | gate on `HasAuthority()`, use the flag | open |
 | BUG-026 | S3 | `Config/DefaultInput.ini` | `Gamepad_FaceButton_Left` bound to both Equip and Reload | rebind one | open |
 | BUG-027 | S3 | `HUD/ReturnToMainMenu.cpp:222` | `OnLeftGame.AddDynamic` after `ServerLeaveGame` and on every click (dup-bind ensure) | bind once, before the RPC | open |
-| BUG-028 | S3 | `CombatComponent.cpp:419` (`LocalFire`) | AR shows a hit marker when crosshair is red **and** `AHitScanWeapon::Fire` shows one → double marker | keep one | open |
+| BUG-028 | S3 | `CombatComponent.cpp:419` (`LocalFire`) | AR shows a hit marker when crosshair is red **and** `AHitScanWeapon::Fire` shows one → double marker | keep one | fixed, unverified in editor (T-0009) |
 | BUG-029 | S3 | `Weapon/shotgun.cpp` (`FireShotgun`) | hit markers use `PlayerCharacter` before it is assigned | assign first | fixed, unverified in editor (T-0003) |
-| BUG-030 | S3 | `CombatComponent.cpp:155,1064` | `InterpFov` / `OnRep_CarriedAmmo` dereference `Character` without null check | guard | open |
+| BUG-030 | S3 | `CombatComponent.cpp:155,1064` | `InterpFov` / `OnRep_CarriedAmmo` dereference `Character` without null check | guard | fixed, unverified in editor (T-0009) |
 | BUG-031 | S3 | `GameState/ShooterGameState.cpp:17` | `TopScore` not recomputed when a top player leaves | recompute from `PlayerArray` | fixed, unverified in editor (T-0005) |
 
 ## Networking / anti-cheat (server trusts the client)
 
 | ID | Sev | Location | Problem | Suggested fix | Status |
 |---|---|---|---|---|---|
-| NET-001 | S2 | `CombatComponent.cpp:401,410` | `ServerFire`/`ServerShotgunFire` don't check fire rate (`FireDelay` param unused), ammo, combat state, or target sanity | validate on server; consider `WithValidation` | open |
-| NET-002 | S2 | `LagCompensationComponent.cpp:105,196,214` | score requests not validated (HitTime window vs `MaxRecordTime`, TraceStart near shooter, rate) | add checks | open |
-| NET-003 | S3 | `ShooterCharacter.cpp:1759` | `ServerSetSprinting` trusts client | check `CanSprint()` on server | open |
+| NET-001 | S2 | `CombatComponent.cpp:401,410` | `ServerFire`/`ServerShotgunFire` don't check fire rate (`FireDelay` param unused), ammo, combat state, or target sanity | validate on server; consider `WithValidation` | fixed, unverified in editor (T-0008) |
+| NET-002 | S2 | `LagCompensationComponent.cpp:105,196,214` | score requests not validated (HitTime window vs `MaxRecordTime`, TraceStart near shooter, rate) | add checks | fixed, unverified in editor (T-0008) |
+| NET-003 | S3 | `ShooterCharacter.cpp:1759` | `ServerSetSprinting` trusts client | check `CanSprint()` on server | fixed, unverified in editor (T-0007) |
 | NET-004 | S3 | `ShooterPlayerController.cpp:121` | client decides its own high-ping status (toggles SSR) | measure ping server-side | open |
 | NET-005 | S3 | `ShooterCharacter.h:77`, `.cpp:1625-1645` | damage indicator is a **reliable multicast to everyone** on every hit; only the victim uses it | Client RPC on the victim's controller, unreliable | open |
 | NET-006 | S3 | `CombatComponent.h` (`MulticastFire`, `MulticastShotgunFire`) | high-frequency cosmetic multicasts are Reliable | Unreliable | open |
@@ -60,14 +60,14 @@ Severity: **S1** crash / data corruption / game-breaking · **S2** wrong gamepla
 
 | ID | Location | Problem | Suggested fix | Status |
 |---|---|---|---|---|
-| PERF-001 | `ShooterCharacter.cpp:578,594` | `GConfig->GetFloat` for sensitivity on every Turn/LookUp axis call (2×/frame) | cache; refresh when the menu changes it | open |
-| PERF-002 | `ShooterCharacter.cpp:357` (`HideCameraWhenCharacterClose`) | every Tick: `GetComponents` arrays + visibility/owner-no-see churn | run only on mode/threshold change | open |
-| PERF-003 | `ShooterCharacter.cpp:331` (`UpdateHudAmmo`) | sets two HUD texts (string+FText alloc) every frame | event-driven (already pushed by weapon/combat) | open |
+| PERF-001 | `ShooterCharacter.cpp:578,594` | `GConfig->GetFloat` for sensitivity on every Turn/LookUp axis call (2×/frame) | cache; refresh when the menu changes it | fixed, unverified in editor (T-0007) |
+| PERF-002 | `ShooterCharacter.cpp:357` (`HideCameraWhenCharacterClose`) | every Tick: `GetComponents` arrays + visibility/owner-no-see churn | run only on mode/threshold change | fixed, unverified in editor (T-0007) |
+| PERF-003 | `ShooterCharacter.cpp:331` (`UpdateHudAmmo`) | sets two HUD texts (string+FText alloc) every frame | event-driven (already pushed by weapon/combat) | fixed, unverified in editor (T-0007) |
 | PERF-004 | `ShooterPlayerController.cpp:42` | `HideTeamScores()` every Tick in FFA | call once | open |
-| PERF-005 | `CombatComponent.cpp:88` | `ReloadEmptyWeapon` every Tick | trigger on ammo change | open |
-| PERF-006 | `LagCompensationComponent.cpp:26-77` | ticks on clients too; allocates a TMap + list node per character per server tick | disable tick off-server; ring buffer / fixed array | open |
-| PERF-007 | `AWeapon`, `AProjectile`, `APickUp`, `APickUpSpawnPoint`, `UBuffComponent` | `bCanEverTick = true` with empty Tick | disable tick | open |
-| PERF-008 | `Weapon.cpp` (ammo logs), `ShooterCharacter.cpp` (`RecieveDamage`, fall damage), `LagCompensationComponent.cpp` ("got in function"), `HitScanWeapon.cpp` ("Hit Rewing") | `UE_LOG Warning` in hot paths | remove or `Verbose` under a project log category | open |
+| PERF-005 | `CombatComponent.cpp:88` | `ReloadEmptyWeapon` every Tick | trigger on ammo change | fixed, unverified in editor (T-0009) |
+| PERF-006 | `LagCompensationComponent.cpp:26-77` | ticks on clients too; allocates a TMap + list node per character per server tick | disable tick off-server; ring buffer / fixed array | fixed, unverified in editor (T-0009) |
+| PERF-007 | `AWeapon`, `AProjectile`, `APickUp`, `APickUpSpawnPoint`, `UBuffComponent` | `bCanEverTick = true` with empty Tick | disable tick | fixed, unverified in editor (T-0009) |
+| PERF-008 | `Weapon.cpp` (ammo logs), `ShooterCharacter.cpp` (`RecieveDamage`, fall damage), `LagCompensationComponent.cpp` ("got in function"), `HitScanWeapon.cpp` ("Hit Rewing") | `UE_LOG Warning` in hot paths | remove or `Verbose` under a project log category | fixed, unverified in editor (T-0009) |
 
 ## Tech debt / dead code
 
