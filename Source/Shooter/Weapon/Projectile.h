@@ -15,6 +15,7 @@ public:
 
 	AProjectile();
 	virtual void Destroyed() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	// The server's rewind bullet for a remote shooter is hidden from that shooter, who already sees their own
 	// predicted cosmetic bullet (BUG-036). Everyone else still receives it.
 	virtual bool IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const override;
