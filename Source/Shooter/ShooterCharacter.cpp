@@ -791,6 +791,7 @@ void AShooterCharacter::SimProxiesTurn()
 }
 void AShooterCharacter::GernadeButtonPressed()
 {
+	if (bDisableGameplay || bElimed) return;
 	if (Combat)
 	{
 		if (Combat->bHoldingTheFlag)
@@ -811,6 +812,7 @@ void AShooterCharacter::GernadeButtonReleased()
 
 void AShooterCharacter::SmokeGernadeButtonPressed()
 {
+	if (bDisableGameplay || bElimed) return;
 	if (Combat)
 	{
 		if (Combat->bHoldingTheFlag)
@@ -1405,6 +1407,7 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
 	if (Combat)
 	{
 		Combat->FireButtonPressed(false);
+		Combat->CancelGrenade();
 	}
 	//Disabling Collision
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -1435,8 +1438,8 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
 	}
 	bool bHideSniperScope = IsLocallyControlled() &&
 		Combat &&
-		Combat->bAiming && Combat->EquippedWeapon &&
-		Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle;
+		Combat->bAiming && (Combat->EquippedWeapon == nullptr ||
+		Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle); // weapon is nulled on the server by DropOrDestroyWeapons
 	if (bHideSniperScope)
 	{
 		ShowSnipeScopeWidget(false);
@@ -1536,10 +1539,12 @@ void AShooterCharacter::DropOrDestroyWeapons()
 		if (Combat->EquippedWeapon)
 		{
 			DropOrDestroyWeapon(Combat->EquippedWeapon);
+			Combat->EquippedWeapon = nullptr;
 		}
 		if (Combat->SecondaryWeapon)
 		{
 			DropOrDestroyWeapon(Combat->SecondaryWeapon);
+			Combat->SecondaryWeapon = nullptr;
 		}
 	}
 }
@@ -1622,17 +1627,14 @@ void AShooterCharacter::AimButtonPressed()
 }
 void AShooterCharacter::AimButtonReleased()
 {
-	if (Combat && Combat->bHoldingTheFlag)
-	{
-		return;
-	}
-	if (bDisableGameplay)
-	{
-		return;
-	}
+	// BUG-042: always clear the aim state, even when holding the flag or disabled (skip only the no-op case)
 	if (Combat)
 	{
-		Combat->SetAiming(false);
+		const bool bBlocked = Combat->bHoldingTheFlag || bDisableGameplay;
+		if (!bBlocked || Combat->bAiming || Combat->bAimButtonPressed)
+		{
+			Combat->SetAiming(false);
+		}
 	}
 }
 void AShooterCharacter::FireButtonPressed()
@@ -1653,15 +1655,7 @@ void AShooterCharacter::FireButtonPressed()
 }
 void AShooterCharacter::FireButtonReleased()
 {
-
-	if (Combat && Combat->bHoldingTheFlag)
-	{
-		return;
-	}
-	if (bDisableGameplay)
-	{
-		return;
-	}
+	// BUG-042: always clear the pressed state, even when holding the flag or disabled
 	if (Combat)
 	{
 		Combat->FireButtonPressed(false);
