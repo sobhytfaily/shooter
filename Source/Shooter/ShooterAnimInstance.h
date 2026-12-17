@@ -20,8 +20,6 @@ public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaTime) override;
 
-	// Override to control AnimNotify sound playback
-	virtual void AnimNotify_PlaySound(USoundBase* Sound, float VolumeMultiplier, float PitchMultiplier);
 
 private:
 	UPROPERTY(BlueprintReadOnly, Category = "Charater", meta = (AllowPrivateAccess = "true"))

@@ -82,7 +82,7 @@ Anim-notify entry points (`UFUNCTION(BlueprintCallable)`, called from montages i
 equipped weapon of that type is empty.
 
 ## Tunables (EditAnywhere, set in BP_ShooterCharacter's component)
-`BaseWalkSpeed`, `AimWalkSpeed`, `ZoomedFov`, `ZoomInterpSpeed`, `Starting*Ammo`, `MaxCarriedAmmo`, `Gerandes/MaxGerandes`,
+`BaseWalkSpeed` (unused since T-0012; `AShooterCharacter::WalkSpeed` is the walk speed), `AimWalkSpeed` (read by `UShooterMovementComponent` via `AShooterCharacter::GetGroundMoveSpeed`; `SetAiming` only feeds the predicted aim move flag via `SetAimMoveFlag`, nothing writes `MaxWalkSpeed`), `ZoomedFov`, `ZoomInterpSpeed`, `Starting*Ammo`, `MaxCarriedAmmo`, `Gerandes/MaxGerandes`,
 `SmokeGerandes/MaxSmokeGerandes`, `GernadeClass`, `SmokeGernadeClass`, `Grenade*ThrowSpeed/GravityScale`, `TrajectorySegments`.
 Unused: `TrajectorySpline`, `TrajectoryMeshes`, `TrajectoryMesh/Material`, `LandingDecal*` (`ShowGrenadeTrajectory` is empty).
 

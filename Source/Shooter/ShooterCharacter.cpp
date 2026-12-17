@@ -13,6 +13,7 @@
 #include "Shooter/PlayerStart/TeamPlayerStart.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/ShooterComponent/BuffComponent.h"
+#include "Shooter/ShooterComponent/ShooterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Shooter/Shooter.h"
@@ -29,7 +30,8 @@
 #include "OverheadWidget.h"
 #include "Misc/ScopeExit.h"
 
-AShooterCharacter::AShooterCharacter()
+AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UShooterMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 
 	PrimaryActorTick.bCanEverTick = true;
@@ -176,7 +178,7 @@ void AShooterCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME_CONDITION(AShooterCharacter, OverlappingWeapon, COND_OwnerOnly);
 	DOREPLIFETIME(AShooterCharacter, Health);
 	DOREPLIFETIME(AShooterCharacter, bDisableGameplay);
-	DOREPLIFETIME(AShooterCharacter, bIsSprinting);
+	DOREPLIFETIME_CONDITION(AShooterCharacter, bIsSprinting, COND_SkipOwner);
 }
 void AShooterCharacter::PostInitializeComponents()
 {
@@ -217,7 +219,8 @@ void AShooterCharacter::BeginPlay()
 	LastCameraVisibilityMode = 255;
 	bExtraSkelCompsCached = false;
 
-	// Initialize walk speed to correct value on spawn
+	// Base value only (engine fallback); actual speed comes from UShooterMovementComponent::GetMaxSpeed, which the
+	// crosshair spread also reads
 	if (GetCharacterMovement())
 	{
 		GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
@@ -271,12 +274,6 @@ void AShooterCharacter::BeginPlay()
 	Changefov = false;
 	inFirst = false;
 	IntializedHud = false;
-
-	// Ensure weapon visibility is correct after spawning default weapon in first person
-	if (IsLocallyControlled() && inFirst)
-	{
-		HideCameraWhenCharacterClose();
-	}
 }
 void AShooterCharacter::UpdateHudHealth()
 {
@@ -291,20 +288,21 @@ void AShooterCharacter::UpdateHudHealth()
 	}
 }
 
-void AShooterCharacter::RegenerateHealth(float DeltaTime)
+void AShooterCharacter::RegenerateHealth()
 {
 	// Only regenerate on server or in single player
 	if (!HasAuthority()) return;
 
-	// Don't regenerate if dead or already at full health
-	if (bElimed || Health >= MaxHealth) 
+	// Don't regenerate if dead or already at full health; the timer is restarted on the next damage
+	if (bElimed || Health >= MaxHealth)
 	{
 		bIsRegeneratingHealth = false;
+		GetWorldTimerManager().ClearTimer(HealthRegenTimer);
 		return;
 	}
 
 	// Increment time since last damage
-	TimeSinceLastDamage += DeltaTime;
+	TimeSinceLastDamage += HealthRegenStep;
 
 	// Check if we should start regenerating
 	if (TimeSinceLastDamage >= HealthRegenDelay)
@@ -312,7 +310,7 @@ void AShooterCharacter::RegenerateHealth(float DeltaTime)
 		bIsRegeneratingHealth = true;
 
 		// Regenerate health
-		float HealthToAdd = HealthRegenRate * DeltaTime;
+		float HealthToAdd = HealthRegenRate * HealthRegenStep;
 		Health = FMath::Clamp(Health + HealthToAdd, 0.f, MaxHealth);
 
 		// Update HUD
@@ -336,9 +334,6 @@ void AShooterCharacter::Tick(float DeltaTime)
 		UpdateHudAmmo(); // controller may not have been valid when the weapon first pushed its ammo
 		IntializedHud = true;
 	}
-	// Handle health regeneration
-	RegenerateHealth(DeltaTime);
-
 	// Handle sprint
 	UpdateSprint();
 
@@ -581,6 +576,12 @@ void AShooterCharacter::Turn(float Value)
 	{
 		Sensitivity *= 0.35f;
 	}
+	// Gamepad stick is a rate: scale by DeltaTime (BUG-081). Mouse deltas are already per-frame.
+	if (PlayerController == nullptr) PlayerController = Cast<AShooterPlayerController>(Controller);
+	if (PlayerController && !FMath::IsNearlyZero(PlayerController->GetInputAnalogKeyState(EKeys::Gamepad_RightX)))
+	{
+		Value *= GamepadLookRate * (GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f);
+	}
 	AddControllerYawInput(Value * Sensitivity);
 }
 void AShooterCharacter::RefreshMouseSensitivity()
@@ -601,6 +602,12 @@ void AShooterCharacter::LookUp(float Value)
 		Combat->bAiming)
 	{
 		Sensitivity *= 0.35f;
+	}
+	// Gamepad stick is a rate: scale by DeltaTime (BUG-081). Mouse deltas are already per-frame.
+	if (PlayerController == nullptr) PlayerController = Cast<AShooterPlayerController>(Controller);
+	if (PlayerController && !FMath::IsNearlyZero(PlayerController->GetInputAnalogKeyState(EKeys::Gamepad_RightY)))
+	{
+		Value *= GamepadLookRate * (GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f);
 	}
 	AddControllerPitchInput(Value * Sensitivity);
 }
@@ -852,6 +859,10 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 	// Reset regeneration timer when taking damage
 	TimeSinceLastDamage = 0.f;
 	bIsRegeneratingHealth = false;
+	if (!GetWorldTimerManager().IsTimerActive(HealthRegenTimer))
+	{
+		GetWorldTimerManager().SetTimer(HealthRegenTimer, this, &AShooterCharacter::RegenerateHealth, HealthRegenStep, true);
+	}
 
 	UpdateHudHealth();
 	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
@@ -1616,13 +1627,10 @@ void AShooterCharacter::AimButtonPressed()
 	}
 	if (Combat)
 	{
-		// Stop sprinting when aiming
-		if (bIsSprinting)
-		{
-			bIsSprinting = false;
-			GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
-		}
 		Combat->SetAiming(true);
+		// Aiming blocks sprinting (CanSprintState); UpdateSprint owns the transition so the move flag, bIsSprinting
+		// and the server stay consistent (BUG-044)
+		UpdateSprint();
 	}
 }
 void AShooterCharacter::AimButtonReleased()
@@ -1706,59 +1714,66 @@ ETeam AShooterCharacter::GetTeam()
 
 void AShooterCharacter::ServerShowDamageIndicator(AActor* DamagedActor, AActor* DamageCauser)
 {
-	MulticastShowDamageIndicator(DamagedActor, DamageCauser);
+	// Only the victim's owning client needs the indicator (NET-005). Send a location, not the actor: a projectile
+	// causer is destroyed on impact and may never resolve on the client.
+	if (DamageCauser)
+	{
+		ClientShowDamageIndicator(DamageCauser->GetActorLocation());
+	}
 }
 
-void AShooterCharacter::MulticastShowDamageIndicator_Implementation(AActor* DamagedActor, AActor* DamageCauser)
+void AShooterCharacter::ClientShowDamageIndicator_Implementation(FVector_NetQuantize CauserLocation)
 {
-		AShooterCharacter* DamagedCharacter = Cast<AShooterCharacter>(DamagedActor);
-	if (DamagedCharacter && DamageCauser)
+	if (IsLocallyControlled())
 	{
-		FRotator Direction = UKismetMathLibrary::FindLookAtRotation(DamagedActor->GetActorLocation(), DamageCauser->GetActorLocation());
-		FRotator PlayerRot = DamagedCharacter->GetControlRotation();
-		float AngleDamaged = Direction.Yaw - PlayerRot.Yaw;
-		if (DamagedCharacter->IsLocallyControlled())
-		{
-			DamagedCharacter->Angle = AngleDamaged;
-			DamagedCharacter->ShowHitIndicator();
-		}
+		FRotator Direction = UKismetMathLibrary::FindLookAtRotation(GetActorLocation(), CauserLocation);
+		FRotator PlayerRot = GetControlRotation();
+		Angle = Direction.Yaw - PlayerRot.Yaw;
+		ShowHitIndicator();
 	}
 }
 
 void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 {
+	// Overlap events fire on the server and on the owning client; both must apply the same change (NET-007).
+	// Simulated proxies follow the replicated movement mode instead.
+	if (GetLocalRole() == ROLE_SimulatedProxy) return;
+
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	if (Movement == nullptr || bIsOnLadder == bOnLadder) return;
 	bIsOnLadder = bOnLadder;
 
 	if (bIsOnLadder)
 	{
+		// Cache the values we override so they can be restored on exit (BUG-048)
+		CachedMaxAcceleration = Movement->MaxAcceleration;
+		CachedBrakingDecelerationFlying = Movement->BrakingDecelerationFlying;
+		CachedMaxFlySpeed = Movement->MaxFlySpeed;
+		CachedGravityScale = Movement->GravityScale;
+		bLadderValuesCached = true;
+
 		// Enable flying movement for climbing
-		GetCharacterMovement()->SetMovementMode(MOVE_Flying);
-		GetCharacterMovement()->MaxFlySpeed = LadderClimbSpeed;
+		Movement->SetMovementMode(MOVE_Flying);
+		Movement->MaxFlySpeed = LadderClimbSpeed;
 
 		// Configure movement to stop immediately when input stops (no sliding/drift)
-		GetCharacterMovement()->BrakingDecelerationFlying = 4000.f;  // High deceleration for instant stop
-		GetCharacterMovement()->MaxAcceleration = 2048.f;  // Responsive acceleration
-		GetCharacterMovement()->GravityScale = 0.f;  // No gravity while on ladder
+		Movement->BrakingDecelerationFlying = 4000.f;  // High deceleration for instant stop
+		Movement->MaxAcceleration = 2048.f;  // Responsive acceleration
+		Movement->GravityScale = 0.f;  // No gravity while on ladder
 	}
 	else
 	{
 		// Return to walking movement
-		GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		Movement->SetMovementMode(MOVE_Walking);
 
-		// Restore default movement settings
-		GetCharacterMovement()->BrakingDecelerationFlying = 0.f;  // Reset to default
-		GetCharacterMovement()->MaxAcceleration = 2048.f;  // Default acceleration
-
-		// Restore gravity from the BP default (so BP-tuned GravityScale survives ladder use).
-		float RestoreGravity = 1.f;
-		if (ACharacter* DefaultChar = GetClass()->GetDefaultObject<ACharacter>())
+		if (bLadderValuesCached)
 		{
-			if (UCharacterMovementComponent* DefaultMove = DefaultChar->GetCharacterMovement())
-			{
-				RestoreGravity = DefaultMove->GravityScale;
-			}
+			Movement->BrakingDecelerationFlying = CachedBrakingDecelerationFlying;
+			Movement->MaxAcceleration = CachedMaxAcceleration;
+			Movement->MaxFlySpeed = CachedMaxFlySpeed;
+			Movement->GravityScale = CachedGravityScale;
+			bLadderValuesCached = false;
 		}
-		GetCharacterMovement()->GravityScale = RestoreGravity;
 	}
 }
 
@@ -1781,8 +1796,20 @@ void AShooterCharacter::SprintToggleButtonPressed()
 	bSprintButtonHeld = !bSprintButtonHeld;
 }
 
-bool AShooterCharacter::CanSprintState(bool bCheckCrouch) const
+bool AShooterCharacter::HasSprintCombatBlock() const
 {
+	if (Combat == nullptr) return false;
+	if (Combat->bAiming) return true;
+	if (Combat->CombatState == ECombatState::ECS_Reloading || Combat->CombatState == ECombatState::ECS_ThrowingGernade) return true;
+	// The owner predicts its reload before the server's CombatState replicates back
+	if (IsLocallyControlled() && Combat->bLocallyReloading) return true;
+	return false;
+}
+
+bool AShooterCharacter::CanSprintState(bool bCheckCrouch, bool bCheckCombat) const
+{
+	if (bCheckCombat && HasSprintCombatBlock()) return false;
+
 	// Can't sprint if disabled
 	if (bDisableGameplay) return false;
 
@@ -1792,14 +1819,7 @@ bool AShooterCharacter::CanSprintState(bool bCheckCrouch) const
 	// Can't sprint while crouching
 	if (bCheckCrouch && bIsCrouched) return false;
 
-	// Can't sprint while aiming
-	if (Combat && Combat->bAiming) return false;
-
-	// Can't sprint while reloading
-	if (Combat && Combat->CombatState == ECombatState::ECS_Reloading) return false;
-
-	// Can't sprint while throwing grenade
-	if (Combat && Combat->CombatState == ECombatState::ECS_ThrowingGernade) return false;
+	// Aiming / reloading / throwing are checked by HasSprintCombatBlock above
 
 	// Can't sprint while holding flag
 	if (Combat && Combat->bHoldingTheFlag) return false;
@@ -1828,58 +1848,89 @@ void AShooterCharacter::UpdateSprint()
 		bShouldSprint = false; // server just rejected a sprint; don't spam requests
 	}
 
-	// Update sprint state
-	if (bShouldSprint != bIsSprinting)
+	// The single place sprint transitions happen (BUG-044). The predicted move flag drives the speed; the server
+	// validates it per move (ServerValidateSprintMove) and replicates bIsSprinting to the other clients.
+	bIsSprinting = bShouldSprint;
+	if (UShooterMovementComponent* ShooterMovement = GetShooterMovement())
 	{
-		bIsSprinting = bShouldSprint;
-
-		// Update speed locally for immediate response
-		GetCharacterMovement()->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
-
-		// Tell the server about the change
-		if (!HasAuthority())
-		{
-			ServerSetSprinting(bIsSprinting);
-		}
+		ShooterMovement->bWantsToSprint = bShouldSprint;
 	}
 }
 
-void AShooterCharacter::ServerSetSprinting_Implementation(bool bSprinting)
+bool AShooterCharacter::ServerValidateSprintMove(bool bRequested, bool bMoveAiming)
 {
-	// Server validates the client's request (NET-003). Speed is not checked here: the server's velocity lags the
-	// client's on the first frames of movement, which would reject honest sprints.
-	const bool bAllowed = bSprinting && CanSprintState(false);
-	bIsSprinting = bAllowed;
+	if (!HasAuthority()) return bRequested;
 
-	// RepNotify doesn't run on the server, so we need to update speed manually here
-	if (GetCharacterMovement())
+	// Speed is not checked here: the server's velocity lags the client's on the first frames of movement, which would
+	// reject honest sprints (NET-003).
+	// Hard blocks (disabled, ladder, flag, elim) and the move's own aim flag reject at once. Aim/reload/grenade state
+	// learned by RPC arrives out of order with the moves (a held-back sprint move can land after the aim/reload RPC),
+	// so those get a grace window of about one round trip before they reject (T-0012 review).
+	bool bAllowed = bRequested && !bMoveAiming && CanSprintState(false, false);
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	if (HasSprintCombatBlock())
 	{
-		GetCharacterMovement()->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
+		if (SprintCombatBlockStart < 0.f) SprintCombatBlockStart = Now;
+		const APlayerState* PS = GetPlayerState();
+		const float Grace = FMath::Clamp((PS ? PS->GetPingInMilliseconds() * 0.001f : 0.f) + 0.1f, 0.15f, 0.5f);
+		if (Now - SprintCombatBlockStart > Grace) bAllowed = false;
+	}
+	else
+	{
+		SprintCombatBlockStart = -1.f;
+	}
+	if (bIsSprinting != bAllowed)
+	{
+		bIsSprinting = bAllowed;
 	}
 
-	if (bSprinting && !bAllowed)
+	if (bRequested && !bAllowed && GetWorld())
 	{
-		ClientSprintRejected();
+		// Several in-flight moves may carry the rejected flag; notify the client at most a few times per second
+		if (Now - LastSprintRejectNotifyTime > 0.25f)
+		{
+			LastSprintRejectNotifyTime = Now;
+			ClientSprintRejected();
+		}
 	}
+	return bAllowed;
 }
 
 void AShooterCharacter::ClientSprintRejected_Implementation()
 {
 	bIsSprinting = false;
-	if (GetCharacterMovement())
+	if (UShooterMovementComponent* ShooterMovement = GetShooterMovement())
 	{
-		GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+		ShooterMovement->bWantsToSprint = false;
 	}
 	SprintRetryBlockedUntil = GetWorld() ? GetWorld()->GetTimeSeconds() + 0.5f : 0.f;
 }
 
-void AShooterCharacter::OnRep_IsSprinting()
+float AShooterCharacter::GetGroundMoveSpeed(bool bAim, bool bSprint) const
 {
-	// Update movement speed when sprint state replicates to clients
-	if (GetCharacterMovement())
+	if (bAim && Combat)
 	{
-		GetCharacterMovement()->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
+		return Combat->AimWalkSpeed;
 	}
+	return bSprint ? SprintSpeed : WalkSpeed;
+}
+
+bool AShooterCharacter::IsAimingConst() const
+{
+	return Combat && Combat->bAiming;
+}
+
+void AShooterCharacter::SetAimMoveFlag(bool bAim)
+{
+	if (UShooterMovementComponent* ShooterMovement = GetShooterMovement())
+	{
+		ShooterMovement->bWantsToAim = bAim;
+	}
+}
+
+UShooterMovementComponent* AShooterCharacter::GetShooterMovement() const
+{
+	return Cast<UShooterMovementComponent>(GetCharacterMovement());
 }
 
 // ==================== AUDIO FUNCTIONS ====================

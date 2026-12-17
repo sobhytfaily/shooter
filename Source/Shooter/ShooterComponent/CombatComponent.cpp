@@ -25,6 +25,7 @@
 #include "Kismet/GameplayStaticsTypes.h"
 
 
+
 UCombatComponent::UCombatComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
@@ -60,7 +61,6 @@ void UCombatComponent::BeginPlay()
 	{
 		Character->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &UCombatComponent::OnPawnControllerChanged);
 		SetComponentTickEnabled(Character->IsLocallyControlled());
-		Character->GetCharacterMovement()->MaxWalkSpeed = BaseWalkSpeed;
 		if (Character->GetFollowCamera())
 		{
 			DefualtFov  = 120.f;
@@ -126,7 +126,7 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 				HUDPackage.CrosshairsTop = nullptr;
 			}
 			//Calculate Crosshair Spread
-			FVector2D WalkSpeedRange(0.f, Character->GetCharacterMovement()->MaxWalkSpeed);
+			FVector2D WalkSpeedRange(0.f, FMath::Max(Character->GetCharacterMovement()->GetMaxSpeed(), 1.f)); // predicted sprint/aim speed (T-0012)
 			FVector2D VelocityMultiplierRange(0.f, 1.f);
 			FVector Velocity = Character->GetVelocity();
 			Velocity.Z = 0.f;
@@ -507,12 +507,8 @@ void UCombatComponent::LocalShotgunFire(const TArray<FVector_NetQuantize>& Trace
 
 void UCombatComponent::SeverSetAiming_Implementation(bool bisAiming)
 {
+	// Speed comes from the predicted aim move flag (UShooterMovementComponent), not from this RPC
 	bAiming = bisAiming;
-	if (Character)
-	{
-		Character->GetCharacterMovement()->MaxWalkSpeed = bisAiming ? AimWalkSpeed : BaseWalkSpeed;
-	}
-
 }
 void UCombatComponent::SetAiming(bool bisAiming)
 {
@@ -520,9 +516,9 @@ void UCombatComponent::SetAiming(bool bisAiming)
 	if (Character == nullptr || (EquippedWeapon == nullptr && bisAiming)) return;
 	bAiming = bisAiming;
 	SeverSetAiming(bisAiming);
-	if (Character)
+	if (Character->IsLocallyControlled())
 	{
-		Character->GetCharacterMovement()->MaxWalkSpeed = bisAiming ? AimWalkSpeed : BaseWalkSpeed;
+		Character->SetAimMoveFlag(bisAiming); // predicted by the CMC (NET-012)
 	}
 	if (Character->IsLocallyControlled() && (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle))
 	{

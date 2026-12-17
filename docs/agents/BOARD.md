@@ -25,7 +25,7 @@ T-0011 uses a getter that T-0010 adds to `shotgun.h` — build after both. T-001
 | T-0014 | CTF flag lifecycle & weapon pickup prompts | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `Flag.*`, `CaptureTheFlag/*`, `CaptureTheFlagGameMode.*`, `Weapon.cpp` (overlap/HUD only) | BUG-062..066, BUG-024 | medium |
 | T-0015 | Explosion kill credit & pickup robustness | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `Weapon/Projectile.*`, `ProjectileBullet.cpp`, `ProjectileGranade.cpp`, `ProjectileRocket.cpp`, `PickUps/*` | BUG-067, BUG-068 | medium |
 | T-0017 | Config & build hygiene | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `Config/DefaultGame.ini`, `Config/DefaultInput.ini`, `Shooter.Build.cs`, `ShooterEditor.Target.cs` | BUG-079..083, BUG-026 | low |
-| T-0012 | Movement networking (custom CMC) + character polish | 3b (after T-0011) | new `ShooterMovementComponent.*`, `ShooterCharacter.*`, `CombatComponent.cpp` (aim speed), `ShooterAnimInstance.cpp` | NET-012, BUG-032, BUG-044..048, NET-005, NET-007, PERF-012, BUG-081 (code), DEBT-010 | high (largest) |
+| T-0012 | Movement networking (custom CMC) + character polish | 3b — **done** 2026-12-17 (built, Opus-reviewed + fixes; unverified in editor) | new `ShooterMovementComponent.*`, `ShooterCharacter.*`, `CombatComponent.cpp` (aim speed), `ShooterAnimInstance.cpp` | NET-012, BUG-032, BUG-044..048, NET-005, NET-007, PERF-012, BUG-081 (code), DEBT-010 | high (largest) |
 
 Not scheduled (need a design decision): DEBT-001 Enhanced Input migration, DEBT-002 `TObjectPtr` migration,
 DEBT-006 identifier renames (need CoreRedirects), DEBT-007 splitting `AShooterCharacter`, DEBT-009 global default GameMode.
