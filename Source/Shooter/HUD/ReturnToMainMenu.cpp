@@ -9,6 +9,7 @@
 #include "Components/Slider.h"
 #include "Components/TextBlock.h"
 #include "MultiplayerSessionsSubsystem.h"
+#include "Shooter/Game/BotMatchSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Engine/World.h"
@@ -255,6 +256,18 @@ void UReturnToMainMenu::ReturnButtonClicked()
 	if (ReturnButton)
 	{
 		ReturnButton->SetIsEnabled(false);
+	}
+
+	// Offline bot match (T-0020): no session and no other players. Skip the leave/elim/destroy-session flow and go
+	// straight back to the main menu.
+	UGameInstance* GI = GetGameInstance();
+	UBotMatchSubsystem* BotMatch = GI ? GI->GetSubsystem<UBotMatchSubsystem>() : nullptr;
+	if (BotMatch && BotMatch->IsInBotMatch())
+	{
+		UE_LOG(LogTemp, Log, TEXT("[ReturnToMainMenu] Bot match - leaving without session"));
+		bDestroyIssued = true;
+		BotMatch->LeaveBotMatch();
+		return;
 	}
 
 	UWorld* World = GetWorld();

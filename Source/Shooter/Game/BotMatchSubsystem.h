@@ -1,0 +1,123 @@
+// Offline "Play vs Bots" settings and launch (T-0020).
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "GameFramework/SaveGame.h"
+#include "Shooter/Team.h"
+#include "BotMatchSubsystem.generated.h"
+
+UENUM(BlueprintType)
+enum class EBotMatchMode : uint8
+{
+	FreeForAll UMETA(DisplayName = "Free For All"),
+	Teams UMETA(DisplayName = "Team Deathmatch"),
+	CaptureTheFlag UMETA(DisplayName = "Capture The Flag")
+};
+
+// Order matters: saved games store the index. Append new values at the end only.
+UENUM(BlueprintType)
+enum class EBotDifficulty : uint8
+{
+	Recruit,
+	Regular,
+	Veteran,
+	Elite
+};
+
+USTRUCT(BlueprintType)
+struct FBotMatchSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
+	EBotMatchMode Mode = EBotMatchMode::FreeForAll;
+
+	// Map asset name under /Game/Maps (ShooterMap, Teams, CaptureTheFlag)
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
+	FName Map = FName(TEXT("ShooterMap"));
+
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match", meta = (ClampMin = "1", ClampMax = "15"))
+	int32 BotCount = 5;
+
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
+	EBotDifficulty Difficulty = EBotDifficulty::Regular;
+
+	// Team modes only. ET_NoTeam = let the game balance
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
+	ETeam PlayerTeam = ETeam::ET_NoTeam;
+
+	// Team modes only: add bots until both teams have the same size
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
+	bool bFillTeams = true;
+};
+
+UCLASS()
+class SHOOTER_API UBotMatchSaveGame : public USaveGame
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(SaveGame)
+	FBotMatchSettings Settings;
+};
+
+/**
+ * Holds the bot-match settings for the whole game session (survives map travel), remembers them between launches in a
+ * USaveGame, and starts a standalone match with no online session, so Steam being offline never blocks it.
+ * The menu widget (Blueprint) reads and writes Settings through this subsystem; the bot spawner (T-0021) reads them on
+ * the match map.
+ */
+UCLASS(Config = Game)
+class SHOOTER_API UBotMatchSubsystem : public UGameInstanceSubsystem
+{
+	GENERATED_BODY()
+public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+
+	UFUNCTION(BlueprintPure, Category = "Bot Match")
+	FBotMatchSettings GetSettings() const { return Settings; }
+
+	// Clamps and fixes the values (bot count, map valid for the mode), then saves them
+	UFUNCTION(BlueprintCallable, Category = "Bot Match")
+	void SetSettings(const FBotMatchSettings& NewSettings);
+
+	// Maps that can host the mode (CTF needs flags, team modes need team starts)
+	UFUNCTION(BlueprintPure, Category = "Bot Match")
+	TArray<FName> GetMapsForMode(EBotMatchMode Mode) const;
+
+	// Opens the map standalone with the mode's game mode. Returns false if the settings can't be launched.
+	UFUNCTION(BlueprintCallable, Category = "Bot Match")
+	bool StartBotMatch();
+
+	// True while a bot match started from this subsystem is running (standalone world)
+	UFUNCTION(BlueprintPure, Category = "Bot Match")
+	bool IsInBotMatch() const;
+
+	// Leaves the bot match and opens the main menu. Never touches online sessions.
+	UFUNCTION(BlueprintCallable, Category = "Bot Match")
+	void LeaveBotMatch();
+
+	static constexpr int32 MinBots = 1;
+	static constexpr int32 MaxBots = 15;
+
+protected:
+	// Game mode Blueprints per mode (Config so they can be changed in DefaultGame.ini without a rebuild)
+	UPROPERTY(Config)
+	FSoftClassPath FreeForAllGameMode = FSoftClassPath(TEXT("/Game/BluePrints/GameModes/BP_ShooterGameMode.BP_ShooterGameMode_C"));
+	UPROPERTY(Config)
+	FSoftClassPath TeamsGameMode = FSoftClassPath(TEXT("/Game/BluePrints/GameModes/BP_TeamsGameMode.BP_TeamsGameMode_C"));
+	UPROPERTY(Config)
+	FSoftClassPath CaptureTheFlagGameMode = FSoftClassPath(TEXT("/Game/BluePrints/GameModes/BP_CTFGameMode.BP_CTFGameMode_C"));
+	UPROPERTY(Config)
+	FString MainMenuMap = TEXT("/Game/Maps/StartGameMap");
+
+private:
+	FBotMatchSettings Settings;
+	bool bBotMatchActive = false;
+
+	static const FString SaveSlotName;
+	void SanitizeSettings(FBotMatchSettings& InOut) const;
+	void SaveSettings() const;
+	const FSoftClassPath& GetGameModeFor(EBotMatchMode Mode) const;
+};

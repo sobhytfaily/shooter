@@ -39,7 +39,7 @@ Design and reasoning: `docs/design/BOT_MODE_ANALYSIS.md`. Waves run in order; ta
 |---|---|---|---|---|---|
 | T-0018 | Bot foundation: decouple aim, scoring and teams from player controllers | B1 | — | code | 1 |
 | T-0019 | Navigation and bot hint points on all maps | B1 | — | C++ only; maps on PC | 1 |
-| T-0020 | Offline "Play vs Bots" menu and settings | B1 | — | C++ only; widget on PC | 1 |
+| T-0020 | Offline "Play vs Bots" menu and settings | B1 — **review** 2026-12-17 (C++ on Mac, branch `feat/T-0020-play-vs-bots`; not built; widget on PC) | — | C++ only; widget on PC | 1 |
 | T-0021 | Bot controller, perception and spawning | B2 | T-0018 | code | 1 |
 | T-0022 | Aim model and difficulty presets | B2 | T-0021 | code | 2 |
 | T-0023 | Bot brain v1 (State Tree) | B2 | T-0021 | C++ only; asset on PC | 1 |

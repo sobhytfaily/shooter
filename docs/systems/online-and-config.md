@@ -12,6 +12,14 @@ Separate module (`MULTIPLAYERSESSIONS_API`), a dependency of the game module.
 Flow: **Host** → `CreateSession` (lobbies, presence, `MatchType` setting) → `OnCreateSession` → `ServerTravel(Lobby?listen)`.
 **Join** → `FindSessions(10000)` (Steam worldwide filter) → `OnFindSessions` picks the lowest-ping session with the
 same `MatchType` → `JoinSession` → `OnJoinSession` → (on non-Success: on-screen message, Join re-enabled) `ClientTravel(resolved address)`.
+Offline bot match (T-0020): `UMenu` has an optional `PlayVsBotsButton` (`BindWidgetOptional`) whose click fires the
+BP event `OnPlayVsBotsClicked`; the menu Blueprint opens a settings panel bound to `UBotMatchSubsystem`
+(`Source/Shooter/Game/BotMatchSubsystem.*`, a `UGameInstanceSubsystem`). `FBotMatchSettings` (mode, map, bots 1–15,
+difficulty, player team, fill teams) is saved in the `BotMatchSettings` save slot. `StartBotMatch()` opens
+`/Game/Maps/<Map>` **standalone** (no `?listen`, no session, works with Steam closed) with
+`?game=<mode BP>?bots=?difficulty=?team=?fillteams=`. Game mode BP paths are `Config` properties
+(`[/Script/Shooter.BotMatchSubsystem]` in `DefaultGame.ini`), defaulting to `BP_ShooterGameMode`, `BP_TeamsGameMode`,
+`BP_CTFGameMode` under `/Game/BluePrints/GameModes/`. Allowed maps per mode: FFA any; Teams `Teams`/`CaptureTheFlag`; CTF `CaptureTheFlag`.
 Lobby → match travel: `ALobbyGameMode` (game-flow.md). Leave → `UReturnToMainMenu` (controller-and-hud.md).
 Note: `UMenu::MenuSetup`'s default `LobbyPath` is now `/Game/Maps/Lobby` (T-0016; a BP that passes its own path still wins).
 T-0016: `JoinSession` destroys a stale `NAME_GameSession` first (`bJoinSessionOnDestroy`, then joins from `OnDestroySessionComplete`);

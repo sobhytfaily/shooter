@@ -1,0 +1,113 @@
+// Offline "Play vs Bots" settings and launch (T-0020).
+
+#include "BotMatchSubsystem.h"
+#include "Kismet/GameplayStatics.h"
+#include "Engine/World.h"
+
+const FString UBotMatchSubsystem::SaveSlotName = TEXT("BotMatchSettings");
+
+void UBotMatchSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	if (UBotMatchSaveGame* Saved = Cast<UBotMatchSaveGame>(UGameplayStatics::LoadGameFromSlot(SaveSlotName, 0)))
+	{
+		Settings = Saved->Settings;
+	}
+	SanitizeSettings(Settings);
+}
+
+void UBotMatchSubsystem::SetSettings(const FBotMatchSettings& NewSettings)
+{
+	Settings = NewSettings;
+	SanitizeSettings(Settings);
+	SaveSettings();
+}
+
+TArray<FName> UBotMatchSubsystem::GetMapsForMode(EBotMatchMode Mode) const
+{
+	// Assumption (check on PC): Teams and CaptureTheFlag maps have ATeamPlayerStarts; only CaptureTheFlag has flags.
+	switch (Mode)
+	{
+	case EBotMatchMode::CaptureTheFlag:
+		return { FName(TEXT("CaptureTheFlag")) };
+	case EBotMatchMode::Teams:
+		return { FName(TEXT("Teams")), FName(TEXT("CaptureTheFlag")) };
+	case EBotMatchMode::FreeForAll:
+	default:
+		return { FName(TEXT("ShooterMap")), FName(TEXT("Teams")), FName(TEXT("CaptureTheFlag")) };
+	}
+}
+
+void UBotMatchSubsystem::SanitizeSettings(FBotMatchSettings& InOut) const
+{
+	InOut.BotCount = FMath::Clamp(InOut.BotCount, MinBots, MaxBots);
+	const TArray<FName> Maps = GetMapsForMode(InOut.Mode);
+	if (!Maps.Contains(InOut.Map) && Maps.Num() > 0)
+	{
+		InOut.Map = Maps[0];
+	}
+	if (InOut.PlayerTeam == ETeam::ET_MAX || InOut.Mode == EBotMatchMode::FreeForAll)
+	{
+		InOut.PlayerTeam = ETeam::ET_NoTeam;
+	}
+}
+
+void UBotMatchSubsystem::SaveSettings() const
+{
+	if (UBotMatchSaveGame* Save = Cast<UBotMatchSaveGame>(UGameplayStatics::CreateSaveGameObject(UBotMatchSaveGame::StaticClass())))
+	{
+		Save->Settings = Settings;
+		UGameplayStatics::SaveGameToSlot(Save, SaveSlotName, 0);
+	}
+}
+
+const FSoftClassPath& UBotMatchSubsystem::GetGameModeFor(EBotMatchMode Mode) const
+{
+	switch (Mode)
+	{
+	case EBotMatchMode::Teams: return TeamsGameMode;
+	case EBotMatchMode::CaptureTheFlag: return CaptureTheFlagGameMode;
+	case EBotMatchMode::FreeForAll:
+	default: return FreeForAllGameMode;
+	}
+}
+
+bool UBotMatchSubsystem::StartBotMatch()
+{
+	SanitizeSettings(Settings);
+	SaveSettings();
+
+	const FSoftClassPath& GameModePath = GetGameModeFor(Settings.Mode);
+	if (!GameModePath.IsValid() || Settings.Map.IsNone())
+	{
+		UE_LOG(LogTemp, Error, TEXT("[BotMatch] Can't start: game mode or map not set"));
+		return false;
+	}
+
+	// Standalone: no "?listen", no online session. Bot settings ride along as URL options so the game mode can read
+	// them even without this subsystem (e.g. a future dedicated test map); the subsystem stays the source of truth.
+	const FString Options = FString::Printf(TEXT("game=%s?bots=%d?difficulty=%d?team=%d?fillteams=%d"),
+		*GameModePath.ToString(),
+		Settings.BotCount,
+		static_cast<int32>(Settings.Difficulty),
+		static_cast<int32>(Settings.PlayerTeam),
+		Settings.bFillTeams ? 1 : 0);
+	const FString MapPath = FString::Printf(TEXT("/Game/Maps/%s"), *Settings.Map.ToString());
+
+	UE_LOG(LogTemp, Log, TEXT("[BotMatch] OpenLevel %s ?%s"), *MapPath, *Options);
+	bBotMatchActive = true;
+	UGameplayStatics::OpenLevel(this, FName(*MapPath), true, Options);
+	return true;
+}
+
+bool UBotMatchSubsystem::IsInBotMatch() const
+{
+	const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	return bBotMatchActive && World && World->GetNetMode() == NM_Standalone;
+}
+
+void UBotMatchSubsystem::LeaveBotMatch()
+{
+	bBotMatchActive = false;
+	UGameplayStatics::OpenLevel(this, FName(*MainMenuMap));
+}
