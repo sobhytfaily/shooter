@@ -27,6 +27,7 @@ public:
 
 	virtual void RequestRespawn(class ACharacter* ElimmedCharacter, AController* ElimmedController);
 	void PlayerLeftGame(class AShooterPlayerState* PlayerLeaving);
+	virtual void Logout(AController* Exiting) override;
 	UPROPERTY(EditDefaultsOnly)
 	float WarmUpTime = 10.f;
 
@@ -45,6 +46,7 @@ protected:
 	virtual void OnMatchStateSet() override;
 private:
 	float CountDownTime = 0.f;
+	bool bRestartRequested = false;
 public:
 	FORCEINLINE float GetCountdownTime() const { return CountDownTime; }
 };

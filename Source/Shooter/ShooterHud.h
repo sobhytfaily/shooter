@@ -49,7 +49,7 @@ public:
 	class UAnnouncement* AnnouncementWidget;
 	void AddAnnouncement();
 
-	void AddElimAnnouncement(FString AttackerName, FString VictimName);
+	void AddElimAnnouncement(FString AttackerName, FString VictimName, bool bLocalKill = false);
 protected:
 	virtual void BeginPlay() override;
 

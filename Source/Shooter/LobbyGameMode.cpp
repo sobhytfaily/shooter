@@ -6,6 +6,12 @@
 #include "MultiplayerSessionsSubsystem.h"
 #include "TimerManager.h"
 
+ALobbyGameMode::ALobbyGameMode()
+{
+	// Travel is StartTravelToMatch (no longer hides AGameMode::StartMatch), so the engine's normal match start just
+	// spawns lobby pawns. bDelayedStart stays false so players can move around the lobby while waiting.
+}
+
 void ALobbyGameMode::BeginPlay()
 {
 	Super::BeginPlay();
@@ -14,7 +20,7 @@ void ALobbyGameMode::BeginPlay()
 	GetWorldTimerManager().SetTimer(
 		LobbyTimerHandle,
 		this,
-		&ALobbyGameMode::StartMatch,
+		&ALobbyGameMode::StartTravelToMatch,
 		LobbyWaitTime,
 		false  // Don't loop
 	);
@@ -31,50 +37,54 @@ void ALobbyGameMode::PostLogin(APlayerController* newPlayer)
 	if (GameInstance)
 	{
 		UMultiplayerSessionsSubsystem* Subsystem = GameInstance->GetSubsystem<UMultiplayerSessionsSubsystem>();
-		if (Subsystem && numberOfPlayers >= Subsystem->DesiredNumPublicConnections)
+		if (Subsystem && Subsystem->DesiredNumPublicConnections > 0 && numberOfPlayers >= Subsystem->DesiredNumPublicConnections)
 		{
 			// Lobby is full, start match immediately
 			if (!bMatchStarted)
 			{
 				// Clear the timer and start now
 				GetWorldTimerManager().ClearTimer(LobbyTimerHandle);
-				StartMatch();
+				StartTravelToMatch();
 			}
 		}
 	}
 }
 
-void ALobbyGameMode::StartMatch()
+void ALobbyGameMode::StartTravelToMatch()
 {
 	if (bMatchStarted) return;  // Prevent multiple calls
 
-	bMatchStarted = true;
+	UWorld* world = GetWorld();
+	if (world == nullptr) return;
 
+	// Unknown/empty match type (or missing subsystem) falls back to FreeForAll
+	FString MatchType = "FreeForAll";
 	UGameInstance* GameInstance = GetGameInstance();
-	if (GameInstance)
+	UMultiplayerSessionsSubsystem* Subsystem = GameInstance ? GameInstance->GetSubsystem<UMultiplayerSessionsSubsystem>() : nullptr;
+	if (Subsystem)
 	{
-		UMultiplayerSessionsSubsystem* Subsystem = GameInstance->GetSubsystem<UMultiplayerSessionsSubsystem>();
-		if (Subsystem)
-		{
-			UWorld* world = GetWorld();
-			if (world)
-			{
-				bUseSeamlessTravel = true;
-				FString MatchType = Subsystem->DesiredMatchType;
+		MatchType = Subsystem->DesiredMatchType;
+	}
 
-				if (MatchType == "FreeForAll")
-				{
-					world->ServerTravel(FString("/Game/Maps/ShooterMap?listen"));
-				}
-				else if (MatchType == "Teams")
-				{
-					world->ServerTravel(FString("/Game/Maps/Teams?listen"));
-				}
-				else if (MatchType == "CaptureTheFlag")
-				{
-					world->ServerTravel(FString("/Game/Maps/CaptureTheFlag?listen"));
-				}
-			}
-		}
+	bMatchStarted = true;
+	bUseSeamlessTravel = true;
+
+	// Match is starting: stop advertising the lobby so late players don't find it (BUG-078)
+	if (Subsystem)
+	{
+		Subsystem->StopAdvertisingSession();
+	}
+
+	if (MatchType == "Teams")
+	{
+		world->ServerTravel(FString("/Game/Maps/Teams?listen"));
+	}
+	else if (MatchType == "CaptureTheFlag")
+	{
+		world->ServerTravel(FString("/Game/Maps/CaptureTheFlag?listen"));
+	}
+	else
+	{
+		world->ServerTravel(FString("/Game/Maps/ShooterMap?listen"));
 	}
 }

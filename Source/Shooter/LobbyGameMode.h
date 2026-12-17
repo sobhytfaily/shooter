@@ -15,6 +15,7 @@ class SHOOTER_API ALobbyGameMode : public AGameMode
 	GENERATED_BODY()
 
 public:
+	ALobbyGameMode();
 	virtual void PostLogin(APlayerController* newPlayer) override;
 	virtual void BeginPlay() override;
 
@@ -24,6 +25,6 @@ public:
 
 private:
 	FTimerHandle LobbyTimerHandle;
-	void StartMatch();
+	void StartTravelToMatch();
 	bool bMatchStarted = false;
 };

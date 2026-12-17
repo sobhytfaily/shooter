@@ -70,6 +70,9 @@ protected:
 	void HighPingWarning();
 	void StopHighPingWarning();
 	void CheckPing(float DeltaTime);
+	void ServerCheckHighPing(); // server-side timer: measures this connection's ping itself
+	FTimerHandle ServerPingTimerHandle;
+	bool bTeamScoresHidden = false;
 
 	void ShowReturnToMainMenu();
 
@@ -97,8 +100,6 @@ private:
 
 	UPROPERTY()
 	class UReturnToMainMenu* ReturnToMainMenu;
-
-	bool bReturnToMainMenuOpen = false;
 
 	// Scoreboard (shown while Tab is held)
 	UPROPERTY(EditAnywhere, Category = "HUD")
@@ -128,6 +129,9 @@ private:
 		class UCharacterOverlay* CharacterOverlay;
 
 	bool bIntializeCharacterOverlay = false;
+	bool bCachedHealth = false;
+	bool bCachedScore = false;
+	bool bCachedDeaths = false;
 	float HudCarriedAmmo;
 	bool bIntializeCarriedAmmo;
 	float HudWeaponAmmo;

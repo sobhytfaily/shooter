@@ -100,7 +100,10 @@ void ATeamsGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AShoot
 
 	AShooterGameState* ShooterGameState = Cast<AShooterGameState>(UGameplayStatics::GetGameState(this));
 	AShooterPlayerState* AttackerPlayerState = AttackerController ? Cast<AShooterPlayerState>(AttackerController->PlayerState) : nullptr;
-	if (ShooterGameState && AttackerPlayerState)
+	AShooterPlayerState* VictimPlayerState = VictemController ? Cast<AShooterPlayerState>(VictemController->PlayerState) : nullptr;
+	// No team point outside InProgress or for self-kills
+	if (GetMatchState() != MatchState::InProgress) return;
+	if (ShooterGameState && AttackerPlayerState && AttackerPlayerState != VictimPlayerState)
 	{
 		if (AttackerPlayerState->GetTeam() == ETeam::ET_GreenTeam)
 		{

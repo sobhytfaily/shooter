@@ -10,7 +10,7 @@
 void UScoreboardWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	RefreshScoreboard();
+	// Refresh is done once per Tab press by AShooterPlayerController::ShowScoreboard
 }
 
 void UScoreboardWidget::RefreshScoreboard()
