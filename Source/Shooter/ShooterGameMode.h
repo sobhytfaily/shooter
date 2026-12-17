@@ -27,6 +27,9 @@ public:
 		AController* AttackerController);
 
 	virtual void RequestRespawn(class ACharacter* ElimmedCharacter, AController* ElimmedController);
+	// Picks a start far from living enemies (random among the best few). Used for respawns and the first spawn.
+	AActor* ChooseSafestStart(AController* Player);
+	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	void PlayerLeftGame(class AShooterPlayerState* PlayerLeaving);
 	virtual void Logout(AController* Exiting) override;
 	UPROPERTY(EditDefaultsOnly)

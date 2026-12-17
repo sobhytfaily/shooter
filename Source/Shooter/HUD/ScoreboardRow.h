@@ -31,4 +31,10 @@ public:
 
 	UPROPERTY(meta = (BindWidget))
 	class UTextBlock* KDRatioText;
+public:
+	// Zebra striping + highlight for the local player (called by UScoreboardWidget)
+	void SetRowStyle(int32 Index, bool bIsLocalPlayer);
+protected:
+	virtual void NativeOnInitialized() override;
+	UPROPERTY() TObjectPtr<class UBorder> RowBackground;
 };

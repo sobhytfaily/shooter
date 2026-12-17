@@ -2,6 +2,19 @@
 
 
 #include "ReturnToMainMenu.h"
+#include "ShooterUITheme.h"
+#include "SettingsWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
+#include "Components/SizeBox.h"
+#include "Components/Spacer.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "GameFramework/InputSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/GameModeBase.h"
 #include "Shooter/ShooterCharacter.h"
@@ -128,6 +141,7 @@ bool UReturnToMainMenu::Initialize()
 	{
 		return false;
 	}
+	BuildLayout();
 	return true;
 }
 
@@ -459,29 +473,29 @@ void UReturnToMainMenu::HighlightCurrentResolution()
 	// Reset all button colors to normal
 	if (Resolution1080pButton)
 	{
-		Resolution1080pButton->SetBackgroundColor(FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
+		FShooterUITheme::StyleButton(Resolution1080pButton, false);
 	}
 	if (Resolution1440pButton)
 	{
-		Resolution1440pButton->SetBackgroundColor(FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
+		FShooterUITheme::StyleButton(Resolution1440pButton, false);
 	}
 	if (Resolution4KButton)
 	{
-		Resolution4KButton->SetBackgroundColor(FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
+		FShooterUITheme::StyleButton(Resolution4KButton, false);
 	}
 
 	// Highlight the current resolution button
 	if (CurrentRes.X == 1920 && CurrentRes.Y == 1080 && Resolution1080pButton)
 	{
-		Resolution1080pButton->SetBackgroundColor(FLinearColor(0.0f, 1.0f, 0.0f, 1.0f)); // Green
+		FShooterUITheme::StyleButton(Resolution1080pButton, true); // selected
 	}
 	else if (CurrentRes.X == 2560 && CurrentRes.Y == 1440 && Resolution1440pButton)
 	{
-		Resolution1440pButton->SetBackgroundColor(FLinearColor(0.0f, 1.0f, 0.0f, 1.0f)); // Green
+		FShooterUITheme::StyleButton(Resolution1440pButton, true); // selected
 	}
 	else if (CurrentRes.X == 3840 && CurrentRes.Y == 2160 && Resolution4KButton)
 	{
-		Resolution4KButton->SetBackgroundColor(FLinearColor(0.0f, 1.0f, 0.0f, 1.0f)); // Green
+		FShooterUITheme::StyleButton(Resolution4KButton, true); // selected
 	}
 }
 
@@ -558,28 +572,57 @@ void UReturnToMainMenu::HighlightCurrentGraphicsQuality()
 	// Reset all button colors to normal
 	if (LowQualityButton)
 	{
-		LowQualityButton->SetBackgroundColor(FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
+		FShooterUITheme::StyleButton(LowQualityButton, false);
 	}
 	if (MediumQualityButton)
 	{
-		MediumQualityButton->SetBackgroundColor(FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
+		FShooterUITheme::StyleButton(MediumQualityButton, false);
 	}
 	if (HighQualityButton)
 	{
-		HighQualityButton->SetBackgroundColor(FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
+		FShooterUITheme::StyleButton(HighQualityButton, false);
 	}
 
 	// Highlight the current quality button
 	if (CurrentGraphicsQuality == 0 && LowQualityButton)
 	{
-		LowQualityButton->SetBackgroundColor(FLinearColor(0.0f, 1.0f, 0.0f, 1.0f)); // Green
+		FShooterUITheme::StyleButton(LowQualityButton, true); // selected
 	}
 	else if (CurrentGraphicsQuality == 1 && MediumQualityButton)
 	{
-		MediumQualityButton->SetBackgroundColor(FLinearColor(0.0f, 1.0f, 0.0f, 1.0f)); // Green
+		FShooterUITheme::StyleButton(MediumQualityButton, true); // selected
 	}
 	else if (CurrentGraphicsQuality == 2 && HighQualityButton)
 	{
-		HighQualityButton->SetBackgroundColor(FLinearColor(0.0f, 1.0f, 0.0f, 1.0f)); // Green
+		FShooterUITheme::StyleButton(HighQualityButton, true); // selected
 	}
+}
+
+void UReturnToMainMenu::NativeConstruct()
+{
+	Super::NativeConstruct();
+}
+
+// ==================== THEMED LAYOUT ====================
+
+void UReturnToMainMenu::OnResumeClicked()
+{
+	MenuTearDown();
+}
+
+void UReturnToMainMenu::BuildLayout()
+{
+	if (bLayoutBuilt || !WidgetTree || !ReturnButton) return;
+	bLayoutBuilt = true;
+
+	// The Blueprint layout is replaced by the shared code-built settings screen. The old bound widgets
+	// (resolution/quality buttons, slider) stay alive but detached, so the legacy functions remain harmless.
+	USettingsWidget* Settings = CreateWidget<USettingsWidget>(this, USettingsWidget::StaticClass());
+	if (!Settings) return;
+	if (CurrentResolutionText) Settings->SetDisplayFont(CurrentResolutionText->GetFont());
+	Settings->SetKicker(TEXT("PAUSED"));
+	ResumeButton = Settings->AddFooterButton(TEXT("RESUME"), true);
+	ResumeButton->OnClicked.AddDynamic(this, &UReturnToMainMenu::OnResumeClicked);
+	Settings->AddExistingFooterButton(ReturnButton, TEXT("LEAVE MATCH"), false);
+	WidgetTree->RootWidget = Settings;
 }

@@ -74,6 +74,7 @@ class SHOOTER_API UBotMatchSubsystem : public UGameInstanceSubsystem
 	GENERATED_BODY()
 public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
 
 	UFUNCTION(BlueprintPure, Category = "Bot Match")
 	FBotMatchSettings GetSettings() const { return Settings; }
@@ -115,6 +116,9 @@ protected:
 private:
 	FBotMatchSettings Settings;
 	bool bBotMatchActive = false;
+	FDelegateHandle MenuHandle;
+	FDelegateHandle SettingsHandle;
+	void OpenSettingsPanel(class UMenu* Menu);
 
 	static const FString SaveSlotName;
 	void SanitizeSettings(FBotMatchSettings& InOut) const;

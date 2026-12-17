@@ -2,6 +2,7 @@
 
 #include "ScoreboardWidget.h"
 #include "ScoreboardRow.h"
+#include "ShooterUITheme.h"
 #include "Components/VerticalBox.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
@@ -10,6 +11,8 @@
 void UScoreboardWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	FShooterUITheme::ApplyToTree(this);
+	FShooterUITheme::AddBackdrop(this, FLinearColor(0.f, 0.f, 0.f, 0.45f));
 	// Refresh is done once per Tab press by AShooterPlayerController::ShowScoreboard
 }
 
@@ -41,6 +44,8 @@ void UScoreboardWidget::RefreshScoreboard()
 	});
 
 	// Create one row widget per player
+	int32 RowIndex = 0;
+	const APlayerState* LocalPS = GetOwningPlayerState();
 	for (AShooterPlayerState* SPS : SortedPlayers)
 	{
 		UScoreboardRow* Row = CreateWidget<UScoreboardRow>(GetOwningPlayer(), RowClass);
@@ -51,6 +56,7 @@ void UScoreboardWidget::RefreshScoreboard()
 				FMath::FloorToInt(SPS->GetScore()),
 				SPS->GetDeaths()
 			);
+			Row->SetRowStyle(RowIndex++, SPS == LocalPS);
 			PlayerListBox->AddChildToVerticalBox(Row);
 		}
 	}

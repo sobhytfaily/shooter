@@ -5,12 +5,27 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
+#include "NavLinkCustomComponent.h"
 #include "Engine/World.h"
 
 AShooterNavLinkProxy::AShooterNavLinkProxy()
 {
 	// Ladders are the smart link; the simple (straight-line) links stay only as the editor's helper for placing ends
 	bSmartLinkIsRelevant = true;
+}
+
+void AShooterNavLinkProxy::SetLadderEndpoints(const FVector& WorldBottom, const FVector& WorldTop)
+{
+	const FTransform& T = GetActorTransform();
+	const FVector Left = T.InverseTransformPosition(WorldBottom);
+	const FVector Right = T.InverseTransformPosition(WorldTop);
+	PointLinks.Reset();
+	if (UNavLinkCustomComponent* Smart = GetSmartLinkComp())
+	{
+		Smart->SetLinkData(Left, Right, ENavLinkDirection::BothWays);
+	}
+	bSmartLinkIsRelevant = true;
+	Modify();
 }
 
 void AShooterNavLinkProxy::BeginPlay()

@@ -5,6 +5,7 @@
 #include "ShooterCharacter.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerStart.h"
+#include "EngineUtils.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/GameState/ShooterGameState.h"
@@ -113,12 +114,9 @@ void AShooterGameMode::RequestRespawn(ACharacter* ElimmedCharacter, AController*
 	// No respawn outside InProgress (a pawn spawned during Cooldown would have gameplay enabled)
 	if (ElimmedController && GetMatchState() == MatchState::InProgress)
 	{
-		TArray<AActor*> StartActors;
-		UGameplayStatics::GetAllActorsOfClass(this, APlayerStart::StaticClass(), StartActors);
-		if (StartActors.Num() > 0)
+		if (AActor* Start = ChooseSafestStart(ElimmedController))
 		{
-			int32 Selection = FMath::RandRange(0, StartActors.Num() - 1);
-			RestartPlayerAtPlayerStart(ElimmedController, StartActors[Selection]);
+			RestartPlayerAtPlayerStart(ElimmedController, Start);
 		}
 		else
 		{
@@ -155,3 +153,49 @@ void AShooterGameMode::PlayerLeftGame(AShooterPlayerState* LeavingPlayer)
 }
 
 
+
+AActor* AShooterGameMode::ChooseSafestStart(AController* Player)
+{
+	TArray<AActor*> StartActors;
+	UGameplayStatics::GetAllActorsOfClass(this, APlayerStart::StaticClass(), StartActors);
+	if (StartActors.Num() == 0) return nullptr;
+
+	// Living enemies: every other living shooter (team modes move the pawn to a team start afterwards anyway)
+	TArray<FVector> EnemyLocations;
+	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+	{
+		AShooterCharacter* Other = *It;
+		if (Other && !Other->IsElimed() && Other->GetController() != Player)
+		{
+			EnemyLocations.Add(Other->GetActorLocation());
+		}
+	}
+	if (EnemyLocations.Num() == 0)
+	{
+		return StartActors[FMath::RandRange(0, StartActors.Num() - 1)];
+	}
+
+	// Score = distance to the nearest enemy; pick randomly among the best 3 so spawns aren't predictable
+	TArray<TPair<float, AActor*>> Scored;
+	for (AActor* Start : StartActors)
+	{
+		float Nearest = TNumericLimits<float>::Max();
+		for (const FVector& Enemy : EnemyLocations)
+		{
+			Nearest = FMath::Min(Nearest, FVector::DistSquared(Start->GetActorLocation(), Enemy));
+		}
+		Scored.Add(TPair<float, AActor*>(Nearest, Start));
+	}
+	Scored.Sort([](const TPair<float, AActor*>& A, const TPair<float, AActor*>& B) { return A.Key > B.Key; });
+	const int32 Pool = FMath::Min(3, Scored.Num());
+	return Scored[FMath::RandRange(0, Pool - 1)].Value;
+}
+
+AActor* AShooterGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+	if (AActor* Start = ChooseSafestStart(Player))
+	{
+		return Start;
+	}
+	return Super::ChoosePlayerStart_Implementation(Player);
+}

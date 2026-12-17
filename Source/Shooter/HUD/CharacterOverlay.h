@@ -64,4 +64,6 @@ public:
 		 UImage* DamageIndicator;
 private:
 
+protected:
+	virtual void NativeConstruct() override;
 };

@@ -3,6 +3,10 @@
 #include "BotMatchSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
+#include "Menu.h"
+#include "BotMatchSettingsWidget.h"
+#include "Shooter/HUD/SettingsWidget.h"
+#include "GameFramework/PlayerController.h"
 
 const FString UBotMatchSubsystem::SaveSlotName = TEXT("BotMatchSettings");
 
@@ -14,6 +18,29 @@ void UBotMatchSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		Settings = Saved->Settings;
 	}
 	SanitizeSettings(Settings);
+	MenuHandle = UMenu::OnPlayVsBotsRequested.AddUObject(this, &UBotMatchSubsystem::OpenSettingsPanel);
+	SettingsHandle = UMenu::OnSettingsRequested.AddLambda([this](UMenu* Menu)
+	{
+		APlayerController* PC = GetGameInstance() ? GetGameInstance()->GetFirstLocalPlayerController() : nullptr;
+		USettingsWidget::OpenFromMainMenu(PC, Menu ? Menu->GetMenuFont() : FSlateFontInfo());
+	});
+}
+
+void UBotMatchSubsystem::Deinitialize()
+{
+	UMenu::OnPlayVsBotsRequested.Remove(MenuHandle);
+	UMenu::OnSettingsRequested.Remove(SettingsHandle);
+	Super::Deinitialize();
+}
+
+void UBotMatchSubsystem::OpenSettingsPanel(UMenu* Menu)
+{
+	APlayerController* PC = GetGameInstance() ? GetGameInstance()->GetFirstLocalPlayerController() : nullptr;
+	if (!PC) return;
+	UBotMatchSettingsWidget* Panel = CreateWidget<UBotMatchSettingsWidget>(PC, UBotMatchSettingsWidget::StaticClass());
+	if (!Panel) return;
+	if (Menu) Panel->SetBaseFont(Menu->GetMenuFont());
+	Panel->Open(PC);
 }
 
 void UBotMatchSubsystem::SetSettings(const FBotMatchSettings& NewSettings)

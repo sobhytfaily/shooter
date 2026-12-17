@@ -7,6 +7,13 @@
 #include "Interfaces/OnlineSessionInterface.h"
 #include "Menu.generated.h"
 
+class UMenu;
+// Fired when "Play vs Bots" is clicked. The game module (UBotMatchSubsystem) binds it to open its settings panel,
+// because this plugin can't depend on the game module.
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnMenuPlayVsBots, UMenu*);
+// Fired when "Settings" is clicked; the game module opens its settings screen.
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnMenuSettings, UMenu*);
+
 /**
  * 
  */
@@ -17,6 +24,12 @@ class MULTIPLAYERSESSIONS_API UMenu : public UUserWidget
 public:
 	UFUNCTION(BlueprintCallable)
 	void MenuSetup(int32 NumberOfPublicConnections = 4, FString TypeOfMatch = FString(TEXT("FreeForAll")), FString LobbyPath = FString(TEXT("/Game/Maps/Lobby")));
+
+	static FOnMenuPlayVsBots OnPlayVsBotsRequested;
+	static FOnMenuSettings OnSettingsRequested;
+
+	// Font of the Host button's label, so panels opened from the menu can match its look
+	FSlateFontInfo GetMenuFont() const;
 	
 protected:
 
@@ -60,6 +73,13 @@ private:
 	UFUNCTION()
 	void PlayVsBotsButtonClicked();
 
+	// Built in code under Host/Join
+	UPROPERTY()
+	UButton* SettingsButton = nullptr;
+
+	UFUNCTION()
+	void SettingsButtonClicked();
+
 	void MenuTearDown();
 
 	// The subsystem designed to handle all online session functionality
@@ -72,4 +92,6 @@ private:
 	UPROPERTY(BlueprintReadWrite, meta = (AllowPrivateAccess = "true "))
 	FString MatchType{TEXT("FreeForAll")};
 	FString PathToLobby{TEXT("")};
+protected:
+	virtual void NativeConstruct() override;
 };

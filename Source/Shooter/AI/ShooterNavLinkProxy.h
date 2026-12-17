@@ -23,6 +23,11 @@ class SHOOTER_API AShooterNavLinkProxy : public ANavLinkProxy
 public:
 	AShooterNavLinkProxy();
 
+	// Editor/script helper: place the ladder ends in world space (bottom = floor in front of the ladder, top = floor where
+	// the climber steps off). Sets the smart link both ways and removes the simple links so only the climb is used.
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Ladder")
+	void SetLadderEndpoints(const FVector& WorldBottom, const FVector& WorldTop);
+
 	// Give up after this long (blocked ladder) and let path following repath
 	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "1.0"))
 	float MaxClimbTime = 8.f;

@@ -117,4 +117,13 @@ private:
 	void TravelToMainMenu();
 
 
+protected:
+	virtual void NativeConstruct() override;
+
+	// Replaces the Blueprint layout with the themed two-panel layout (settings left, controls right).
+	// The bound buttons/slider/texts are moved into it, so all existing logic keeps working.
+	void BuildLayout();
+	UFUNCTION() void OnResumeClicked();
+	UPROPERTY() TObjectPtr<UButton> ResumeButton;
+	bool bLayoutBuilt = false;
 };

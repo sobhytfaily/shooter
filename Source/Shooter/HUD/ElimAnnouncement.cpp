@@ -12,3 +12,11 @@ void UElimAnnouncement::SetElimAnnouncementText(FString AttackerName, FString Vi
 		AnnouncementText->SetText(FText::FromString(ElimAnnouncementText));
 	}
 }
+
+#include "ShooterUITheme.h"
+
+void UElimAnnouncement::NativeConstruct()
+{
+	Super::NativeConstruct();
+	FShooterUITheme::ApplyToTree(this);
+}

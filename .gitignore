@@ -403,3 +403,4 @@ node_modules/
 # Note: after changing this file run:
 # git rm -r --cached . && git add . && git commit -m "Apply .gitignore"
 # Then git push origin master
+MapBackups/

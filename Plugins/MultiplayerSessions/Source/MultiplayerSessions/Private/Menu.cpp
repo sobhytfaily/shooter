@@ -6,6 +6,16 @@
 #include "MultiplayerSessionsSubsystem.h"
 #include "OnlineSessionSettings.h"
 #include "OnlineSubsystem.h"
+#include "Components/TextBlock.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/PanelWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "ShooterUITheme.h"
+#include "GeneralProjectSettings.h"
+
+FOnMenuPlayVsBots UMenu::OnPlayVsBotsRequested;
+FOnMenuSettings UMenu::OnSettingsRequested;
 
 void UMenu::MenuSetup(int32 NumberOfPublicConnections, FString TypeOfMatch, FString LobbyPath)
 {
@@ -68,9 +78,90 @@ bool UMenu::Initialize()
 	{
 		JoinButton->OnClicked.AddDynamic(this, &ThisClass::JoinButtonClicked);
 	}
+	// No PlayVsBotsButton in the widget Blueprint: build one in the Host button's panel, styled like Host
+	if (!PlayVsBotsButton && HostButton && WidgetTree)
+	{
+		if (UPanelWidget* Parent = HostButton->GetParent())
+		{
+			PlayVsBotsButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("PlayVsBotsButton"));
+			PlayVsBotsButton->SetStyle(HostButton->GetStyle());
+			PlayVsBotsButton->SetBackgroundColor(HostButton->GetBackgroundColor());
+			UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+			Label->SetText(FText::FromString(TEXT("PLAY VS BOTS")));
+			if (UTextBlock* HostLabel = Cast<UTextBlock>(HostButton->GetContent()))
+			{
+				Label->SetFont(HostLabel->GetFont());
+				Label->SetColorAndOpacity(HostLabel->GetColorAndOpacity());
+			}
+			PlayVsBotsButton->AddChild(Label);
+			UPanelSlot* NewSlot = Parent->AddChild(PlayVsBotsButton);
+			UCanvasPanelSlot* HostSlot = Cast<UCanvasPanelSlot>(HostButton->Slot);
+			if (UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(NewSlot))
+			{
+				if (HostSlot)
+				{
+					// Same anchors as Host, one row above it
+					CanvasSlot->SetAnchors(HostSlot->GetAnchors());
+					CanvasSlot->SetAlignment(HostSlot->GetAlignment());
+					FVector2D Pos = HostSlot->GetPosition();
+					Pos.Y -= FMath::Max(HostSlot->GetSize().Y, 40.f) + 20.f;
+					CanvasSlot->SetPosition(Pos);
+					CanvasSlot->SetAutoSize(true);
+				}
+			}
+		}
+	}
 	if (PlayVsBotsButton)
 	{
 		PlayVsBotsButton->OnClicked.AddDynamic(this, &ThisClass::PlayVsBotsButtonClicked);
+	}
+
+	// Settings button: placed next to the Blueprint's EXIT button (same anchors), or under Host if there is none
+	if (!SettingsButton && WidgetTree)
+	{
+		UButton* ExitButton = nullptr;
+		WidgetTree->ForEachWidget([&ExitButton](UWidget* W)
+		{
+			if (UButton* B = Cast<UButton>(W))
+			{
+				if (const UTextBlock* L = Cast<UTextBlock>(B->GetContent()))
+				{
+					if (L->GetText().ToString().TrimStartAndEnd().Equals(TEXT("EXIT"), ESearchCase::IgnoreCase)) ExitButton = B;
+				}
+			}
+		});
+		UButton* Anchor = ExitButton ? ExitButton : HostButton;
+		UCanvasPanelSlot* AnchorSlot = Anchor ? Cast<UCanvasPanelSlot>(Anchor->Slot) : nullptr;
+		UCanvasPanel* Canvas = AnchorSlot ? Cast<UCanvasPanel>(AnchorSlot->Parent) : nullptr;
+		if (Canvas)
+		{
+			SettingsButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("SettingsButton"));
+			UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+			Label->SetText(FText::FromString(TEXT("SETTINGS")));
+			if (const UTextBlock* AnchorLabel = Cast<UTextBlock>(Anchor->GetContent()))
+			{
+				Label->SetFont(AnchorLabel->GetFont());
+			}
+			SettingsButton->AddChild(Label);
+			UCanvasPanelSlot* S = Canvas->AddChildToCanvas(SettingsButton);
+			S->SetAnchors(AnchorSlot->GetAnchors());
+			S->SetAlignment(AnchorSlot->GetAlignment());
+			S->SetAutoSize(true);
+			S->SetZOrder(AnchorSlot->GetZOrder());
+			FVector2D Pos = AnchorSlot->GetPosition();
+			if (ExitButton)
+			{
+				Anchor->ForceLayoutPrepass();
+				const float W = AnchorSlot->GetAutoSize() ? Anchor->GetDesiredSize().X : AnchorSlot->GetSize().X;
+				Pos.X += FMath::Max(W, 80.f) + 16.f;
+			}
+			else
+			{
+				Pos.Y += FMath::Max(AnchorSlot->GetSize().Y, 40.f) + 20.f;
+			}
+			S->SetPosition(Pos);
+			SettingsButton->OnClicked.AddDynamic(this, &ThisClass::SettingsButtonClicked);
+		}
 	}
 
 	return true;
@@ -238,6 +329,7 @@ void UMenu::JoinButtonClicked()
 void UMenu::PlayVsBotsButtonClicked()
 {
 	OnPlayVsBotsClicked();
+	OnPlayVsBotsRequested.Broadcast(this);
 }
 
 void UMenu::MenuTearDown()
@@ -270,4 +362,62 @@ void UMenu::NativeDestruct()
 	MenuTearDown();
 
 	Super::NativeDestruct();
+}
+FSlateFontInfo UMenu::GetMenuFont() const
+{
+	if (HostButton)
+	{
+		if (const UTextBlock* HostLabel = Cast<UTextBlock>(HostButton->GetContent()))
+		{
+			return HostLabel->GetFont();
+		}
+	}
+	return FSlateFontInfo();
+}
+
+void UMenu::NativeConstruct()
+{
+	Super::NativeConstruct();
+	if (!WidgetTree) return;
+
+	FShooterUITheme::ApplyToTree(this);
+	FShooterUITheme::StyleButton(PlayVsBotsButton, true);   // the offline mode is the headline action
+
+	// Glass plate behind the play buttons
+	TArray<UWidget*> PlayButtons;
+	for (UWidget* W : TArray<UWidget*>{ PlayVsBotsButton, HostButton, JoinButton }) { if (W) PlayButtons.Add(W); }
+	FShooterUITheme::AddFadeBehind(this, PlayButtons, FMargin(160.f, 26.f, 60.f, 26.f), EUIFade::FromRight, true);
+
+	// Game title + version, bottom-left
+	UCanvasPanel* Root = Cast<UCanvasPanel>(WidgetTree->RootWidget);
+	if (Root && !WidgetTree->FindWidget(TEXT("UATitle")))
+	{
+		const FSlateFontInfo BaseFont = GetMenuFont();
+		auto AddText = [&](FName Name, const FString& Str, int32 Size, const FLinearColor& Color, const FVector2D& Pos)
+		{
+			UTextBlock* T = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
+			T->SetText(FText::FromString(Str));
+			FSlateFontInfo Font = BaseFont.HasValidFont() ? BaseFont : T->GetFont();
+			Font.Size = Size;
+			T->SetFont(Font);
+			T->SetColorAndOpacity(FSlateColor(Color));
+			FShooterUITheme::StyleText(T, 2);
+			T->SetVisibility(ESlateVisibility::HitTestInvisible);
+			UCanvasPanelSlot* S = Root->AddChildToCanvas(T);
+			S->SetAnchors(FAnchors(0.f, 1.f));
+			S->SetAlignment(FVector2D(0.f, 1.f));
+			S->SetAutoSize(true);
+			S->SetPosition(Pos);
+			S->SetZOrder(10);
+		};
+		AddText(TEXT("UAKicker"), TEXT("TACTICAL ARENA SHOOTER"), 16, FShooterUITheme::Accent, FVector2D(64.f, -150.f));
+		AddText(TEXT("UATitle"), TEXT("URBAN ASSAULT"), 72, FShooterUITheme::Text, FVector2D(60.f, -62.f));
+		const FString Version = GetDefault<UGeneralProjectSettings>()->ProjectVersion;
+		AddText(TEXT("UAVersion"), FString::Printf(TEXT("v%s"), *Version), 14, FShooterUITheme::TextMuted, FVector2D(66.f, -36.f));
+	}
+}
+
+void UMenu::SettingsButtonClicked()
+{
+	OnSettingsRequested.Broadcast(this);
 }

@@ -22,4 +22,6 @@ public:
 
 	UPROPERTY(meta = (BindWidget))
 	class UTextBlock* AnnouncementText;
+protected:
+	virtual void NativeConstruct() override;
 };

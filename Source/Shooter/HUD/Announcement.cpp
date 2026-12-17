@@ -3,3 +3,11 @@
 
 #include "Announcement.h"
 
+
+#include "ShooterUITheme.h"
+
+void UAnnouncement::NativeConstruct()
+{
+	Super::NativeConstruct();
+	FShooterUITheme::ApplyToTree(this);
+}
