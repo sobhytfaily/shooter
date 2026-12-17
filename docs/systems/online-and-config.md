@@ -13,14 +13,22 @@ Flow: **Host** → `CreateSession` (lobbies, presence, `MatchType` setting) → 
 **Join** → `FindSessions(10000)` (Steam worldwide filter) → `OnFindSessions` picks the lowest-ping session with the
 same `MatchType` → `JoinSession` → `OnJoinSession` → (on non-Success: on-screen message, Join re-enabled) `ClientTravel(resolved address)`.
 Lobby → match travel: `ALobbyGameMode` (game-flow.md). Leave → `UReturnToMainMenu` (controller-and-hud.md).
-Note: `UMenu::MenuSetup`'s default `LobbyPath` is `/Game/ThirdPersonCPP/Maps/Lobby`; the BP must pass `/Game/Maps/Lobby`.
+Note: `UMenu::MenuSetup`'s default `LobbyPath` is now `/Game/Maps/Lobby` (T-0016; a BP that passes its own path still wins).
+T-0016: `JoinSession` destroys a stale `NAME_GameSession` first (`bJoinSessionOnDestroy`, then joins from `OnDestroySessionComplete`);
+Create/Find/Join validate world + local player + net id and broadcast failure (menu re-enables buttons). The subsystem
+destroys a leftover session when a standalone world loads (`PostLoadMapWithWorld`, i.e. back at the main menu after host
+left / connection loss). `StopAdvertisingSession()` (host) hides the lobby from Find; `ALobbyGameMode` should call it before
+travelling to the match. `UMenu` unbinds its subsystem delegates in `NativeDestruct`.
+Leave flow (`UReturnToMainMenu`): binds `OnLeftGame` once before `ServerLeaveGame`; no pawn -> leaves immediately; 5 s fallback
+timer if `OnLeftGame` never fires; always travels to `/Game/Maps/StartGameMap` even if `DestroySession` failed. Resolution presets are
+clamped to the desktop resolution and keep the current window mode; sensitivity is flushed to disk on menu teardown.
 
 ## Online config (`Config/DefaultEngine.ini`)
 - `DefaultPlatformService=Steam`, `SteamDevAppId=4797420`, net driver `SteamSocketsNetDriver` with `IpNetDriver` fallback.
 - Plugins (`Shooter.uproject`): `OnlineSubsystemSteam`, `SteamSockets`, `HDRIBackdrop`, `ModelingToolsEditorMode` (editor).
-- Game module deps (`Source/Shooter/Shooter.Build.cs`): Core, CoreUObject, Engine, InputCore, Niagara, MultiplayerSessions,
-  OnlineSubsystem, OnlineSubsystemSteam. (UMG comes via `.uproject` AdditionalDependencies.)
-- `DefaultGame.ini`: `MaxPlayers=100`.
+- Game module deps (`Source/Shooter/Shooter.Build.cs`): Core, CoreUObject, Engine, InputCore, UMG, Slate, SlateCore, Niagara, MultiplayerSessions,
+  OnlineSubsystem, OnlineSubsystemSteam (T-0017, BUG-082).
+- `DefaultGame.ini`: `[/Script/Engine.GameSession] MaxPlayers=100` (section name fixed in T-0017; session size actually comes from `DesiredNumPublicConnections`).
 
 ## Maps — `Content/Maps/`
 `StartGameMap` (default + editor startup; main menu), `Lobby`, `ShooterMap` (FFA), `Teams`, `CaptureTheFlag`,
@@ -32,16 +40,17 @@ each map's World Settings overrides it.
 | Action | Keyboard/Mouse | Gamepad |
 |---|---|---|
 | Jump | Space | Face Bottom |
-| Equip | E | Face Left |
+| Equip | E | Face Top |
 | Crouch | Left Ctrl | Face Right |
 | Aim / Fire | RMB / LMB | LT / RT |
-| Reload | R | Face Left (**same as Equip**, BUG-026) |
+| Reload | R | Face Left |
 | Gernade / SmokeGernade | G / H | RB / LB |
 | ChangeFOV (TPS↔FPS) | V | D-pad Down |
-| SwapToPrimary / SwapToSecondary | 1 / 2 | Face Top / — |
+| SwapToPrimary / SwapToSecondary | 1 / 2 | D-pad Left / D-pad Right |
 | Sprint (hold) / SprintToggle | Left Shift / — | — / Left Stick click |
 | Quit (menu) | P, Esc | Special Right |
 | Scoreboard | Tab | — |
+Mouse smoothing off; right-stick deadzone 0.25 on both axes (T-0017).
 Axes: MoveForward (W/S, LeftY), MoveRight (D/A, LeftX), Turn (MouseX, RightX), LookUp (MouseY inverted, RightY).
 
 ## Content layout (`Content/`)
@@ -59,4 +68,4 @@ Close the editor first or use Live Coding (Ctrl+Alt+F11) from inside the editor;
 running editor has loaded.
 
 ## Open issues
-BUG-021 / BUG-022 fixed in T-0006 (unverified in editor), BUG-026 (gamepad binding clash).
+BUG-021 / BUG-022 fixed in T-0006, BUG-026/079/080/081/082/083 fixed in T-0017 (all unverified in editor).
