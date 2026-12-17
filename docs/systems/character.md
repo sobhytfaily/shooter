@@ -56,6 +56,10 @@ One-time HUD init (ammo HUD is push-driven now, no per-frame `UpdateHudAmmo`; PE
 - **Ladder:** `SetIsOnLadder` (BlueprintCallable — called from `BP_Ladder`) switches to `MOVE_Flying`, forward
   input becomes vertical. Runs on authority and autonomous proxy only (not sim proxies); no-op if state unchanged;
   caches MaxAcceleration / BrakingDecelerationFlying / MaxFlySpeed / GravityScale on enter and restores them on exit.
+- **Bots on ladders (T-0019):** `AShooterNavLinkProxy` (`AI/ShooterNavLinkProxy.*`, a smart `NavLinkProxy` placed
+  per ladder) catches a bot's path at the ladder, calls `SetIsOnLadder(true)`, pushes up/down input on a 0.05 s timer
+  (only while someone climbs) until the feet pass the far point, glides onto the ledge, then `SetIsOnLadder(false)` and
+  `ResumePathFollowing`. 8 s timeout. Map hints for bots: `ABotHintPoint` (`AI/BotHintPoint.*`).
 - **Crouch** toggles; `Jump` while crouched uncrouches.
 
 ## Camera: third ↔ first person

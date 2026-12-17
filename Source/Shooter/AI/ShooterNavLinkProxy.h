@@ -1,0 +1,62 @@
+// Ladder nav link for bots (T-0019).
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Navigation/NavLinkProxy.h"
+#include "ShooterNavLinkProxy.generated.h"
+
+/**
+ * Smart nav link for ladders (BP_Ladder, the watch tower). Place one per ladder: one end on the floor in front of the
+ * ladder, the other on the floor at the top. Set the smart link's end points (Smart Link > "Copy End Points from Simple
+ * Link" in the details panel) and keep the direction Both Ways.
+ *
+ * When a bot's path reaches the link, path following pauses and this actor drives the climb on the server with the
+ * character's existing ladder logic (SetIsOnLadder: flying mode, no gravity), moving up or down until the bot is past the
+ * far end, then hands the bot back to path following. Players are unaffected (only path-following agents use links).
+ * Jump-ups and drop-downs don't need this class: use a plain NavLinkProxy.
+ */
+UCLASS()
+class SHOOTER_API AShooterNavLinkProxy : public ANavLinkProxy
+{
+	GENERATED_BODY()
+public:
+	AShooterNavLinkProxy();
+
+	// Give up after this long (blocked ladder) and let path following repath
+	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "1.0"))
+	float MaxClimbTime = 8.f;
+
+	// Going up: climb until the feet are this far above the top point before stepping off
+	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "0.0"))
+	float TopOvershoot = 25.f;
+
+	// Horizontal distance to the far point that counts as arrived
+	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "10.0"))
+	float ArriveRadius = 50.f;
+
+	// How often the climb is updated while a bot is on the link (seconds). No cost when nobody climbs.
+	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "0.01"))
+	float UpdateInterval = 0.05f;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	UFUNCTION()
+	void HandleSmartLinkReached(AActor* MovingActor, const FVector& DestinationPoint);
+
+private:
+	struct FClimb
+	{
+		FVector Destination = FVector::ZeroVector;
+		double StartTime = 0.0;
+		bool bGoingUp = true;
+		bool bAtHeight = false;
+	};
+	TMap<TWeakObjectPtr<class AShooterCharacter>, FClimb> Climbers;
+	FTimerHandle ClimbTimer;
+
+	void UpdateClimbers();
+	void FinishClimb(class AShooterCharacter* Character);
+};

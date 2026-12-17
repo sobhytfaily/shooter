@@ -8,7 +8,9 @@ public class Shooter : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "Niagara", "MultiplayerSessions", "OnlineSubsystem", "OnlineSubsystemSteam"});
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "Niagara", "MultiplayerSessions", "OnlineSubsystem", "OnlineSubsystemSteam",
+			// Bot mode (T-0018). StateTree / GameplayStateTree plugins must also be enabled in Shooter.uproject.
+			"AIModule", "NavigationSystem", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule"});
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 
