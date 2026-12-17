@@ -14,9 +14,10 @@ class SHOOTER_API ACaptureTheFlagGameMode : public ATeamsGameMode
 {
 	GENERATED_BODY()
 public:
+	// Controllers may be player or AI controllers (bots); either may be null
 	virtual void PlayerEliminated(class AShooterCharacter* ElimedCharacter,
-		class AShooterPlayerController* VictemController,
-		AShooterPlayerController* AttackerController) override;	
+		AController* VictemController,
+		AController* AttackerController) override;	
 	virtual void Logout(AController* Exiting) override;
 	void FlagCaptured(class AFlag* Flag, class AFlagZone* Zone);
 };

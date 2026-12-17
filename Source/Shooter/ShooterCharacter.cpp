@@ -235,7 +235,8 @@ void AShooterCharacter::BeginPlay()
 		CameraBoom->TargetArmLength = 300.f;
 		CameraBoom->SocketOffset    = FVector(0.f, 100.f, 50.f);
 	}
-	if (IsLocallyControlled())
+	// Human-only (bots are locally controlled on the server, T-0018)
+	if (IsLocallyControlled() && IsPlayerControlled())
 	{
 		inFirst = false;
 		SetFirstPersonBodyVisibility(false);
@@ -873,8 +874,8 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 	if(Health == 0.f) 
 	{
 			PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(Controller) : PlayerController;
+			// Kill marker is HUD feedback: only for a human attacker. Null for bots and environmental damage.
 			AShooterPlayerController* AttackerContoller = Cast<AShooterPlayerController>(InstigatorController);
-			// AttackerContoller can be null for environmental damage (fall damage, etc.) - guard the deref.
 			if (AttackerContoller)
 			{
 				AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(AttackerContoller->GetCharacter());
@@ -883,7 +884,8 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 					ShooterCharacter->ShowKillMarker();
 				}
 			}
-			GameMode->PlayerEliminated(this, PlayerController, AttackerContoller);
+			// Pass the generic controllers so kills by or on bots (AI controllers) still score
+			GameMode->PlayerEliminated(this, Controller, InstigatorController);
 	}
 	ServerShowDamageIndicator(DamagedActor, DamageCauser);
 }
@@ -982,7 +984,8 @@ uint8 AShooterCharacter::ComputeVisibilityBits() const
 
 void AShooterCharacter::HideCameraWhenCharacterClose()
 {
-	if (!IsLocallyControlled()) return;
+	// Human-only (bots are locally controlled on the server, T-0018)
+	if (!IsLocallyControlled() || !IsPlayerControlled()) return;
 
 	// Switching FPS -> TPS: inFirst stays true until the camera finishes interpolating back.
 	// Treat that whole transition as third person so head/legs reappear instantly.
@@ -1232,7 +1235,8 @@ void AShooterCharacter::SetOverlappingWeapon(AWeapon* Weapon)
 		OverlappingWeapon->ShowPickUpWidget(false);
 	}
 	OverlappingWeapon = Weapon;
-	if (IsLocallyControlled())
+	// Human-only (bots are locally controlled on the server, T-0018)
+	if (IsLocallyControlled() && IsPlayerControlled())
 	{
 		if (OverlappingWeapon)
 		{
@@ -1447,7 +1451,7 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
 			GetActorLocation()
 		);
 	}
-	bool bHideSniperScope = IsLocallyControlled() &&
+	bool bHideSniperScope = IsLocallyControlled() && IsPlayerControlled() &&
 		Combat &&
 		Combat->bAiming && (Combat->EquippedWeapon == nullptr ||
 		Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle); // weapon is nulled on the server by DropOrDestroyWeapons
@@ -1724,7 +1728,8 @@ void AShooterCharacter::ServerShowDamageIndicator(AActor* DamagedActor, AActor* 
 
 void AShooterCharacter::ClientShowDamageIndicator_Implementation(FVector_NetQuantize CauserLocation)
 {
-	if (IsLocallyControlled())
+	// Human-only (bots are locally controlled on the server, T-0018)
+	if (IsLocallyControlled() && IsPlayerControlled())
 	{
 		FRotator Direction = UKismetMathLibrary::FindLookAtRotation(GetActorLocation(), CauserLocation);
 		FRotator PlayerRot = GetControlRotation();
@@ -1939,8 +1944,9 @@ void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultip
 {
 	if (!Sound) return;
 
-	// For locally controlled characters, play 2D sound (no attenuation)
-	if (IsLocallyControlled())
+	// For the local human player, play 2D sound (no attenuation). Bots are locally controlled on the server and
+	// must use 3D sound, or the host would hear every bot's sounds at full volume (T-0018).
+	if (IsLocallyControlled() && IsPlayerControlled())
 	{
 		UGameplayStatics::PlaySound2D(this, Sound, VolumeMultiplier);
 	}

@@ -110,7 +110,7 @@ The server's SSR bullet for a remote shooter is hidden from that shooter by `APr
   still credits the shooter after they died (T-0015, BUG-067). `AProjectileBullet::OnHit` falls back to that controller
   (non-SSR, server) even when the weapon→character owner chain is gone.
 - `Destroyed` (:142): impact particles + sound (skipped on dedicated server).
-- `AProjectileBullet::OnHit` (ProjectileBullet.cpp:40): server damage (fall-off via `SourceWeapon`, set with `TraceStart`/`InitialVelocity` in every `AProjectileWeapon::Fire` spawn branch) when not SSR; locally-controlled SSR shooter sends
+- `AProjectileBullet::OnHit` (ProjectileBullet.cpp:40): the damage path uses the generic `AController` (bots deal damage, T-0018); the SSR claim needs an `AShooterPlayerController`. Server damage (fall-off via `SourceWeapon`, set with `TraceStart`/`InitialVelocity` in every `AProjectileWeapon::Fire` spawn branch) when not SSR; locally-controlled SSR shooter sends
   `ProjectileServerScoreRequest`. Movement not replicated (client-predicted).
 - `AProjectileRocket`: `URocketMovementComponent` keeps flying through blocking hits (`AdvanceNextSubstep`);
   `OnHit` (server and clients, guarded by `bExploded`) explodes (server-only damage), plays FX/sound, hides mesh, stops loop sound, server destroys after `DestroyTime`; `Destroyed` only calls `AActor::Destroyed` (no duplicate FX).

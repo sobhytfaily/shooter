@@ -121,7 +121,7 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
                 DamageMap.Emplace(Hitpair.Key, Hitpair.Value * BaseDamagePerPellet);
 
                 HitCharacters.AddUnique(Hitpair.Key);
-                if (PlayerCharacter && PlayerCharacter->IsLocallyControlled())
+                if (PlayerCharacter && PlayerCharacter->IsLocallyControlled() && PlayerCharacter->IsPlayerControlled())
                 {
                     PlayerCharacter->ShowHitMarker();
                 }
@@ -139,7 +139,7 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
                 else DamageMap.Emplace(HeadShotHitpair.Key, HeadShotHitpair.Value * HeadShotDamagePerPellet);
 
                 HitCharacters.AddUnique(HeadShotHitpair.Key);
-                if (PlayerCharacter && PlayerCharacter->IsLocallyControlled())
+                if (PlayerCharacter && PlayerCharacter->IsLocallyControlled() && PlayerCharacter->IsPlayerControlled())
                 {
                     PlayerCharacter->ShowHeadShotHitMarker();
                 }

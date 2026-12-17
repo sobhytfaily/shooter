@@ -37,7 +37,7 @@ Design and reasoning: `docs/design/BOT_MODE_ANALYSIS.md`. Waves run in order; ta
 
 | ID | Title | Wave | Needs | Mac | Tier |
 |---|---|---|---|---|---|
-| T-0018 | Bot foundation: decouple aim, scoring and teams from player controllers | B1 | — | code | 1 |
+| T-0018 | Bot foundation: decouple aim, scoring and teams from player controllers | B1 — **review** 2026-12-17 (code on Mac, branch `feat/T-0018-bot-foundation`; not built) | — | code | 1 |
 | T-0019 | Navigation and bot hint points on all maps | B1 | — | C++ only; maps on PC | 1 |
 | T-0020 | Offline "Play vs Bots" menu and settings | B1 | — | C++ only; widget on PC | 1 |
 | T-0021 | Bot controller, perception and spawning | B2 | T-0018 | code | 1 |

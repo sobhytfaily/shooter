@@ -66,11 +66,12 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 
 	if (OwnerCharacter)
 	{
-		AShooterPlayerController* OwnerController = Cast<AShooterPlayerController>(OwnerCharacter->Controller);
+		// Generic controller: a bot's AI controller must still deal damage and get kill credit (T-0018)
+		AController* OwnerController = OwnerCharacter->Controller;
 		if (OwnerController == nullptr && HasAuthority())
 		{
 			// Shooter died before the bullet landed: fall back to the controller cached at spawn
-			OwnerController = Cast<AShooterPlayerController>(GetFiringController());
+			OwnerController = GetFiringController();
 		}
 		if (OwnerController)
 		{
@@ -92,12 +93,14 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 				Destroy();
 				return;
 			}
+			// SSR claims only come from a remote human client (bots and the host never spawn SSR bullets)
 			AShooterCharacter* HitCharacter = Cast<AShooterCharacter>(OtherActor);
-			if (bUseServerSideRewind && OwnerCharacter->GetLagCompansationComponent() && OwnerCharacter->IsLocallyControlled() && HitCharacter)
+			AShooterPlayerController* OwnerPlayerController = Cast<AShooterPlayerController>(OwnerController);
+			if (bUseServerSideRewind && OwnerPlayerController && OwnerCharacter->GetLagCompansationComponent() && OwnerCharacter->IsLocallyControlled() && HitCharacter)
 			{
 				OwnerCharacter->GetLagCompansationComponent()->ProjectileServerScoreRequest(
 					HitCharacter, TraceStart, InitialVelocity,
-					OwnerController->GetServerTime() - OwnerController->SingleTripTime);
+					OwnerPlayerController->GetServerTime() - OwnerPlayerController->SingleTripTime);
 			}
 		}
 	}

@@ -70,7 +70,7 @@ float AShooterGameMode::CalculateDamage(AController* Attacker, AController* Vict
 {
 	return BaseDamage;
 }
-void AShooterGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AShooterPlayerController* VictemController, AShooterPlayerController* AttackerController)
+void AShooterGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AController* VictemController, AController* AttackerController)
 {
 	AShooterPlayerState* AttackerPlayerState = AttackerController ? Cast<AShooterPlayerState>(AttackerController->PlayerState) : nullptr;
 	AShooterPlayerState* VictemPlayerState = VictemController ? Cast<AShooterPlayerState>(VictemController->PlayerState) : nullptr;

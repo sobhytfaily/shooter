@@ -20,7 +20,10 @@ crosshair data for the HUD, camera FOV zoom.
 
 `CarriedAmmoMap` (`TMap<EWeaponType,int32>`) is **server only**; `CarriedAmmo` is the replicated view of the current weapon's entry.
 
-## Per-frame (locally controlled only) — `TickComponent` (:73)
+## Per-frame (local human player only) — `TickComponent` (:73)
+Tick is enabled only when `IsHumanControlled()` (locally controlled **and** a player controller). Bots are locally
+controlled on the server but don't tick this: `UpdateBotHitTarget()` sets `HitTarget` from the controller's
+`IBotAimInterface::GetBotAimPoint()` at `Fire()` and `LaunchGrenadeNow()` instead of deprojecting the viewport (T-0018).
 `TraceUnderCrosshairs` → `HitTarget`; `SetHudCrosshairs` (spread = velocity + in-air − aim + shooting factors);
 `InterpFov` (camera zoom; TPS any weapon, FPS sniper only); `UpdateGrenadeTrajectory` (debug-line arc while
 holding grenade). Auto-reload (`ReloadEmptyWeapon`, owner only) is event-driven, not per-tick: `FireTimerFinished`, `EquipPrimaryWeapon`, `OnRep_EuippedWeapon`, `FinishSwapWeapons`, `FinishSwap`, `ThrowGernadeFinish`, `OnRep_CarriedAmmo`, `PickUpAmmo`, and `Fire()` when the weapon is empty (fallback). `ReloadEmptyWeapon` itself returns unless locally controlled.

@@ -7,7 +7,7 @@
 #include "Shooter/CaptureTheFlag/FlagZone.h"
 #include "Shooter/GameState/ShooterGameState.h"
 
-void ACaptureTheFlagGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AShooterPlayerController* VictemController, AShooterPlayerController* AttackerController)
+void ACaptureTheFlagGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AController* VictemController, AController* AttackerController)
 {
 	AShooterGameMode::PlayerEliminated(ElimedCharacter, VictemController, AttackerController);
 

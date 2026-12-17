@@ -15,24 +15,24 @@ ATeamsGameMode::ATeamsGameMode()
 void ATeamsGameMode::PostLogin(APlayerController* newPlayer)
 {
 	Super::PostLogin(newPlayer);
+	AssignTeam(newPlayer ? newPlayer->GetPlayerState<AShooterPlayerState>() : nullptr);
+}
 
+void ATeamsGameMode::AssignTeam(AShooterPlayerState* ShooterState)
+{
+	if (ShooterState == nullptr || ShooterState->GetTeam() != ETeam::ET_NoTeam) return;
 	AShooterGameState* ShooterGameState = Cast<AShooterGameState>(UGameplayStatics::GetGameState(this));
-	if (ShooterGameState)
+	if (ShooterGameState == nullptr) return;
+	// Same balancing rule as before: RedTeam array = Green team, BlueTeam array = Grey team
+	if (ShooterGameState->BlueTeam.Num() >= ShooterGameState->RedTeam.Num())
 	{
-		AShooterPlayerState* ShooterState = newPlayer->GetPlayerState<AShooterPlayerState>();
-		if (ShooterState && ShooterState->GetTeam() == ETeam::ET_NoTeam)
-		{
-			if (ShooterGameState->BlueTeam.Num() >= ShooterGameState->RedTeam.Num())
-			{
-				ShooterGameState->RedTeam.AddUnique(ShooterState);
-				ShooterState->SetTeam(ETeam::ET_GreenTeam);
-			}
-			else
-			{
-				ShooterGameState->BlueTeam.AddUnique(ShooterState);
-				ShooterState->SetTeam(ETeam::ET_GreyTeam);
-			}
-		}
+		ShooterGameState->RedTeam.AddUnique(ShooterState);
+		ShooterState->SetTeam(ETeam::ET_GreenTeam);
+	}
+	else
+	{
+		ShooterGameState->BlueTeam.AddUnique(ShooterState);
+		ShooterState->SetTeam(ETeam::ET_GreyTeam);
 	}
 }
 
@@ -76,25 +76,12 @@ void ATeamsGameMode::HandleMatchHasStarted()
 	{
 		for (auto pState : ShooterGameState->PlayerArray)
 		{
-			AShooterPlayerState* ShooterState = Cast<AShooterPlayerState>(pState.Get());
-			if (ShooterState && ShooterState->GetTeam() == ETeam::ET_NoTeam)
-			{
-				if (ShooterGameState->BlueTeam.Num() >= ShooterGameState->RedTeam.Num())
-				{
-					ShooterGameState->RedTeam.AddUnique(ShooterState);
-					ShooterState->SetTeam(ETeam::ET_GreenTeam);
-				}
-				else
-				{
-					ShooterGameState->BlueTeam.AddUnique(ShooterState);
-					ShooterState->SetTeam(ETeam::ET_GreyTeam);
-				}
-			}
+			AssignTeam(Cast<AShooterPlayerState>(pState.Get()));
 		}
 		
 	}
 }
-void ATeamsGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AShooterPlayerController* VictemController, AShooterPlayerController* AttackerController)
+void ATeamsGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AController* VictemController, AController* AttackerController)
 {
 	Super::PlayerEliminated(ElimedCharacter, VictemController, AttackerController);
 

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | todo |
+| Status | review (code written on the Mac 2026-12-17; not built) |
 | Assignee | ue-worker (sonnet) |
 | Reviewer | ue-reviewer (opus, networking) |
 | Build | orchestrator, on the Windows PC (Build.cs change: full rebuild) |
@@ -48,3 +48,51 @@ No behaviour change for human players. Don't edit `KNOWN_ISSUES.md` or `BOARD.md
 - [ ] Builds clean.
 - [ ] Possessing a character with a plain `AAIController` (temporary test) does not crash, and a bot kill scores.
 - [ ] Two-client PIE: shooting, SSR hits, kill feed and teams behave as before.
+
+## PC steps before building (files not in git)
+1. `Shooter.uproject`, `"Plugins"` array: add
+   `{ "Name": "StateTree", "Enabled": true }` and `{ "Name": "GameplayStateTree", "Enabled": true }`.
+2. `Build.cs` changed: close the editor, regenerate project files, then do a full build (Live Coding can't add modules).
+
+## Playtest checklist (for the user)
+1. Two-client PIE, Free For All, listen server: shoot each other with the rifle, shotgun and a projectile weapon. Hits,
+   headshots, hit markers, kill marker, kill feed and scores behave as before.
+2. Same in Teams: both players get a team at login, team scores count, friendly fire still does 0.
+3. Host: weapon pickup prompt, sniper scope, damage indicator and own sounds (2D) still work.
+4. Temporary bot test: place a `BP_ShooterCharacter` in the map with Auto Possess AI = "Placed in World", AI Controller
+   Class = `AIController`. No crash; shooting it to death works. (It has no player state yet, so it doesn't score;
+   that needs `bWantsPlayerState = true` on the bot controller, which is T-0021.)
+
+---
+## Worker report
+- **Status:** review. Written directly by the orchestrator on the Mac; **not built, unverified in editor**.
+- **Changed:**
+  - `Shooter.Build.cs`: added `AIModule`, `NavigationSystem`, `GameplayTasks`, `StateTreeModule`, `GameplayStateTreeModule`.
+  - new `Interfaces/BotAimInterface.h`: native C++ interface `IBotAimInterface::GetBotAimPoint() const`.
+  - `CombatComponent.*`: `IsHumanControlled()` (locally controlled + player controller); tick enabled only for humans.
+    `UpdateBotHitTarget()` sets `HitTarget` from the bot's controller at `Fire()` and `LaunchGrenadeNow()` (no per-frame
+    work). Sniper-scope widget is human-only.
+  - `ShooterGameMode.*`, `TeamsGameMode.*`, `CaptureTheFlagGameMode.*`: `PlayerEliminated` takes `AController*`
+    (not a UFUNCTION, so no Blueprint impact). Kill-feed broadcast still player-controller only.
+  - `TeamsGameMode.*`: new public `AssignTeam(AShooterPlayerState*)`, same balancing rule, used by `PostLogin` and
+    `HandleMatchHasStarted`.
+  - `ShooterCharacter.cpp`: `RecieveDamage` passes `Controller` / `InstigatorController` to `PlayerEliminated`; kill
+    marker stays human-attacker only.
+  - `Weapon/ProjectileBullet.cpp`: damage path uses `AController` (before, a bot's bullets did **no damage** because the
+    controller was cast to `AShooterPlayerController`). The SSR claim still requires a player controller.
+  - `Weapon/HitScanWeapon.cpp`, `Weapon/shotgun.cpp`: hit markers human-only. Damage path already applied damage
+    directly for authority + locally controlled pawns (bots, host): no change needed.
+  - `Weapon/ProjectileWeapon.cpp`: no change needed; an authority + locally controlled shooter already spawns the
+    non-SSR projectile.
+- **Cast audit (item 6):** every `Cast<AShooterPlayerController>` in `ShooterCharacter.cpp` (7) and
+  `CombatComponent.cpp` (7) was already null-checked. None needed fixing.
+- **`IsLocallyControlled` audit (item 7):** added `IsPlayerControlled()` where a human is meant:
+  `BeginPlay` first-person mask/body hide, `HideCameraWhenCharacterClose`, `SetOverlappingWeapon` pickup prompt,
+  `Elim` sniper-scope hide, `ClientShowDamageIndicator`, the 2D-vs-3D sound helper (bots would otherwise play 2D sounds
+  on the host), Combat tick, sniper scope in `SetAiming`. Left as is on purpose (bots need them): `AimOffset`,
+  `UpdateSprint`, reload/grenade owner logic, `ConsumeServerFireBudget` host exemption (bots are server-side),
+  first/third-person toggles (input-only).
+- **Not done here (files not in git):** enabling the plugins in `Shooter.uproject` (see PC steps above).
+- **Docs updated:** `systems/game-flow.md`, `systems/combat.md`, `systems/weapons.md`, `ARCHITECTURE.md`.
+- **Notes for T-0021:** the bot controller must set `bWantsPlayerState = true`, implement `IBotAimInterface`, and call
+  `ATeamsGameMode::AssignTeam` after spawning in team modes.

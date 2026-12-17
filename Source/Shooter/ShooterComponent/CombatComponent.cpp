@@ -19,6 +19,7 @@
 #include "Shooter/Weapon/Projectile.h"
 #include "Shooter/Weapon/Shotgun.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
+#include "Shooter/Interfaces/BotAimInterface.h"
 #include "Components/SplineComponent.h"
 #include "Components/SplineMeshComponent.h"
 #include "Components/DecalComponent.h"
@@ -60,7 +61,9 @@ void UCombatComponent::BeginPlay()
 	if (Character)
 	{
 		Character->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &UCombatComponent::OnPawnControllerChanged);
-		SetComponentTickEnabled(Character->IsLocallyControlled());
+		// Tick = crosshair trace, HUD, FOV, grenade arc: human-only. Bots are locally controlled on the server but
+		// get their aim point on demand (UpdateBotHitTarget).
+		SetComponentTickEnabled(IsHumanControlled());
 		if (Character->GetFollowCamera())
 		{
 			DefualtFov  = 120.f;
@@ -79,14 +82,30 @@ void UCombatComponent::OnPawnControllerChanged(APawn* Pawn, AController* OldCont
 {
 	if (Character)
 	{
-		SetComponentTickEnabled(Character->IsLocallyControlled());
+		SetComponentTickEnabled(IsHumanControlled());
+	}
+}
+
+bool UCombatComponent::IsHumanControlled() const
+{
+	return Character && Character->IsLocallyControlled() && Character->IsPlayerControlled();
+}
+
+void UCombatComponent::UpdateBotHitTarget()
+{
+	if (Character == nullptr || Character->IsPlayerControlled()) return;
+	// Never deproject the viewport for a non-player pawn: on a listen server that is the host's camera
+	const IBotAimInterface* BotAim = Cast<IBotAimInterface>(Character->GetController());
+	if (BotAim)
+	{
+		HitTarget = BotAim->GetBotAimPoint();
 	}
 }
 
 void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-	if (Character && Character->IsLocallyControlled())
+	if (IsHumanControlled())
 	{
 		FHitResult HitResult;
 		TraceUnderCrosshairs(HitResult);
@@ -269,6 +288,7 @@ void UCombatComponent::Fire()
 	if(CanFire())
 	{
 		bCanFire = false;
+		UpdateBotHitTarget();
 		if (EquippedWeapon)
 		{
 			CrosshairShootingFactor = .75f;
@@ -520,7 +540,7 @@ void UCombatComponent::SetAiming(bool bisAiming)
 	{
 		Character->SetAimMoveFlag(bisAiming); // predicted by the CMC (NET-012)
 	}
-	if (Character->IsLocallyControlled() && (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle))
+	if (IsHumanControlled() && (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle))
 	{
 		Character->ShowSnipeScopeWidget(bisAiming);
 	}
@@ -1259,6 +1279,7 @@ void UCombatComponent::LaunchGrenadeNow()
 	// Owner only. Spawns on the server and cuts the rest of the montage so the player can act right away.
 	if (Character == nullptr || bGrenadeLaunched) return;
 	bGrenadeLaunched = true;
+	UpdateBotHitTarget();
 	if (Character->HasAuthority())
 	{
 		SpawnGrenade(HitTarget, bThrowingSmokeGernade);

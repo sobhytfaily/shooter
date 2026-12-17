@@ -32,7 +32,7 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 		if (ShooterCharacter && InstigatorController && ShooterCharacter != OwnerPawn)  // Don't hit self!
 		{
 			PlayerCharacter = PlayerCharacter == nullptr ? Cast<AShooterCharacter>(GetOwner()) : PlayerCharacter;
-			if (PlayerCharacter && PlayerCharacter->IsLocallyControlled())
+			if (PlayerCharacter && PlayerCharacter->IsLocallyControlled() && PlayerCharacter->IsPlayerControlled())
 			{
 				(FireHit.BoneName == FName("head") || FireHit.BoneName == FName("neck_01")) ? PlayerCharacter->ShowHeadShotHitMarker() : PlayerCharacter->ShowHitMarker();
 			}

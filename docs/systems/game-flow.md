@@ -40,7 +40,9 @@ Clients compute their own countdown from values sent by `ServerCheckMatchState` 
 
 ## Elimination & respawn
 1. `AShooterCharacter::RecieveDamage` (server) → `GameMode->CalculateDamage(Attacker, Victim, Dmg)` → health hits 0.
-2. `AShooterGameMode::PlayerEliminated` (:101): attacker `AddToScore(1)`, `GameState->UpdateTopScore`, victim `AddToDeaths(1)`,
+2. `AShooterGameMode::PlayerEliminated(ElimedCharacter, AController* Victim, AController* Attacker)` (:101): takes
+   generic controllers since T-0018, so kills by or on bots (AI controllers) score; player states come from
+   `AController::PlayerState`. Attacker `AddToScore(1)`, `GameState->UpdateTopScore`, victim `AddToDeaths(1)`,
    `Character->Elim(false)`, then `BroadcastElim` to **every** controller (kill-feed).
 3. `AShooterCharacter::Elim` → `DropOrDestroyWeapons` + `MulticaseElim` → after `ElimDelay` (3 s) `ElimTimerFinished`
    → `GameMode->RequestRespawn` (:131): `Reset()+Destroy()` the pawn, `RestartPlayerAtPlayerStart` at a random `APlayerStart` (falls back to `RestartPlayer` if the level has none).
@@ -53,8 +55,9 @@ the client's `OnLeftGame` delegate then destroys the session (see controller-and
 A disconnect without leaving goes through `Logout`, which also recomputes the top score (T-0013).
 
 ## Teams (`ATeamsGameMode`, `bTeamMatch = true`)
-- `PostLogin` and `HandleMatchHasStarted` assign `ET_NoTeam` players to the smaller team
-  (`RedTeam`⇔Green, `BlueTeam`⇔Grey — see GLOSSARY).
+- `AssignTeam(AShooterPlayerState*)` puts an `ET_NoTeam` player state on the smaller team
+  (`RedTeam`⇔Green, `BlueTeam`⇔Grey — see GLOSSARY). Called from `PostLogin` and `HandleMatchHasStarted`, and by the
+  bot spawner (bots never go through `PostLogin`) (T-0018).
 - `CalculateDamage` returns 0 for friendly fire (self-damage still allowed).
 - `PlayerEliminated` adds 1 to the attacker's team score via `GreenTeamScores()/GreyTeamScores()` — only while
   `InProgress` and never for a self-kill (T-0013).

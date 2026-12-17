@@ -113,6 +113,11 @@ protected:
 
 
 		void TraceUnderCrosshairs(FHitResult& TraceHitResult);
+		// Bots (non-player controllers): refresh HitTarget from IBotAimInterface. Called on demand (fire, grenade
+		// launch), never per frame. No-op for human players, whose HitTarget comes from the crosshair trace in Tick.
+		void UpdateBotHitTarget();
+		// True when the pawn is driven by a human with a screen (HUD, crosshair, camera FOV)
+		bool IsHumanControlled() const;
 
 		void SetHudCrosshairs(float DeltaTime);
 

@@ -21,9 +21,10 @@ class SHOOTER_API AShooterGameMode : public AGameMode
 public:
 	AShooterGameMode();
 	virtual void Tick(float DeltaTime) override;
+	// Controllers may be player or AI controllers (bots); either may be null
 	virtual void PlayerEliminated(class AShooterCharacter* ElimedCharacter,
-		class AShooterPlayerController* VictemController,
-		AShooterPlayerController* AttackerController);
+		AController* VictemController,
+		AController* AttackerController);
 
 	virtual void RequestRespawn(class ACharacter* ElimmedCharacter, AController* ElimmedController);
 	void PlayerLeftGame(class AShooterPlayerState* PlayerLeaving);

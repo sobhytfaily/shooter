@@ -55,6 +55,8 @@ weapons/components push HUD updates through `AShooterPlayerController::SetHud*`.
 - RPC naming: `Server*` (client→server, Reliable), `Multicast*` (server→all), `Client*` (server→owning client),
   `OnRep_*` for RepNotify. Most OnReps re-run the same "apply state" function the server called directly.
 - `HasAuthority()` = server copy; `IsLocallyControlled()` = the player's own pawn (true on listen-server host for its pawn).
+  It is **also true for AI-controlled pawns (bots) on the server**. Code that means "a human with a screen" (HUD, widgets,
+  2D sound, camera, hit markers) must also check `IsPlayerControlled()` (T-0018).
 
 ## Frame / event flows (cross-system)
 1. **Shot (hitscan, SSR off):** input → Combat::Fire → client LocalFire (cosmetic) + ServerFire → MulticastFire →
