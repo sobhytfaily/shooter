@@ -26,6 +26,45 @@ public:
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
 	virtual class FNetworkPredictionData_Client* GetPredictionData_Client() const override;
 
+	// ---------------- Sliding (custom movement mode, predicted)
+	// Crouch while moving at sprint speed on the ground starts a slide: a speed burst, then friction slows it down;
+	// slopes speed it up. Crouch again or jump to cancel. Driven only by the crouch flag + velocity, which are
+	// already part of every saved move, so client and server simulate it identically.
+	enum ECustomMode : uint8 { CMOVE_None = 0, CMOVE_Slide = 1 };
+
+	UFUNCTION(BlueprintPure, Category = "Movement|Slide")
+	bool IsSliding() const { return MovementMode == MOVE_Custom && CustomMovementMode == CMOVE_Slide; }
+
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideEnterSpeedRatio = 0.85f;   // of the character's sprint speed (BP: walk 450 / sprint 650)
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideEnterImpulse = 380.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideExitSpeed = 320.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideFriction = 1.1f; 
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideGravity = 3200.f;      // pull along slopes
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideMaxSpeed = 1500.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideSteering = 0.25f;     // 0 = no steering
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideCooldown = 0.7f;
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideInputGrace = 0.2f;    // crouch this soon after slowing down still slides
+
+	virtual bool IsMovingOnGround() const override;
+	virtual float GetMaxBrakingDeceleration() const override;
+
+protected:
+	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
+	virtual void PhysCustom(float DeltaTime, int32 Iterations) override;
+	virtual void OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode) override;
+
+private:
+	void PhysSlide(float DeltaTime, int32 Iterations);
+	bool CanStartSlide() const;
+	float GetSlideEnterSpeed() const;
+	void ExitSlide();
+	float LastSlideEndTime = -100.f;
+	float LastFastTime = -100.f;        // last time we were at slide speed on the ground (input forgiveness)
+	float LastFastSpeed = 0.f;
+	FVector LastFastDir = FVector::ZeroVector;
+
+public:
+
 	class FSavedMove_Shooter : public FSavedMove_Character
 	{
 	public:

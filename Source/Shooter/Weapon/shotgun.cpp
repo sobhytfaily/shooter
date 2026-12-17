@@ -12,28 +12,14 @@
 
 
 
-void Ashotgun::ShotgunTraceEndWithScatter(const FVector& HitTarget, TArray<FVector_NetQuantize>& HitTargets, bool bIsAiming)
+void Ashotgun::ShotgunTraceEndWithScatter(const FVector& HitTarget, TArray<FVector_NetQuantize>& HitTargets, float SpreadDeg)
 {
-    const USkeletalMeshSocket* MuzzleFlashSocket = GetWeaponMesh()->GetSocketByName("MuzzleFlash");
-    if (MuzzleFlashSocket == nullptr) return;
-
-    const FTransform SocketTransform = MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh());
-    const FVector TraceStart = SocketTransform.GetLocation();
-    const FVector ToTargetNormalized = (HitTarget - TraceStart).GetSafeNormal();
-
-    // Use hip fire or aiming scatter parameters
-    float CurrentDistanceToSphere = bIsAiming ? AimingDistanceToSphere : HipFireDistanceToSphere;
-    float CurrentSphereRadius = bIsAiming ? AimingSphereRadius : HipFireSphereRadius;
-
-    const FVector SphereCenter = TraceStart + ToTargetNormalized * CurrentDistanceToSphere;
-
+    // Every pellet gets its own direction inside the current cone (weapon base + movement + bloom)
+    const FVector TraceStart = GetMuzzleLocation();
+    const FVector Dir = (HitTarget - TraceStart).GetSafeNormal();
     for (uint32 i = 0; i < numberOfPellets; i++)
     {
-        const FVector RandVec = UKismetMathLibrary::RandomUnitVector() * FMath::FRandRange(0.f, CurrentSphereRadius);
-        const FVector EndLoc = SphereCenter + RandVec;
-        FVector ToEndLoc = EndLoc - TraceStart;
-        ToEndLoc = TraceStart + ToEndLoc * TRACE_LENGHT / ToEndLoc.Size();
-        HitTargets.Add(ToEndLoc);
+        HitTargets.Add(TraceStart + RandomDirInCone(Dir, SpreadDeg) * TRACE_LENGHT);
     }
 }
 

@@ -79,4 +79,11 @@ private:
 	UPROPERTY(BlueprintReadOnly, Category = "Movement|Sprint", meta = (AllowPrivateAccess = "true"))
 	float SprintAnimPlayRate = 1.0f;
 
+	// Directional sprint: the legs turn toward the movement direction (Rotate Root Bone) while the spine turns back
+	// so the upper body and camera-facing stay forward. 0 when not sprinting.
+	UPROPERTY(BlueprintReadOnly, Category = "Sprint", meta = (AllowPrivateAccess = "true"))
+	float SprintWarpYaw = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "Sprint", meta = (AllowPrivateAccess = "true"))
+	float SprintSpineYaw = 0.f;   // per spine bone (3 bones share the counter-rotation)
+
 };

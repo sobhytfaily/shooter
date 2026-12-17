@@ -654,3 +654,75 @@ void AWeapon::Dropped()
 	PlayerController = nullptr;
 }
 
+
+// ============================================================ Spray bloom
+
+AWeapon::FBloomTuning AWeapon::GetBloomTuning() const
+{
+	// Per type defaults: degrees added per shot, cap, recovery speed (deg/s), pause before recovery (s)
+	FBloomTuning T{ 0.f, 0.f, 10.f, 0.1f };
+	switch (WeaponType)
+	{
+	case EWeaponType::EWT_AssualtRifle: T = { 0.35f, 4.f, 14.f, 0.12f }; break;
+	case EWeaponType::EWT_SMG:          T = { 0.30f, 5.f, 18.f, 0.10f }; break;
+	case EWeaponType::EWT_Pistol:       T = { 0.90f, 3.5f, 9.f, 0.15f }; break;
+	case EWeaponType::EWT_ShotGun:      T = { 1.50f, 3.f, 5.f, 0.25f }; break;
+	case EWeaponType::EWT_SniperRifle:  T = { 4.00f, 8.f, 6.f, 0.30f }; break;
+	default: break; // launchers / flag: no bloom
+	}
+	if (BloomPerShotDeg >= 0.f) T.PerShot = BloomPerShotDeg;
+	if (BloomMaxDeg >= 0.f) T.Max = BloomMaxDeg;
+	if (BloomRecoveryDegPerSec >= 0.f) T.Recovery = BloomRecoveryDegPerSec;
+	if (BloomRecoveryDelay >= 0.f) T.Delay = BloomRecoveryDelay;
+	return T;
+}
+
+float AWeapon::GetBaseSpreadDeg(bool bIsAiming) const
+{
+	// Shotgun pellets always spread; other weapons respect the hip / aim scatter switches
+	const bool bEnabled = WeaponType == EWeaponType::EWT_ShotGun || (bIsAiming ? bAimingScatter : bHipFireScatter);
+	if (!bEnabled) return 0.f;
+	const float Dist = FMath::Max(bIsAiming ? AimingDistanceToSphere : HipFireDistanceToSphere, 1.f);
+	const float Radius = bIsAiming ? AimingSphereRadius : HipFireSphereRadius;
+	return FMath::RadiansToDegrees(FMath::Atan(Radius / Dist));
+}
+
+float AWeapon::GetBloomDeg(float Now) const
+{
+	const FBloomTuning T = GetBloomTuning();
+	const float Recovering = FMath::Max(0.f, Now - LastBloomShotTime - T.Delay);
+	return FMath::Max(0.f, Bloom - T.Recovery * Recovering);
+}
+
+void AWeapon::AddShotBloom(float Now)
+{
+	const FBloomTuning T = GetBloomTuning();
+	Bloom = FMath::Min(GetBloomDeg(Now) + T.PerShot, T.Max);
+	LastBloomShotTime = Now;
+}
+
+FVector AWeapon::RandomDirInCone(const FVector& Dir, float HalfAngleDeg)
+{
+	if (HalfAngleDeg <= KINDA_SMALL_NUMBER) return Dir;
+	// Linear radius = more hits near the center than at the edge (same feel as the old sphere scatter)
+	const float Angle = FMath::DegreesToRadians(HalfAngleDeg) * FMath::FRand();
+	const float Roll = FMath::FRand() * 2.f * PI;
+	FVector Y, Z;
+	Dir.FindBestAxisVectors(Y, Z);
+	const FVector Offset = (Y * FMath::Cos(Roll) + Z * FMath::Sin(Roll)) * FMath::Tan(Angle);
+	return (Dir + Offset).GetSafeNormal();
+}
+
+FVector AWeapon::GetMuzzleLocation() const
+{
+	const USkeletalMeshSocket* MuzzleFlashSocket = GetWeaponMesh() ? GetWeaponMesh()->GetSocketByName("MuzzleFlash") : nullptr;
+	return MuzzleFlashSocket ? MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh()).GetLocation() : GetActorLocation();
+}
+
+FVector AWeapon::TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg) const
+{
+	const FVector TraceStart = GetMuzzleLocation();
+	const FVector Dir = (HitTarget - TraceStart).GetSafeNormal();
+	if (HalfAngleDeg <= KINDA_SMALL_NUMBER || Dir.IsNearlyZero()) return HitTarget;
+	return TraceStart + RandomDirInCone(Dir, HalfAngleDeg) * TRACE_LENGHT;
+}

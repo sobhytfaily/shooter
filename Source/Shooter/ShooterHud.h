@@ -20,7 +20,8 @@ public:
 	 UTexture2D* CrosshairsLeft;
 	 UTexture2D* CrosshairsTop;
 	 UTexture2D* CrosshairsBottom;
-	 float CrosshairSpread;
+	 float CrosshairSpreadDeg = 0.f;   // shot cone half-angle; the HUD converts it to pixels with the camera FOV
+	 float CrosshairKickPx = 0.f;
 	 FLinearColor CrosshairColor;
 };
 /**
@@ -60,7 +61,9 @@ private:
 	FHUDPackage HUDPackage;
 	void DrawCrosshair(UTexture2D* Texture, FVector2D viewportCenter, FVector2D Spread, FLinearColor CrosshairColor);
 	UPROPERTY(EditAnywhere)
-	float CrosshairSpreadMax = 16.f;
+	float CrosshairGapMaxPx = 260.f;   // pixel cap for the crosshair gap
+	UPROPERTY(EditAnywhere)
+	float CrosshairMinGap = 5.f;
 
 	UPROPERTY(EditAnywhere)
 	TSubclassOf<class UElimAnnouncement> ElimAnnoucementClass;

@@ -270,6 +270,13 @@ protected:
 	FVector HitTarget;
 	float CrosshairAimFactor;
 	float CrosshairShootingFactor;
+	// Smoothed spread shown by the crosshair (degrees)
+	float DisplayedSpreadDeg = 0.f;
+	float ShotSpreadDeg = 0.f;   // cone for the shot being fired (set in Fire)
+public:
+	// Current shot cone half-angle in degrees: weapon base (hip/aim) + movement + air + spray bloom
+	float GetCurrentSpreadDeg() const;
+protected:
 
 
 

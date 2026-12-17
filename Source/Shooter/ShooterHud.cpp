@@ -3,6 +3,7 @@
 
 #include "ShooterHud.h"
 #include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Shooter/HUD/CharacterOverlay.h"
 #include "Shooter/ShooterCharacter.h"
@@ -142,7 +143,14 @@ void AShooterHud::DrawHUD()
 		GEngine->GameViewport->GetViewportSize(ViewportSize);
 		const FVector2D ViewportCenter(ViewportSize.X / 2.f, ViewportSize.Y / 2.f);
 
-		float SpreadScaled = CrosshairSpreadMax * HUDPackage.CrosshairSpread;
+		// Pixels from screen center to the edge of the shot cone, so the crosshair shows where shots can land
+		float FOV = 90.f;
+		if (OwningPlayer == nullptr) OwningPlayer = GetOwningPlayerController();
+		if (OwningPlayer && OwningPlayer->PlayerCameraManager) FOV = OwningPlayer->PlayerCameraManager->GetFOVAngle();
+		const float HalfFovTan = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FOV, 5.f, 170.f) * 0.5f));
+		const float ConeTan = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(HUDPackage.CrosshairSpreadDeg, 0.f, 60.f)));
+		float SpreadScaled = CrosshairMinGap + ConeTan / HalfFovTan * (ViewportSize.X * 0.5f) + HUDPackage.CrosshairKickPx;
+		SpreadScaled = FMath::Min(SpreadScaled, CrosshairGapMaxPx);
 
 		if (HUDPackage.CrosshairsCenter)
 		{

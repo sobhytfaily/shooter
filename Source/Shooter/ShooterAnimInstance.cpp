@@ -49,8 +49,8 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		bElimed = ShooterCharacter->IsElimed();
 		bHoldingTheFlag = ShooterCharacter->IsHoldingTheFlag();
 
-		// Sprint animation
-		bIsSprinting = ShooterCharacter->IsSprinting();
+		// Sprint animation (ground only: jumping / falling plays the normal jump states)
+		bIsSprinting = ShooterCharacter->IsSprinting() && !IsInAir;
 		SprintAnimPlayRate = bIsSprinting ? ShooterCharacter->SprintAnimationPlayRate : 1.0f;
 
 		//Offset Yaw for Strafing
@@ -59,6 +59,18 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		FRotator DeltaRot = UKismetMathLibrary::NormalizedDeltaRotator(MovementRotation, AimRotation);
 		DeltaRotation = FMath::RInterpTo(DeltaRotation, DeltaRot, DeltaTime, 15.f);
 		YawOffset = DeltaRotation.Yaw;
+
+		// Directional sprint warp (lower body toward velocity, spine back toward aim)
+		{
+			float TargetWarp = 0.f;
+			if (bIsSprinting && speed > 50.f)
+			{
+				const float VelYaw = Velocity.Rotation().Yaw;
+				TargetWarp = FMath::Clamp(FMath::FindDeltaAngleDegrees(ShooterCharacter->GetActorRotation().Yaw, VelYaw), -90.f, 90.f);
+			}
+			SprintWarpYaw = FMath::FInterpTo(SprintWarpYaw, TargetWarp, DeltaTime, 10.f);
+			SprintSpineYaw = -SprintWarpYaw / 3.f;
+		}
 		//Offset Lean
 		CharacterRotationLastFrame = CharacterRotation;
 		CharacterRotation = ShooterCharacter->GetActorRotation();
@@ -100,4 +112,10 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		}
 			bUseAimOffsets = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
 			bTransformRightHand = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
+			if (bIsSprinting)
+			{
+				// Weapon in the run-carry pose: no aim offset / hand-to-target rotation while sprinting
+				bUseAimOffsets = false;
+				bTransformRightHand = false;
+			}
 		}

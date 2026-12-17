@@ -102,6 +102,35 @@ public:
 
 	FVector TraceEndWithScatter(const FVector& HitTarget, bool bIsAiming);
 
+	// ---------------- Spray bloom: one spread cone (degrees) drives both the bullets and the crosshair.
+	// Base cone comes from the scatter sphere above (atan(Radius / Distance)); each shot adds bloom that recovers after
+	// you stop firing. Negative bloom values = use the default for this weapon type (see GetBloomTuning).
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BloomPerShotDeg = -1.f;
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BloomMaxDeg = -1.f;
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BloomRecoveryDegPerSec = -1.f;
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BloomRecoveryDelay = -1.f;
+	// Bloom and movement penalties are scaled by this while aiming down sights
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float AimedPenaltyScale = 0.4f;
+	// Extra cone at full move speed / in the air (hip fire; scaled by AimedPenaltyScale when aiming)
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float MoveSpreadDeg = 2.5f;
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float AirSpreadDeg = 6.f;
+
+	float GetBaseSpreadDeg(bool bIsAiming) const;
+	float GetBloomDeg(float Now) const;
+	void AddShotBloom(float Now);
+	void ResetBloom() { Bloom = 0.f; }
+	// Trace end inside a cone of HalfAngleDeg around the aim (center-weighted, like the old sphere scatter)
+	FVector TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg) const;
+	static FVector RandomDirInCone(const FVector& Dir, float HalfAngleDeg);
+	FVector GetMuzzleLocation() const;
+
+private:
+	struct FBloomTuning { float PerShot; float Max; float Recovery; float Delay; };
+	FBloomTuning GetBloomTuning() const;
+	float Bloom = 0.f;
+	float LastBloomShotTime = -100.f;
+public:
+
 	float CalculateDamageWithFalloff(float Distance, float BaseDamage) const;
 
 protected:

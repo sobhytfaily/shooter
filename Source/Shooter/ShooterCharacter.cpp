@@ -1660,6 +1660,15 @@ void AShooterCharacter::FireButtonPressed()
 	{
 		return;
 	}
+	bFireHeld = true;
+	if (IsSprinting())
+	{
+		// Lower-to-ready: drop the sprint (re-press sprint to run again), fire once the weapon is up
+		bSprintButtonHeld = false;
+		UpdateSprint();
+		GetWorldTimerManager().SetTimer(SprintOutFireTimer, this, &AShooterCharacter::SprintOutFire, SprintOutFireDelay, false);
+		return;
+	}
 	if (Combat)
 	{
 		Combat->FireButtonPressed(true);
@@ -1667,6 +1676,8 @@ void AShooterCharacter::FireButtonPressed()
 }
 void AShooterCharacter::FireButtonReleased()
 {
+	bFireHeld = false;
+	GetWorldTimerManager().ClearTimer(SprintOutFireTimer);
 	// BUG-042: always clear the pressed state, even when holding the flag or disabled
 	if (Combat)
 	{
@@ -1837,8 +1848,10 @@ bool AShooterCharacter::CanSprintState(bool bCheckCrouch, bool bCheckCombat) con
 
 bool AShooterCharacter::CanSprint() const
 {
-	// Must be moving to sprint
-	return CanSprintState() && CalculateSpeed() >= 10.f;
+	// Must be moving to sprint, forward or sideways (no backward sprint: the legs can only warp up to 90 degrees)
+	if (!CanSprintState() || CalculateSpeed() < 10.f) return false;
+	const FVector Vel2D = GetVelocity().GetSafeNormal2D();
+	return FVector::DotProduct(Vel2D, GetActorForwardVector().GetSafeNormal2D()) > -0.17f;   // within ~100 degrees of facing
 }
 
 void AShooterCharacter::UpdateSprint()
@@ -1959,5 +1972,41 @@ void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultip
 			GetActorLocation(),
 			VolumeMultiplier
 		);
+	}
+}
+
+bool AShooterCharacter::IsSliding() const
+{
+	const UShooterMovementComponent* Move = GetShooterMovement();
+	return Move && Move->IsSliding();
+}
+
+void AShooterCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)
+{
+	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
+	const bool bWasSliding = PrevMovementMode == MOVE_Custom && PreviousCustomMode == UShooterMovementComponent::CMOVE_Slide;
+	const bool bNowSliding = IsSliding();
+	if (bNowSliding && !bWasSliding)
+	{
+		UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+		if (Anim && SlideAnimation)
+		{
+			Anim->PlaySlotAnimationAsDynamicMontage(SlideAnimation, SlideSlotName, 0.12f, 0.2f, 1.f, 1000);
+		}
+	}
+	else if (bWasSliding && !bNowSliding)
+	{
+		if (UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
+		{
+			Anim->StopSlotAnimation(0.2f, SlideSlotName);
+		}
+	}
+}
+
+void AShooterCharacter::SprintOutFire()
+{
+	if (bFireHeld && Combat && !bDisableGameplay && !bIsOnLadder && !IsSprinting())
+	{
+		Combat->FireButtonPressed(true);
 	}
 }

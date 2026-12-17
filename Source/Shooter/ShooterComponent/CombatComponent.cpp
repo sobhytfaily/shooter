@@ -128,7 +128,7 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 		HUD = HUD == nullptr ? Cast<AShooterHud>(Controller->GetHUD()) : HUD;
 		if (HUD)
 		{
-			if (EquippedWeapon)
+			if (EquippedWeapon && !Character->IsSprinting())
 			{
 				HUDPackage.CrosshairsCenter = EquippedWeapon->CrosshairsCenter;
 				HUDPackage.CrosshairsLeft = EquippedWeapon->CrosshairsLeft;
@@ -168,14 +168,13 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 				CrosshairAimFactor = FMath::FInterpTo(CrosshairAimFactor, 0.f, DeltaTime, 30.f);
 			}
 
-			CrosshairShootingFactor = FMath::FInterpTo(CrosshairShootingFactor, 0.f, DeltaTime, 40.f);
+			CrosshairShootingFactor = FMath::FInterpTo(CrosshairShootingFactor, 0.f, DeltaTime, 25.f);
 
-			HUDPackage.CrosshairSpread =
-				0.5f +
-				CrosshairVelocityFactor +
-				CrosshairInAirFactor -
-				CrosshairAimFactor +
-				CrosshairShootingFactor;
+			// The crosshair shows the real shot cone (same value Fire uses), eased so it doesn't jitter
+			const float TargetSpread = GetCurrentSpreadDeg();
+			DisplayedSpreadDeg = FMath::FInterpTo(DisplayedSpreadDeg, TargetSpread, DeltaTime, TargetSpread > DisplayedSpreadDeg ? 30.f : 12.f);
+			HUDPackage.CrosshairSpreadDeg = DisplayedSpreadDeg;
+			HUDPackage.CrosshairKickPx = CrosshairShootingFactor * 5.f;   // small visual punch per shot
 
 			HUD->setHUDPackage(HUDPackage);
 		}
@@ -291,7 +290,10 @@ void UCombatComponent::Fire()
 		UpdateBotHitTarget();
 		if (EquippedWeapon)
 		{
-			CrosshairShootingFactor = .75f;
+			// This shot uses the cone as it is now; then the spray blooms for the next one
+			ShotSpreadDeg = GetCurrentSpreadDeg();
+			EquippedWeapon->AddShotBloom(GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f);
+			CrosshairShootingFactor = 1.f;
 			switch (EquippedWeapon->FireType)
 			{
 			case EFireType::EFT_Projectile:
@@ -315,8 +317,7 @@ void UCombatComponent::FireProjectileWeapon()
 	if (EquippedWeapon)
 	{
 		// Check if scatter should be applied based on aiming state
-		bool bShouldUseScatter = bAiming ? EquippedWeapon->bAimingScatter : EquippedWeapon->bHipFireScatter;
-		HitTarget = bShouldUseScatter ? EquippedWeapon->TraceEndWithScatter(HitTarget, bAiming) : HitTarget;
+		HitTarget = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
 		if(Character && !Character->HasAuthority())	LocalFire(HitTarget);
 		ServerFire(HitTarget, EquippedWeapon->FireDelay);
 	}
@@ -327,9 +328,7 @@ void UCombatComponent::FireHitScanWeapon()
 	if (EquippedWeapon)
 	{
 		// Check if scatter should be applied based on aiming state
-		bool bShouldUseScatter = bAiming ? EquippedWeapon->bAimingScatter : EquippedWeapon->bHipFireScatter;
-
-		HitTarget = bShouldUseScatter ? EquippedWeapon->TraceEndWithScatter(HitTarget, bAiming) : HitTarget;
+		HitTarget = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
 		if (Character && !Character->HasAuthority())	LocalFire(HitTarget);
 		ServerFire(HitTarget, EquippedWeapon->FireDelay);
 	}
@@ -340,7 +339,7 @@ void UCombatComponent::FireShotgun()
 	if (Shotgun)
 	{
 		TArray<FVector_NetQuantize> HitTargets;
-		Shotgun->ShotgunTraceEndWithScatter(HitTarget, HitTargets, bAiming);
+		Shotgun->ShotgunTraceEndWithScatter(HitTarget, HitTargets, ShotSpreadDeg);
 		if (Character && !Character->HasAuthority())	LocalShotgunFire(HitTargets);
 		ServerShotgunFire(HitTargets, EquippedWeapon->FireDelay);
 	}
@@ -1151,6 +1150,8 @@ void UCombatComponent::ServerThrowSmokeGernade_Implementation()
 bool UCombatComponent::CanFire()
 {
 	if (EquippedWeapon == nullptr) return false;
+	// No shooting while sprinting (local check only: the server's sprint state lags the client's by a round trip)
+	if (Character && Character->IsLocallyControlled() && Character->IsSprinting()) return false;
 	if (!EquippedWeapon->IsEmpty() &&
 		bCanFire &&
 		CombatState == ECombatState::ECS_Reloading &&
@@ -1518,4 +1519,21 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 			}
 		}
 	}
+}
+
+float UCombatComponent::GetCurrentSpreadDeg() const
+{
+	if (EquippedWeapon == nullptr || Character == nullptr) return 0.f;
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+
+	float Penalty = EquippedWeapon->GetBloomDeg(Now);
+	if (const UCharacterMovementComponent* Move = Character->GetCharacterMovement())
+	{
+		const float RefSpeed = FMath::Max(Character->GetGroundMoveSpeed(false, false), 1.f);   // walk speed
+		const float MoveAlpha = FMath::Clamp(Character->GetVelocity().Size2D() / RefSpeed, 0.f, 1.f);
+		Penalty += EquippedWeapon->MoveSpreadDeg * MoveAlpha;
+		if (Move->IsFalling()) Penalty += EquippedWeapon->AirSpreadDeg;
+	}
+	if (bAiming) Penalty *= EquippedWeapon->AimedPenaltyScale;
+	return EquippedWeapon->GetBaseSpreadDeg(bAiming) + Penalty;
 }

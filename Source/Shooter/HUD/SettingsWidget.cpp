@@ -1,5 +1,6 @@
 #include "SettingsWidget.h"
 #include "ShooterUITheme.h"
+#include "UpscalingSettings.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -48,6 +49,8 @@ namespace SettingsUI
 			S->ApplyNonResolutionSettings();
 			S->SaveSettings();
 		}
+		// Scalability changes reset the resolution scale: re-apply the chosen upscaling mode on top
+		ShooterUpscaling::ApplySaved();
 	}
 }
 
@@ -321,6 +324,29 @@ void USettingsWidget::BuildSettings(UVerticalBox* BodyBox)
 		if (Current == INDEX_NONE) Current = Limits.Num() - 1;
 		AddSelectorRow(BodyBox, TEXT("Frame Rate Limit"), { TEXT("30"), TEXT("60"), TEXT("120"), TEXT("144"), TEXT("165"), TEXT("240"), TEXT("UNLIMITED") }, Current,
 			[Limits](int32 I) { if (UGameUserSettings* G = SettingsUI::GUS()) { G->SetFrameRateLimit(Limits[I]); SettingsUI::ApplyAndSave(false); } });
+	}
+
+
+	// ---------------- UPSCALING (DLSS rows appear only when the NVIDIA plugins are loaded)
+	AddSection(BodyBox, TEXT("UPSCALING"));
+	{
+		const TArray<ShooterUpscaling::FMode> Modes = ShooterUpscaling::GetModes();
+		TArray<FString> Labels;
+		for (const ShooterUpscaling::FMode& M : Modes) Labels.Add(M.Label);
+		const FString Saved = ShooterUpscaling::GetSavedMode();
+		const int32 Current = FMath::Max(0, Modes.IndexOfByPredicate([&](const ShooterUpscaling::FMode& M) { return M.Key == Saved; }));
+		AddSelectorRow(BodyBox, ShooterUpscaling::IsDLSSAvailable() ? TEXT("Upscaling (DLSS)") : TEXT("Upscaling"), Labels, Current,
+			[Modes](int32 I) { ShooterUpscaling::SetMode(Modes[I].Key); });
+		if (ShooterUpscaling::IsFrameGenAvailable())
+		{
+			AddSelectorRow(BodyBox, TEXT("Frame Generation"), SettingsUI::OffOn, ShooterUpscaling::GetSavedFrameGen() ? 1 : 0,
+				[](int32 I) { ShooterUpscaling::SetFrameGen(I == 1); });
+		}
+		if (ShooterUpscaling::IsReflexAvailable())
+		{
+			AddSelectorRow(BodyBox, TEXT("NVIDIA Reflex"), SettingsUI::OffOn, ShooterUpscaling::GetSavedReflex() ? 1 : 0,
+				[](int32 I) { ShooterUpscaling::SetReflex(I == 1); });
+		}
 	}
 
 	// ---------------- GRAPHICS

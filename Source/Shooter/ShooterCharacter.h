@@ -131,6 +131,11 @@ public:
 	void SetAimMoveFlag(bool bAim);
 	class UShooterMovementComponent* GetShooterMovement() const;
 
+	// Sliding (UShooterMovementComponent::CMOVE_Slide). True on every machine (the mode replicates to other clients).
+	UFUNCTION(BlueprintPure, Category = "Movement")
+	bool IsSliding() const;
+	virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
+
 	// Server rejected a sprint request: stop locally (bIsSprinting may not replicate if the server value didn't change)
 	UFUNCTION(Client, Reliable)
 	void ClientSprintRejected();
@@ -173,6 +178,12 @@ protected:
 	void AimButtonReleased();
 	void FireButtonPressed();
 	void FireButtonReleased();
+	// Sprint-to-fire: fire pressed while sprinting cancels the sprint and shoots once the weapon is raised
+	void SprintOutFire();
+	FTimerHandle SprintOutFireTimer;
+	bool bFireHeld = false;
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float SprintOutFireDelay = 0.15f;
 	void ReloadButtonPressed();
 	void SwapToPrimaryWeapon();
 	void SwapToSecondaryWeapon();
@@ -203,6 +214,12 @@ protected:
 		UAnimMontage* HitReactMontage;
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		UAnimMontage* ElimMontage;
+
+	// Full-body pose looped while sliding, played on the AnimBP slot below (every client plays it locally)
+	UPROPERTY(EditAnywhere, Category = "Movement")
+		class UAnimSequenceBase* SlideAnimation;
+	UPROPERTY(EditAnywhere, Category = "Movement")
+		FName SlideSlotName = FName(TEXT("ElimSlot"));
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		UAnimMontage* ThrowGrenadeMontage;
 	UPROPERTY(EditAnywhere, Category = "Combat")

@@ -27,6 +27,9 @@ float UShooterMovementComponent::GetMaxSpeed() const
 		const bool bSprint = bSimProxy ? ShooterOwner->IsSprinting() : bWantsToSprint;
 		return ShooterOwner->GetGroundMoveSpeed(bAim, bSprint);
 	}
+	case MOVE_Custom:
+		if (IsSliding()) return SlideMaxSpeed;
+		return Super::GetMaxSpeed();
 	default:
 		return Super::GetMaxSpeed(); // flying (ladder) / swimming
 	}
@@ -119,4 +122,159 @@ void UShooterMovementComponent::FSavedMove_Shooter::PrepMoveFor(ACharacter* C)
 FSavedMovePtr UShooterMovementComponent::FNetworkPredictionData_Client_Shooter::AllocateNewMove()
 {
 	return MakeShared<FSavedMove_Shooter>();
+}
+
+// ============================================================ Sliding
+
+bool UShooterMovementComponent::IsMovingOnGround() const
+{
+	// Sliding counts as grounded: crouch stays valid, jumping out of a slide works, anims see "on ground"
+	return Super::IsMovingOnGround() || IsSliding();
+}
+
+float UShooterMovementComponent::GetMaxBrakingDeceleration() const
+{
+	return IsSliding() ? 0.f : Super::GetMaxBrakingDeceleration();   // slide slows by friction only
+}
+
+float UShooterMovementComponent::GetSlideEnterSpeed() const
+{
+	const AShooterCharacter* ShooterOwner = Cast<AShooterCharacter>(CharacterOwner);
+	return ShooterOwner ? ShooterOwner->GetGroundMoveSpeed(false, true) * SlideEnterSpeedRatio : 550.f;
+}
+
+bool UShooterMovementComponent::CanStartSlide() const
+{
+	if (!CharacterOwner || !UpdatedComponent) return false;
+	if (MovementMode != MOVE_Walking && MovementMode != MOVE_NavWalking) return false;
+	const UWorld* World = GetWorld();
+	const bool bFastNow = Velocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed());
+	const bool bFastRecently = World && World->GetTimeSeconds() - LastFastTime <= SlideInputGrace;
+	if (!bFastNow && !bFastRecently) return false;
+	if (World && World->GetTimeSeconds() - LastSlideEndTime < SlideCooldown) return false;
+	// Only slide forward-ish (not when backpedalling at speed)
+	const FVector Facing = UpdatedComponent->GetForwardVector().GetSafeNormal2D();
+	const FVector Dir = bFastNow ? Velocity.GetSafeNormal2D() : LastFastDir;
+	return FVector::DotProduct(Dir, Facing) > 0.2f;
+}
+
+void UShooterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
+{
+	// A fresh crouch request while running fast becomes a slide (checked before Super crouches us)
+	if ((MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking) && !IsCrouching() && Velocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed()))
+	{
+		if (const UWorld* World = GetWorld()) { LastFastTime = World->GetTimeSeconds(); LastFastSpeed = Velocity.Size2D(); LastFastDir = Velocity.GetSafeNormal2D(); }
+	}
+	const bool bFreshCrouch = bWantsToCrouch && !IsCrouching();
+	if (bFreshCrouch && CanStartSlide())
+	{
+		const float EntrySpeed = FMath::Max(Velocity.Size2D(), LastFastSpeed);
+		const FVector Dir = Velocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed()) ? Velocity.GetSafeNormal2D() : LastFastDir;
+		Velocity = Dir * (EntrySpeed + SlideEnterImpulse) + FVector(0.f, 0.f, Velocity.Z);
+		SetMovementMode(MOVE_Custom, CMOVE_Slide);
+		UE_LOG(LogTemp, Verbose, TEXT("[Slide] start speed=%.0f role=%d"), Velocity.Size2D(), (int32)CharacterOwner->GetLocalRole());
+	}
+	else if (bFreshCrouch)
+	{
+		UE_LOG(LogTemp, Verbose, TEXT("[Slide] no slide: speed=%.0f mode=%d sinceFast=%.2f"), Velocity.Size2D(), (int32)MovementMode, GetWorld() ? GetWorld()->GetTimeSeconds() - LastFastTime : -1.f);
+	}
+	Super::UpdateCharacterStateBeforeMovement(DeltaSeconds);
+}
+
+void UShooterMovementComponent::PhysCustom(float DeltaTime, int32 Iterations)
+{
+	if (CustomMovementMode == CMOVE_Slide)
+	{
+		PhysSlide(DeltaTime, Iterations);
+		return;
+	}
+	Super::PhysCustom(DeltaTime, Iterations);
+}
+
+void UShooterMovementComponent::ExitSlide()
+{
+	SetMovementMode(MOVE_Walking);   // stays crouched (bWantsToCrouch) unless the player cancelled
+}
+
+void UShooterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
+{
+	if (PreviousMovementMode == MOVE_Custom && PreviousCustomMode == CMOVE_Slide)
+	{
+		if (const UWorld* World = GetWorld()) LastSlideEndTime = World->GetTimeSeconds();
+		UE_LOG(LogTemp, Verbose, TEXT("[Slide] end speed=%.0f newmode=%d"), Velocity.Size2D(), (int32)MovementMode);
+	}
+	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
+}
+
+void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
+{
+	if (DeltaTime < MIN_TICK_TIME) return;
+	if (!CharacterOwner || !UpdatedComponent) return;
+
+	// Cancelled (uncrouch / jump) or lost the floor
+	FFindFloorResult Floor;
+	FindFloor(UpdatedComponent->GetComponentLocation(), Floor, false);
+	if (!bWantsToCrouch || !Floor.IsWalkableFloor())
+	{
+		if (Floor.IsWalkableFloor()) ExitSlide(); else SetMovementMode(MOVE_Falling);
+		StartNewPhysics(DeltaTime, Iterations);
+		return;
+	}
+	CurrentFloor = Floor;
+	const FVector FloorNormal = Floor.HitResult.ImpactNormal;
+
+	RestorePreAdditiveRootMotionVelocity();
+
+	// Gravity along the slope (nothing on flat ground), then keep the velocity in the floor plane
+	Velocity += FVector::VectorPlaneProject(FVector(0.f, 0.f, -SlideGravity), FloorNormal) * DeltaTime;
+	Velocity = FVector::VectorPlaneProject(Velocity, FloorNormal);
+
+	// Light steering: turn the slide toward the sideways part of the input without adding speed
+	if (!HasAnimRootMotion() && !CurrentRootMotion.HasOverrideVelocity())
+	{
+		const float Speed = Velocity.Size();
+		const FVector Right = FVector::CrossProduct(FloorNormal, Velocity.GetSafeNormal()).GetSafeNormal();
+		const float SideInput = FVector::DotProduct(Acceleration.GetSafeNormal(), Right);
+		if (Speed > KINDA_SMALL_NUMBER && FMath::Abs(SideInput) > 0.1f)
+		{
+			Velocity = (Velocity + Right * SideInput * Speed * SlideSteering * DeltaTime * 4.f).GetSafeNormal() * Speed;
+		}
+		// Friction: exponential slow-down
+		Velocity *= FMath::Max(0.f, 1.f - SlideFriction * DeltaTime);
+	}
+	ApplyRootMotionToVelocity(DeltaTime);
+	Velocity = Velocity.GetClampedToMaxSize(SlideMaxSpeed);
+
+	Iterations++;
+	bJustTeleported = false;
+	const FVector OldLocation = UpdatedComponent->GetComponentLocation();
+	const FQuat OldRotation = UpdatedComponent->GetComponentQuat();   // keep facing: the player aims while sliding
+
+	FHitResult Hit(1.f);
+	const FVector Delta = Velocity * DeltaTime;
+	SafeMoveUpdatedComponent(Delta, OldRotation, true, Hit);
+	if (Hit.Time < 1.f)
+	{
+		HandleImpact(Hit, DeltaTime, Delta);
+		SlideAlongSurface(Delta, 1.f - Hit.Time, Hit.Normal, Hit, true);
+	}
+
+	if (!bJustTeleported && !HasAnimRootMotion() && !CurrentRootMotion.HasOverrideVelocity())
+	{
+		Velocity = (UpdatedComponent->GetComponentLocation() - OldLocation) / DeltaTime;
+	}
+
+	// Stick to the ground when going over small bumps, then decide whether to keep sliding
+	FFindFloorResult NewFloor;
+	FindFloor(UpdatedComponent->GetComponentLocation(), NewFloor, false);
+	if (NewFloor.IsWalkableFloor())
+	{
+		CurrentFloor = NewFloor;
+		AdjustFloorHeight();
+		if (Velocity.SizeSquared2D() < FMath::Square(SlideExitSpeed)) ExitSlide();
+	}
+	else
+	{
+		SetMovementMode(MOVE_Falling);
+	}
 }
