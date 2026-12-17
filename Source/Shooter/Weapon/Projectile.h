@@ -92,5 +92,5 @@ private:
 
 	
 public:	
-
+	float GetDamageOuterRadius() const { return DamageOuterRadius; }
 };

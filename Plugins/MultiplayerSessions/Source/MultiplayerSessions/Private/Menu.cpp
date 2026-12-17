@@ -13,6 +13,10 @@
 #include "Blueprint/WidgetTree.h"
 #include "ShooterUITheme.h"
 #include "GeneralProjectSettings.h"
+#include "MultiplayerPanel.h"
+#include "Components/CheckBox.h"
+#include "Components/EditableTextBox.h"
+#include "Components/ButtonSlot.h"
 
 FOnMenuPlayVsBots UMenu::OnPlayVsBotsRequested;
 FOnMenuSettings UMenu::OnSettingsRequested;
@@ -20,8 +24,9 @@ FOnMenuSettings UMenu::OnSettingsRequested;
 void UMenu::MenuSetup(int32 NumberOfPublicConnections, FString TypeOfMatch, FString LobbyPath)
 {
 	PathToLobby = FString::Printf(TEXT("%s?listen"), *LobbyPath);
-	NumPublicConnections = NumberOfPublicConnections;
-	MatchType = TypeOfMatch;
+	// The MULTIPLAYER panel's saved choice wins over the Blueprint's defaults
+	NumPublicConnections = UMultiplayerPanel::LoadPlayers();
+	MatchType = UMultiplayerPanel::LoadMatchType();
 	AddToViewport();
 	SetVisibility(ESlateVisibility::Visible);
 	SetIsFocusable(true);
@@ -192,6 +197,7 @@ void UMenu::OnCreateSession(bool bWasSuccessful)
 		{
 			HostButton->SetIsEnabled(true);
 		}
+		PanelError(TEXT("COULD NOT CREATE LOBBY. TRY AGAIN"));
 	}
 }
 
@@ -233,6 +239,7 @@ void UMenu::OnFindSessions(const TArray<FOnlineSessionSearchResult>& SessionResu
 	{
 		JoinButton->SetIsEnabled(true);
 	}
+	PanelError(TEXT("NO MATCHES FOUND. HOST ONE INSTEAD?"));
 }
 
 void UMenu::OnJoinSession(EOnJoinSessionCompleteResult::Type Result)
@@ -252,6 +259,7 @@ void UMenu::OnJoinSession(EOnJoinSessionCompleteResult::Type Result)
 		{
 			JoinButton->SetIsEnabled(true);
 		}
+		PanelError(TEXT("COULD NOT JOIN THAT MATCH. TRY AGAIN"));
 		return;
 	}
 
@@ -291,6 +299,7 @@ void UMenu::OnJoinSession(EOnJoinSessionCompleteResult::Type Result)
 		{
 			JoinButton->SetIsEnabled(true);
 		}
+		PanelError(TEXT("COULD NOT JOIN THAT MATCH. TRY AGAIN"));
 	}
 }
 
@@ -304,14 +313,74 @@ void UMenu::OnStartSession(bool bWasSuccessful)
 
 void UMenu::HostButtonClicked()
 {
-	if (HostButton)
+	// The Host button is now the MULTIPLAYER button: it opens the mode / player-count panel
+	OpenMultiplayerPanel();
+}
+
+void UMenu::OpenMultiplayerPanel()
+{
+	// The menu Blueprint may be created without an owning player, so fall back to the first local one
+	APlayerController* PC = GetOwningPlayer();
+	if (!PC && GetWorld()) PC = GetWorld()->GetFirstPlayerController();
+	UE_LOG(LogTemp, Log, TEXT("[MPMenu] Open multiplayer panel (PC=%s)"), *GetNameSafe(PC));
+	if (!PC) return;
+	if (!MultiplayerPanel)
 	{
-		HostButton->SetIsEnabled(false);
+		MultiplayerPanel = CreateWidget<UMultiplayerPanel>(PC, UMultiplayerPanel::StaticClass());
+		if (!MultiplayerPanel) return;
+		MultiplayerPanel->Init(this, GetMenuFont());
 	}
-	if (MultiplayerSessionsSubsystem)
+	if (!MultiplayerPanel->IsInViewport())
 	{
-		MultiplayerSessionsSubsystem->CreateSession(NumPublicConnections, MatchType);
+		MultiplayerPanel->Open(PC);
 	}
+	MultiplayerPanel->SetBusy(false, FString());
+}
+
+void UMenu::OnMultiplayerPanelClosed()
+{
+	// Give keyboard / mouse focus back to the main menu
+	APlayerController* PC = GetOwningPlayer();
+	if (!PC && GetWorld()) PC = GetWorld()->GetFirstPlayerController();
+	if (PC)
+	{
+		FInputModeUIOnly Mode;
+		Mode.SetWidgetToFocus(TakeWidget());
+		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PC->SetInputMode(Mode);
+		PC->SetShowMouseCursor(true);
+	}
+}
+
+void UMenu::PanelError(const FString& Message)
+{
+	if (MultiplayerPanel)
+	{
+		MultiplayerPanel->SetBusy(false, Message);
+	}
+}
+
+void UMenu::HostFromPanel(const FString& InMatchType, int32 InPlayers)
+{
+	MatchType = InMatchType;
+	NumPublicConnections = FMath::Clamp(InPlayers, UMultiplayerPanel::MinPlayers, UMultiplayerPanel::MaxPlayers);
+	if (!MultiplayerSessionsSubsystem)
+	{
+		PanelError(TEXT("ONLINE SERVICES UNAVAILABLE"));
+		return;
+	}
+	MultiplayerSessionsSubsystem->CreateSession(NumPublicConnections, MatchType);
+}
+
+void UMenu::FindFromPanel(const FString& InMatchType)
+{
+	MatchType = InMatchType;
+	if (!MultiplayerSessionsSubsystem)
+	{
+		PanelError(TEXT("ONLINE SERVICES UNAVAILABLE"));
+		return;
+	}
+	MultiplayerSessionsSubsystem->FindSessions(10000);
 }
 
 void UMenu::JoinButtonClicked()
@@ -383,9 +452,24 @@ void UMenu::NativeConstruct()
 	FShooterUITheme::ApplyToTree(this);
 	FShooterUITheme::StyleButton(PlayVsBotsButton, true);   // the offline mode is the headline action
 
+	// Host becomes MULTIPLAYER (opens the panel, which also has Find Match), so Join and the old controls go
+	HideLegacyMatchControls();
+	if (HostButton)
+	{
+		if (UTextBlock* HostLabel = Cast<UTextBlock>(HostButton->GetContent()))
+		{
+			HostLabel->SetText(FText::FromString(TEXT("MULTIPLAYER")));
+		}
+	}
+	if (JoinButton)
+	{
+		JoinButton->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	LayoutPlayButtons();
+
 	// Glass plate behind the play buttons
 	TArray<UWidget*> PlayButtons;
-	for (UWidget* W : TArray<UWidget*>{ PlayVsBotsButton, HostButton, JoinButton }) { if (W) PlayButtons.Add(W); }
+	for (UWidget* W : TArray<UWidget*>{ PlayVsBotsButton, HostButton }) { if (W) PlayButtons.Add(W); }
 	FShooterUITheme::AddFadeBehind(this, PlayButtons, FMargin(160.f, 26.f, 60.f, 26.f), EUIFade::FromRight, true);
 
 	// Game title + version, bottom-left
@@ -420,4 +504,92 @@ void UMenu::NativeConstruct()
 void UMenu::SettingsButtonClicked()
 {
 	OnSettingsRequested.Broadcast(this);
+}
+
+void UMenu::HideLegacyMatchControls()
+{
+	if (!WidgetTree) return;
+
+	static const TCHAR* LegacyLabels[] = { TEXT("Free For All"), TEXT("Team Death Match"), TEXT("Capture the Flag"), TEXT("Number Of Players"), TEXT("Match Type"), TEXT("Players") };
+	TArray<UWidget*> Hidden;
+	WidgetTree->ForEachWidget([&Hidden](UWidget* W)
+	{
+		bool bHide = Cast<UCheckBox>(W) != nullptr || Cast<UEditableTextBox>(W) != nullptr;
+		if (const UTextBlock* T = Cast<UTextBlock>(W))
+		{
+			const FString Str = T->GetText().ToString().TrimStartAndEnd();
+			for (const TCHAR* L : LegacyLabels)
+			{
+				if (Str.Equals(L, ESearchCase::IgnoreCase)) { bHide = true; break; }
+			}
+		}
+		if (bHide)
+		{
+			W->SetVisibility(ESlateVisibility::Collapsed);
+			Hidden.Add(W);
+		}
+	});
+
+	// Collapse containers (rows / boxes) left with nothing visible, but never the root
+	for (UWidget* W : Hidden)
+	{
+		UPanelWidget* Parent = W ? W->GetParent() : nullptr;
+		while (Parent && Parent != WidgetTree->RootWidget)
+		{
+			bool bAnyVisible = false;
+			for (int32 i = 0; i < Parent->GetChildrenCount(); ++i)
+			{
+				const UWidget* C = Parent->GetChildAt(i);
+				if (C && C->GetVisibility() != ESlateVisibility::Collapsed && C->GetVisibility() != ESlateVisibility::Hidden) { bAnyVisible = true; break; }
+			}
+			if (bAnyVisible) break;
+			Parent->SetVisibility(ESlateVisibility::Collapsed);
+			Parent = Parent->GetParent();
+		}
+	}
+}
+
+void UMenu::LayoutPlayButtons()
+{
+	// PLAY VS BOTS and MULTIPLAYER as one stack: same size (fits the longer label), same edge, even gap.
+	// The Blueprint sized the Host slot for "HOST", so the longer MULTIPLAYER label overflowed it.
+	if (!HostButton || !PlayVsBotsButton) return;
+	UCanvasPanelSlot* HostSlot = Cast<UCanvasPanelSlot>(HostButton->Slot);
+	UCanvasPanelSlot* BotsSlot = Cast<UCanvasPanelSlot>(PlayVsBotsButton->Slot);
+	if (!HostSlot || !BotsSlot) return;
+
+	for (UButton* B : { HostButton, PlayVsBotsButton })
+	{
+		B->SetVisibility(ESlateVisibility::Visible);
+		B->SetClipping(EWidgetClipping::ClipToBounds);
+		B->ForceLayoutPrepass();
+	}
+	const FVector2D HostDesired = HostButton->GetDesiredSize();
+	const FVector2D BotsDesired = PlayVsBotsButton->GetDesiredSize();
+	const FVector2D Size(FMath::Max3<double>(HostDesired.X, BotsDesired.X, 260.0) + 36.0, FMath::Max3<double>(HostDesired.Y, BotsDesired.Y, 52.0));
+	const float Gap = 14.f;
+
+	BotsSlot->SetAnchors(HostSlot->GetAnchors());
+	BotsSlot->SetAlignment(HostSlot->GetAlignment());
+	for (UCanvasPanelSlot* S : { HostSlot, BotsSlot })
+	{
+		S->SetAutoSize(false);
+		S->SetSize(Size);
+	}
+	const FVector2D HostPos = HostSlot->GetPosition();
+	BotsSlot->SetPosition(FVector2D(HostPos.X, HostPos.Y - Size.Y - Gap));
+
+	// Centre both labels in their buttons
+	for (UButton* B : { HostButton, PlayVsBotsButton })
+	{
+		if (UButtonSlot* LabelSlot = Cast<UButtonSlot>(B->GetContent() ? B->GetContent()->Slot : nullptr))
+		{
+			LabelSlot->SetHorizontalAlignment(HAlign_Center);
+			LabelSlot->SetVerticalAlignment(VAlign_Center);
+		}
+		if (UTextBlock* Label = Cast<UTextBlock>(B->GetContent()))
+		{
+			Label->SetJustification(ETextJustify::Center);
+		}
+	}
 }

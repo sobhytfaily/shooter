@@ -1489,35 +1489,94 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 	FPredictProjectilePathResult PredictResult;
 	bool bHit = UGameplayStatics::PredictProjectilePath(this, PredictParams, PredictResult);
 
-	// Draw sleek dotted grey trajectory line.
-	// NOTE: Use ULineBatchComponent directly instead of DrawDebugLine, because
-	// DrawDebug* functions are stripped out in Shipping builds (ENABLE_DRAW_DEBUG=0).
-	TArray<FPredictProjectilePathPointData>& PathPoints = PredictResult.PathData;
-
+	// Arc in the UI's colours: amber for frag, cool white for smoke. Even dashes that march toward the target and grow
+	// brighter / thicker with distance, plus a landing marker lying on the hit surface that shows the blast radius.
+	// Uses the world line batcher because DrawDebug* is stripped from Shipping builds (ENABLE_DRAW_DEBUG=0).
+	const TArray<FPredictProjectilePathPointData>& PathPoints = PredictResult.PathData;
 	UWorld* World = GetWorld();
 	ULineBatchComponent* LineBatcher = World ? World->GetLineBatcher(UWorld::ELineBatcherType::World) : nullptr;
-	if (LineBatcher && PathPoints.Num() > 1)
-	{
-		for (int32 i = 0; i < PathPoints.Num() - 1; i++)
-		{
-			// Skip every other segment to create dotted effect
-			if (i % 2 == 0)
-			{
-				// Fade opacity along the path
-				float Alpha = 1.0f - (float(i) / float(PathPoints.Num())) * 0.5f;
-				uint8 Grey = FMath::Clamp(int32(150 * Alpha), 80, 150);
-				FLinearColor FadedGrey = FLinearColor(FColor(Grey, Grey, Grey));
+	const int32 NumPoints = PathPoints.Num();
+	if (!LineBatcher || NumPoints < 2) return;
 
-				LineBatcher->DrawLine(
-					PathPoints[i].Location,
-					PathPoints[i + 1].Location,
-					FadedGrey,
-					SDPG_World,
-					1.5f,   // Thickness
-					0.f     // LifeTime: 0 = single frame, redrawn next tick
-				);
-			}
+	const bool bSmoke = bIsAimingSmokeGrenade;
+	const FLinearColor Bright = bSmoke ? FLinearColor(0.70f, 0.88f, 1.f, 1.f) : FLinearColor(1.f, 0.55f, 0.05f, 1.f);
+	const FLinearColor Dim(Bright.R * 0.3f, Bright.G * 0.3f, Bright.B * 0.3f, 1.f);
+	const FLinearColor Hot = bSmoke ? FLinearColor(1.f, 1.f, 1.f, 1.f) : FLinearColor(1.f, 0.85f, 0.45f, 1.f);
+	const float Now = World->GetTimeSeconds();
+
+	// Distance along the path for every point
+	TArray<float> Along;
+	Along.SetNumUninitialized(NumPoints);
+	Along[0] = 0.f;
+	for (int32 i = 1; i < NumPoints; ++i)
+	{
+		Along[i] = Along[i - 1] + FVector::Dist(PathPoints[i - 1].Location, PathPoints[i].Location);
+	}
+	const float Total = Along.Last();
+	if (Total < 1.f) return;
+
+	auto PointAt = [&](float D) -> FVector
+	{
+		D = FMath::Clamp(D, 0.f, Total);
+		int32 i = 1;
+		while (i < NumPoints - 1 && Along[i] < D) ++i;
+		const float SegLen = FMath::Max(Along[i] - Along[i - 1], KINDA_SMALL_NUMBER);
+		return FMath::Lerp(PathPoints[i - 1].Location, PathPoints[i].Location, (D - Along[i - 1]) / SegLen);
+	};
+
+	// Marching dashes
+	const float DashLen = 26.f;
+	const float GapLen = 18.f;
+	const float Period = DashLen + GapLen;
+	const float StartClear = 45.f;                                    // keep the hand / grenade clear
+	const float Scroll = FMath::Fmod(Now * 140.f, Period);
+	for (float S = StartClear - Period + Scroll; S < Total; S += Period)
+	{
+		const float D0 = FMath::Max(S, StartClear);
+		const float D1 = FMath::Min(S + DashLen, Total);
+		if (D1 <= D0) continue;
+		const float T = FMath::Clamp(D0 / Total, 0.f, 1.f);
+		const FLinearColor Color = FLinearColor::LerpUsingHSV(Dim, Bright, FMath::Clamp(T * 1.6f, 0.f, 1.f));
+		LineBatcher->DrawLine(PointAt(D0), PointAt(D1), Color, SDPG_World, FMath::Lerp(1.2f, 3.2f, T), 0.f);
+	}
+
+	if (!bHit) return;
+
+	// Landing marker, flat on the surface it hits
+	const FVector Normal = PredictResult.HitResult.ImpactNormal.GetSafeNormal(KINDA_SMALL_NUMBER, FVector::UpVector);
+	const FVector Center = PredictResult.HitResult.ImpactPoint + Normal * 3.f;
+	FVector AxisX, AxisY;
+	Normal.FindBestAxisVectors(AxisX, AxisY);
+
+	auto Ring = [&](float Radius, const FLinearColor& Color, float Thickness, int32 Sides, float DashFraction = 1.f, float Spin = 0.f)
+	{
+		const float Step = 2.f * PI / Sides;
+		for (int32 k = 0; k < Sides; ++k)
+		{
+			const float A0 = Spin + k * Step;
+			const float A1 = A0 + Step * DashFraction;
+			const FVector P0 = Center + (AxisX * FMath::Cos(A0) + AxisY * FMath::Sin(A0)) * Radius;
+			const FVector P1 = Center + (AxisX * FMath::Cos(A1) + AxisY * FMath::Sin(A1)) * Radius;
+			LineBatcher->DrawLine(P0, P1, Color, SDPG_World, Thickness, 0.f);
 		}
+	};
+
+	TSubclassOf<AProjectile> ThrownClass = bSmoke ? SmokeGernadeClass : GernadeClass;
+	const AProjectile* ThrownCDO = ThrownClass ? ThrownClass->GetDefaultObject<AProjectile>() : nullptr;
+	const float BlastRadius = (ThrownCDO && ThrownCDO->GetDamageOuterRadius() > 0.f) ? ThrownCDO->GetDamageOuterRadius() : (bSmoke ? 350.f : 500.f);
+	const float Pulse = 0.5f + 0.5f * FMath::Sin(Now * 5.f);
+
+	// Centre: hot dot + small solid ring
+	LineBatcher->DrawPoint(Center, Hot, 10.f, SDPG_World, 0.f);
+	Ring(22.f, Bright, 3.f, 24);
+	// Blast radius: slowly turning dashed ring that breathes in and out
+	Ring(BlastRadius * (0.96f + 0.04f * Pulse), FLinearColor::LerpUsingHSV(Dim, Bright, 0.4f + 0.4f * Pulse), 2.f, 36, 0.55f, Now * 0.4f);
+	// Four ticks on the blast ring pointing in, like a tactical marker
+	for (int32 k = 0; k < 4; ++k)
+	{
+		const float Ang = Now * 0.4f + k * HALF_PI;
+		const FVector Dir = AxisX * FMath::Cos(Ang) + AxisY * FMath::Sin(Ang);
+		LineBatcher->DrawLine(Center + Dir * BlastRadius * 0.82f, Center + Dir * BlastRadius * 1.04f, Bright, SDPG_World, 3.f, 0.f);
 	}
 }
 

@@ -30,6 +30,11 @@ public:
 
 	// Font of the Host button's label, so panels opened from the menu can match its look
 	FSlateFontInfo GetMenuFont() const;
+
+	// Called by the MULTIPLAYER panel
+	void HostFromPanel(const FString& InMatchType, int32 InPlayers);
+	void FindFromPanel(const FString& InMatchType);
+	void OnMultiplayerPanelClosed();
 	
 protected:
 
@@ -81,6 +86,16 @@ private:
 	void SettingsButtonClicked();
 
 	void MenuTearDown();
+
+	// MULTIPLAYER panel (mode + player count) that replaced the Blueprint's checkboxes and text box
+	UPROPERTY()
+	TObjectPtr<class UMultiplayerPanel> MultiplayerPanel;
+	void OpenMultiplayerPanel();
+	void PanelError(const FString& Message);
+	// Hides the legacy mode checkboxes, their labels and the player-count text box from the Blueprint layout
+	void HideLegacyMatchControls();
+	// Same size / edge for PLAY VS BOTS and MULTIPLAYER
+	void LayoutPlayButtons();
 
 	// The subsystem designed to handle all online session functionality
 	class UMultiplayerSessionsSubsystem* MultiplayerSessionsSubsystem;

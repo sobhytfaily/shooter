@@ -1779,8 +1779,11 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 	}
 	else
 	{
-		// Return to walking movement
-		Movement->SetMovementMode(MOVE_Walking);
+		// Return to walking movement, unless something already moved us off the ladder (e.g. a jump -> Falling)
+		if (Movement->MovementMode == MOVE_Flying)
+		{
+			Movement->SetMovementMode(MOVE_Walking);
+		}
 
 		if (bLadderValuesCached)
 		{
@@ -1984,6 +1987,14 @@ bool AShooterCharacter::IsSliding() const
 void AShooterCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)
 {
 	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
+
+	// Leaving Flying while on a ladder (jumping off it, landing on the top) must drop the ladder state, or the
+	// zero gravity set for climbing stays on and a jump carries the player upward forever.
+	if (bIsOnLadder && GetCharacterMovement() && GetCharacterMovement()->MovementMode != MOVE_Flying)
+	{
+		SetIsOnLadder(false);
+	}
+
 	const bool bWasSliding = PrevMovementMode == MOVE_Custom && PreviousCustomMode == UShooterMovementComponent::CMOVE_Slide;
 	const bool bNowSliding = IsSliding();
 	if (bNowSliding && !bWasSliding)
