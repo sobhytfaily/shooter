@@ -11,11 +11,24 @@ any `in-progress` row. Status values: proposed / todo / in-progress / blocked / 
 
 
 
-## Proposed backlog
+## Wave 3 (from the 2026-12-17 full re-sweep; wave 3a started 2026-12-17)
+Wave 3a tasks have disjoint code write-sets and can run in parallel. Shared docs (`game-flow.md`, `weapons.md`,
+`controller-and-hud.md`), `KNOWN_ISSUES.md` and this board are orchestrator-only during the wave.
+T-0011 uses a getter that T-0010 adds to `shotgun.h` — build after both. T-0012 waits for T-0011.
 
-| ID | Title | Wave | Write-set | Issues |
-|---|---|---|---|---|
-| — | (empty — next candidates: BUG-024 CTF capture checks, BUG-026 gamepad binding, BUG-027 leave-menu bind, BUG-032 walk-speed sources, NET-004/005/006/007, DEBT items) | — | — | — |
+| ID | Title | Wave | Write-set | Issues | Priority |
+|---|---|---|---|---|---|
+| T-0010 | Lag-compensation hardening (server crash + cheat paths) | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `LagCompensationComponent.*`, `Weapon.h` (getter), `Weapon/shotgun.h` (getter), `Weapon/ProjectileWeapon.cpp` | **BUG-033 (S1)**, NET-008/009/010, BUG-034, BUG-036, PERF-009/010 | **1st** |
+| T-0011 | Combat & grenade server hardening, stuck-state fixes | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `CombatComponent.*`, `ShooterCharacter.cpp` (input/elim/drop only) | NET-011, BUG-037..043, NET-006, NET-008, PERF-011 | high |
+| T-0013 | Match flow, teams & HUD (round 2) | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `ShooterGameMode.*`, `TeamsGameMode.cpp`, `LobbyGameMode.*`, `GameState/*`, `PlayerController/*`, `ShooterHud.*`, `HUD/ScoreboardWidget.cpp` | BUG-049..061, BUG-031, PERF-004, NET-004 | high |
+| T-0016 | Sessions & leave/settings menu (round 2) | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `Plugins/MultiplayerSessions/Source/**`, `HUD/ReturnToMainMenu.*` | BUG-069..078, BUG-027 | high |
+| T-0014 | CTF flag lifecycle & weapon pickup prompts | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `Flag.*`, `CaptureTheFlag/*`, `CaptureTheFlagGameMode.*`, `Weapon.cpp` (overlap/HUD only) | BUG-062..066, BUG-024 | medium |
+| T-0015 | Explosion kill credit & pickup robustness | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `Weapon/Projectile.*`, `ProjectileBullet.cpp`, `ProjectileGranade.cpp`, `ProjectileRocket.cpp`, `PickUps/*` | BUG-067, BUG-068 | medium |
+| T-0017 | Config & build hygiene | 3a — **done** 2026-12-17 (built, reviewed; unverified in editor) | `Config/DefaultGame.ini`, `Config/DefaultInput.ini`, `Shooter.Build.cs`, `ShooterEditor.Target.cs` | BUG-079..083, BUG-026 | low |
+| T-0012 | Movement networking (custom CMC) + character polish | 3b (after T-0011) | new `ShooterMovementComponent.*`, `ShooterCharacter.*`, `CombatComponent.cpp` (aim speed), `ShooterAnimInstance.cpp` | NET-012, BUG-032, BUG-044..048, NET-005, NET-007, PERF-012, BUG-081 (code), DEBT-010 | high (largest) |
+
+Not scheduled (need a design decision): DEBT-001 Enhanced Input migration, DEBT-002 `TObjectPtr` migration,
+DEBT-006 identifier renames (need CoreRedirects), DEBT-007 splitting `AShooterCharacter`, DEBT-009 global default GameMode.
 
 ## Done
 

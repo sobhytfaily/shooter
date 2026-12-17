@@ -41,7 +41,12 @@ SMG is special-cased (strap physics: `QueryAndPhysics` + gravity, ignores all ch
 - `SpendRound` (:108): decrement locally; server sends `ClientUpdateAmmo(Ammo)`; client increments `Sequence`.
 - `ClientUpdateAmmo` (:137): `Ammo = ServerAmmo - (--Sequence)` → reconciles unacknowledged shots.
 - `AddAmmo` (:145) server-side + `ClientAddAmmo` (:188) (which also triggers `JumpToShotgunEnd` when full).
-- HUD push: `SetHudAmmo` (:220) → `AShooterPlayerController::SetHudWeaponAmmo`.
+- HUD push: `SetHudAmmo` → `AShooterPlayerController::SetHudWeaponAmmo`, **only when the weapon is `EWS_Equipped`**;
+  `OnRep_Ammo` and `OnEquippedSecondary` go through it, so the back-pack weapon never overwrites the HUD (T-0014).
+
+**Pickup prompt:** `OnSphereEndOverlap` clears the character's overlapping weapon only if no other weapon sphere still
+overlaps it; otherwise it hands the prompt to that weapon (T-0014). Touching your own team's dropped flag calls
+`AFlag::ReturnToBaseIfDropped` (server).
 
 **Firing base:** `Fire` (:562) plays `FireAnimation`, spawns `BulletShellClass` at `AmmoEject`, calls `SpendRound`.
 Subclasses call `Super::Fire` then do their own trace/spawn.
@@ -93,11 +98,17 @@ Spawns from `MuzzleFlash` toward the target. Spawn matrix:
 | yes | client, local shooter | `ServerSideRewindProjectileClass` cosmetic + `TraceStart`/`InitialVelocity` for rewind |
 | yes | simulated proxy | nothing |
 
+The server's SSR bullet for a remote shooter is hidden from that shooter by `AProjectile::IsNetRelevantFor`
+(they already have their cosmetic copy — BUG-036). "Failed to spawn projectile" is logged only on authority.
+
 ## Projectiles (Projectile.cpp)
 - `AProjectile`: `CollisionBox` root (blocks Visibility/WorldStatic/Pawn/SkeletalMesh), optional `Tracer`,
   Niagara trail (`SpawnTrailSystem`), `OnHit` bound on the server (rocket also binds it on clients, cosmetic only), instigator collision ignored for 0.5 s.
 - `ExplodeDamage` (:89): radial damage with fall-off (`damage`, min 10, `DamageInnerRadius` 200, `DamageOuterRadius` 500),
-  **can damage the instigator**.
+  **can damage the instigator**. Damage is credited through `GetFiringController()`: the instigator's live
+  controller, else `CachedInstigatorController` (weak, cached in `BeginPlay` on the server), so a grenade/rocket/bullet
+  still credits the shooter after they died (T-0015, BUG-067). `AProjectileBullet::OnHit` falls back to that controller
+  (non-SSR, server) even when the weapon→character owner chain is gone.
 - `Destroyed` (:142): impact particles + sound (skipped on dedicated server).
 - `AProjectileBullet::OnHit` (ProjectileBullet.cpp:40): server damage (fall-off via `SourceWeapon`, set with `TraceStart`/`InitialVelocity` in every `AProjectileWeapon::Fire` spawn branch) when not SSR; locally-controlled SSR shooter sends
   `ProjectileServerScoreRequest`. Movement not replicated (client-predicted).
@@ -110,9 +121,7 @@ Spawns from `MuzzleFlash` toward the target. Spawn matrix:
 - `ABulletShell`: physics casing, plays `ShellSound` and destroys on first hit.
 
 ## Open issues
-(BUG-004/006/007/029 fixed in T-0003, unverified in editor.)
-BUG-009 (ping delegate bound once), BUG-023 (dropped weapons never despawn), PERF-007 (empty ticks),
-PERF-008 (log spam). See `docs/KNOWN_ISSUES.md`.
+See `docs/KNOWN_ISSUES.md`. All fixes from T-0003/T-0004/T-0014/T-0015 are unverified in the editor.
 
 ## How to add a weapon
 1. Add `EWT_*` to `EWeaponType` (WeaponTypes.h) — append before `EWT_MAX` to keep BP enum values stable.

@@ -28,7 +28,9 @@ fails to compile. Overlay fields: `LowHealth`, `ScoreAmount`, `GreenTeamScore`, 
 Every `SetHud*` on the controller (`SetHudScore`, `SetHudDeaths`, `SetHudWeaponAmmo`, `SetHudCarriedAmmo`,
 `SetHudDamageOverlay`, `SetHudGernades`, `SetHudSmokeGernades`, team scores, countdowns) does:
 lazy-cast `ShooterHUD` → if overlay + target widget valid, `SetText`; else cache the value and set a
-`bIntialize*` flag. `PollInit` (:677) applies cached values once the overlay exists.
+`bIntialize*` flag. `PollInit` applies cached values once the overlay exists — only values that were actually cached
+(`bCachedHealth/Score/Deaths`), so a fresh overlay doesn't get stale zeros (T-0013). `ShooterHUD` is resolved lazily.
+The controller `Tick` runs only on the local controller.
 Health is shown only as a red `LowHealth` image opacity (`SetHudDamageOverlay` :411) — there is no health bar
 (`SetHudHealth` is declared but unused).
 
@@ -40,28 +42,41 @@ Health is shown only as a red `LowHealth` image opacity (`SetHudDamageOverlay` :
   `GetTeamsInfoText`), gameplay disabled. Each PC runs this itself (via `OnMatchStateSet`) and sends
   `ClientShowCooldownAnnouncement` only to itself, so text is per-recipient.
 `SetHudTime` (:642) recomputes the countdown each tick from `GetServerTime()` (server uses the GameMode's value).
+Team scores: `ServerCheckMatchState` sends `bShowTeamScores` from the GameMode's `bTeamMatch` (so mid-match joiners
+get it), `InitTeamScores` reads the current values from the GameState, and `HideTeamScores` runs once
+(`bTeamScoresHidden`) — T-0013.
 
 ## Time sync & ping
 `ReceivedPlayer` and every `TimeSyncFreq` (5 s): `ServerRequestServerTime` → `ClientReportServerTime` →
-`SingleTripTime`, `ServerClientDelta`. `CheckPing` (:50) every 20 s: ping ms (`GetPingInMilliseconds`, no multiplier) > `HighPingThreshold` → HUD warning animation +
-`ServerReportPingStatus(true)` → server broadcasts `HighPingDelegate` → weapons disable SSR.
+`SingleTripTime`, `ServerClientDelta`. Client `CheckPing` every 20 s only drives the HUD warning animation.
+The **server** measures ping itself: `ServerCheckHighPing` runs on a timer (`CheckPingFrequency`, armed in BeginPlay
+and re-armed in `OnPossess` if not active; skipped for local controllers) and broadcasts `HighPingDelegate` →
+weapons disable SSR. `ServerReportPingStatus` is kept for signature compatibility but ignored (T-0013, NET-004).
+First-launch "Medium quality" default is applied here on the local controller (was GameMode, host only).
 
 ## Kill feed / announcements
 Server `AShooterGameMode::PlayerEliminated` → each PC `BroadcastElim` → `ClientElimAnnoucement` (:256) chooses
 "You"/"you"/"yourself"/"themselves" phrasing → `AShooterHud::AddElimAnnouncement` (stacks lines upward, removes each
-after `ElimAnnouncementTime` 2.5 s, triggers kill marker when "You").
+after `ElimAnnouncementTime` 2.5 s, triggers the kill marker only when its `bLocalKill` argument is true — i.e. you
+killed someone else; not on suicide or for a player named "You"). Overlay/announcement widgets are never created twice
+and `CreateWidget` results are null-checked. The scoreboard refreshes once per Tab press.
 
 ## Crosshair
 `UCombatComponent::SetHudCrosshairs` fills `FHUDPackage` every tick → `AShooterHud::DrawHUD` (:111) draws 5 textures
 offset by `CrosshairSpreadMax * CrosshairSpread`, red when the trace hits an `IInteractWithCrosshairInterface`.
 
 ## Return-to-main-menu widget
-`ShowReturnToMainMenu` toggles `UReturnToMainMenu::MenuSetup/MenuTearDown`. Leave: `ReturnButtonClicked` →
-`ServerLeaveGame` → (server elim) → client `OnLeftGame` → `MultiplayerSessionsSubsystem->DestroySession()` →
-`OnDestroySession`: host `ReturnToMainMenuHost()`, client `OpenLevel("StartGameMap")`.
-Settings: mouse sensitivity saved in `[Shooter.Settings] MouseSensitivity`; resolution 1080p/1440p/4K and
-scalability Low/Medium/High via `UGameUserSettings`.
+`ShowReturnToMainMenu` toggles `UReturnToMainMenu::MenuSetup/MenuTearDown`; whether it's open is derived from
+`IsInViewport()` (survives travel). Leave flow (T-0016):
+`ReturnButtonClicked` → (no pawn, e.g. dead: leave immediately) else `ServerLeaveGame` → (server elim) → client
+`OnLeftGame`, or a 5 s fallback timer → `DestroySession()` once (`bDestroyIssued`) → `OnDestroySession` →
+`TravelToMainMenu` **regardless of the destroy result**: host `ReturnToMainMenuHost()`, client
+`OpenLevel("/Game/Maps/StartGameMap")`. While `bLeaving`, `MenuTearDown` (Esc) is ignored so the leave can't be
+abandoned half-way. A stale session left on a client is also destroyed by the subsystem when a standalone map loads.
+Settings: mouse sensitivity saved in `[Shooter.Settings] MouseSensitivity` (flushed to disk on teardown, not per slider
+tick); resolution 1080p/1440p/4K clamped to the desktop, keeping the current window mode; scalability Low/Medium/High
+via `UGameUserSettings`.
 
 ## Open issues
-BUG-008 (ping ×4), BUG-010 (cooldown announcement N² RPCs + wrong "you won" text), BUG-011 (`SetHudTime` null deref),
-BUG-020 (kill-feed array never pruned), BUG-027, NET-004, PERF-004 (team-score hide each tick).
+See `docs/KNOWN_ISSUES.md`. Wave 3a (T-0013/T-0016) fixes are unverified in the editor; to watch: after seamless
+travel a retained controller may keep a stale `ShooterHUD`/overlay pointer (review note, unverified).
