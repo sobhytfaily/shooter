@@ -34,6 +34,10 @@ private:
 	FTimerHandle BindOverlapTimer;
 	float BindOverlapTime = 0.25f;
 	void BindOverlapTimerFinished();
+protected:
+	// Set once consumed so a second overlap can't use the pickup again
+	bool bConsumed = false;
+private:
 public:	
 
 

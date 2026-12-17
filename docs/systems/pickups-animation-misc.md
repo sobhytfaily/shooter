@@ -4,9 +4,9 @@
 
 | Class | File | Notes |
 |---|---|---|
-| `APickUp` | `PickUp.h/.cpp` | replicated actor; `OverlapSphere` (r=150, Pawn overlap) bound **0.25 s after spawn, server only** (`BindOverlapTimerFinished`); `PickUpMesh` purple outline; plays `PickUpSound` in `Destroyed` |
-| `AAmmoPickUp` | `AmmoPickUp.h/.cpp` | on overlap → `Combat->PickUpAmmo(weaponType, AmmoAmount)` → `Destroy()` |
-| `APickUpSpawnPoint` | `PickUpSpawnPoint.h/.cpp` | spawns a random class from `PickUpClasses` after `FRandRange(SpawnPickUpTimeMin, Max)`; restarts timer on the spawned pickup's `OnDestroyed` |
+| `APickUp` | `PickUp.h/.cpp` | replicated actor; `OverlapSphere` (r=150, Pawn overlap) bound **0.25 s after spawn, server only** (`BindOverlapTimerFinished`); `PickUpMesh` purple outline; plays `PickUpSound` in `Destroyed`; after binding, `GetOverlappingActors` is checked once so a player already standing there picks it up; `bConsumed` guards double overlap (T-0015) |
+| `AAmmoPickUp` | `AmmoPickUp.h/.cpp` | on overlap → `Combat->PickUpAmmo(weaponType, AmmoAmount)` → `bConsumed=true` + `Destroy()` (TODO: only consume when ammo actually added; needs `PickUpAmmo` to return bool) |
+| `APickUpSpawnPoint` | `PickUpSpawnPoint.h/.cpp` | spawns a random class from `PickUpClasses` after `FRandRange(SpawnPickUpTimeMin, Max)`; restarts timer on the spawned pickup's `OnDestroyed` and also when the spawn fails/no classes |
 
 BPs: `Content/BluePrints/PickUps/BP_*Ammo`, `BP_PickUp*` (weapon pickups placed in maps), `BP_PickUpSpawnPoint`,
 `BP_PickUpSpawnShotgun`. **Weapon pickups are just dropped `AWeapon` actors**, not `APickUp`.

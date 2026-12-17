@@ -39,7 +39,10 @@ void APickUpSpawnPoint::SpawnPickUp()
 		if (HasAuthority() && SpawnedPickUp)
 		{
 			SpawnedPickUp->OnDestroyed.AddDynamic(this, &APickUpSpawnPoint::StartPickUpTimer);
+			return;
 		}
 	}
+	// Spawn failed or nothing configured: retry later so the spawn point never dies
+	StartPickUpTimer((AActor*)nullptr);
 }
 

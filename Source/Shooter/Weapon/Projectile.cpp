@@ -47,6 +47,11 @@ void AProjectile::BeginPlay()
 	{
 		CollisionBox->OnComponentHit.AddDynamic(this, &AProjectile::OnHit);
 
+		if (GetInstigator())
+		{
+			CachedInstigatorController = GetInstigator()->GetController();
+		}
+
 		// Ignore the instigator (shooter) for a brief period to prevent self-collision jitter
 		if (GetInstigator())
 		{
@@ -86,12 +91,23 @@ void AProjectile::DestroyTimerFinshed()
 	Destroy();
 }
 
+AController* AProjectile::GetFiringController() const
+{
+	if (APawn* FiringPawn = GetInstigator())
+	{
+		if (AController* LiveController = FiringPawn->GetController())
+		{
+			return LiveController;
+		}
+	}
+	return CachedInstigatorController.Get();
+}
+
 void AProjectile::ExplodeDamage()
 {
-	APawn* FiringPawn = GetInstigator();
-	if (FiringPawn && HasAuthority())
+	if (HasAuthority())
 	{
-		AController* FiringController = FiringPawn->GetController();	
+		AController* FiringController = GetFiringController();
 		if (FiringController)
 		{
 			UGameplayStatics::ApplyRadialDamageWithFalloff(
@@ -159,3 +175,16 @@ void AProjectile::Destroyed()
 
 
 
+
+bool AProjectile::IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const
+{
+	if (bUseServerSideRewind)
+	{
+		const APawn* ShooterPawn = GetInstigator();
+		if (ShooterPawn && (ViewTarget == ShooterPawn || (RealViewer && RealViewer == ShooterPawn->GetController())))
+		{
+			return false;
+		}
+	}
+	return Super::IsNetRelevantFor(RealViewer, ViewTarget, SrcLocation);
+}

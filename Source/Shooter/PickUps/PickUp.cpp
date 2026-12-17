@@ -6,6 +6,7 @@
 #include "Sound/SoundCue.h"
 #include "Shooter/Weapon/WeaponTypes.h"
 #include "Components/SphereComponent.h"
+#include "GameFramework/Pawn.h"
 APickUp::APickUp()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -51,5 +52,17 @@ void APickUp::BindOverlapTimerFinished()
 {
 
 	OverlapSphere->OnComponentBeginOverlap.AddDynamic(this, &APickUp::OnSphereOverlap);
+
+	// Anyone already standing inside the sphere never gets a BeginOverlap, so check once now
+	TArray<AActor*> OverlappingActors;
+	OverlapSphere->GetOverlappingActors(OverlappingActors, APawn::StaticClass());
+	for (AActor* OverlappingActor : OverlappingActors)
+	{
+		if (bConsumed || IsActorBeingDestroyed())
+		{
+			break;
+		}
+		OnSphereOverlap(OverlapSphere, OverlappingActor, nullptr, 0, false, FHitResult());
+	}
 }
 

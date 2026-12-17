@@ -15,6 +15,9 @@ public:
 
 	AProjectile();
 	virtual void Destroyed() override;
+	// The server's rewind bullet for a remote shooter is hidden from that shooter, who already sees their own
+	// predicted cosmetic bullet (BUG-036). Everyone else still receives it.
+	virtual bool IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const override;
 
 	//Used with Server side Rewind
 	bool bUseServerSideRewind = false;
@@ -60,6 +63,10 @@ protected:
 	void ExplodeDamage();
 
 	void ReEnableInstigatorCollision();
+
+	// Instigator's controller cached at spawn (server) so damage/kill credit survives the thrower dying
+	TWeakObjectPtr<AController> CachedInstigatorController;
+	AController* GetFiringController() const;
 
 	UPROPERTY(EditAnywhere)
 	float DamageInnerRadius = 200.f;
