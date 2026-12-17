@@ -5,6 +5,7 @@
 #include "Components/SphereComponent.h"
 #include "Components/WidgetComponent.h" 
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/Flag.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimationAsset.h"
@@ -114,7 +115,19 @@ void AWeapon::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* 
 	AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(OtherActor);
 	if (ShooterCharacter)
 	{
-		if (WeaponType == EWeaponType::EWT_Flag && ShooterCharacter->GetTeam() == Team) return;		
+		if (WeaponType == EWeaponType::EWT_Flag && ShooterCharacter->GetTeam() == Team)
+		{
+			// Owning team touching their own dropped flag returns it to base immediately
+			if (HasAuthority())
+			{
+				AFlag* OwnFlag = Cast<AFlag>(this);
+				if (OwnFlag)
+				{
+					OwnFlag->ReturnToBaseIfDropped();
+				}
+			}
+			return;
+		}
 		if (ShooterCharacter->IsHoldingTheFlag()) return;
 		ShooterCharacter->SetOverlappingWeapon(this);
 	}
@@ -127,7 +140,25 @@ void AWeapon::OnSphereEndOverlap(UPrimitiveComponent* OverlappedComponent, AActo
 	{
 		if (WeaponType == EWeaponType::EWT_Flag && ShooterCharacter->GetTeam() == Team) return;
 		if (ShooterCharacter->IsHoldingTheFlag()) return;
-		ShooterCharacter->SetOverlappingWeapon(nullptr);
+
+		// The character has no getter for its current overlapping weapon (ShooterCharacter.h is locked), so only clear
+		// when no other weapon's pickup sphere still overlaps them; otherwise hand the prompt to that weapon.
+		AWeapon* StillOverlapping = nullptr;
+		TArray<AActor*> OverlappingActors;
+		ShooterCharacter->GetOverlappingActors(OverlappingActors, AWeapon::StaticClass());
+		for (AActor* Actor : OverlappingActors)
+		{
+			AWeapon* Other = Cast<AWeapon>(Actor);
+			if (Other == nullptr || Other == this) continue;
+			if (Other->GetWeaponType() == EWeaponType::EWT_Flag && Other->GetTeam() == ShooterCharacter->GetTeam()) continue;
+			USphereComponent* OtherSphere = Other->GetAreaSphere();
+			if (OtherSphere && OtherSphere->IsOverlappingActor(ShooterCharacter))
+			{
+				StillOverlapping = Other;
+				break;
+			}
+		}
+		ShooterCharacter->SetOverlappingWeapon(StillOverlapping);
 	}
 }
 
@@ -247,6 +278,9 @@ void AWeapon::ClientAddAmmo_Implementation(int32 AmmoToAdd)
 
 void AWeapon::SetHudAmmo()
 {
+	// Only the equipped weapon drives the HUD ammo (not the secondary / dropped / initial weapons)
+	if (WeaponState != EWeaponState::EWS_Equipped) return;
+
 	AActor* OwnerActor = GetOwner();
 	if (!OwnerActor) return;
 
@@ -408,9 +442,6 @@ void AWeapon::OnRep_Ammo()
 		PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(PlayerCharacter->Controller) : PlayerController;
 		if (PlayerController)
 		{
-			// Update weapon empty/full status on HUD
-			PlayerController->SetHudWeaponAmmo(Ammo);
-
 			// Notify if weapon became empty
 			if (IsEmpty())
 			{
@@ -457,9 +488,6 @@ void AWeapon::OnEquippedSecondary()
 	PlayerCharacter = PlayerCharacter == nullptr ? Cast<AShooterCharacter>(OwnerActor) : PlayerCharacter;
 	if (PlayerCharacter)
 	{
-		// Update HUD with current ammo state for secondary weapon
-		SetHudAmmo();
-
 		if (bWantsServerSideRewind)
 		{
 			PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(PlayerCharacter->Controller) : PlayerController;
