@@ -30,6 +30,30 @@ T-0011 uses a getter that T-0010 adds to `shotgun.h` — build after both. T-001
 Not scheduled (need a design decision): DEBT-001 Enhanced Input migration, DEBT-002 `TObjectPtr` migration,
 DEBT-006 identifier renames (need CoreRedirects), DEBT-007 splitting `AShooterCharacter`, DEBT-009 global default GameMode.
 
+## Bot mode (single player): planned 2026-12-17
+
+Design and reasoning: `docs/design/BOT_MODE_ANALYSIS.md`. Waves run in order; tasks inside a wave run in parallel.
+"Mac" = code can be written on the Mac; building, editor work and testing are on the Windows PC.
+
+| ID | Title | Wave | Needs | Mac | Tier |
+|---|---|---|---|---|---|
+| T-0018 | Bot foundation: decouple aim, scoring and teams from player controllers | B1 | — | code | 1 |
+| T-0019 | Navigation and bot hint points on all maps | B1 | — | C++ only; maps on PC | 1 |
+| T-0020 | Offline "Play vs Bots" menu and settings | B1 | — | C++ only; widget on PC | 1 |
+| T-0021 | Bot controller, perception and spawning | B2 | T-0018 | code | 1 |
+| T-0022 | Aim model and difficulty presets | B2 | T-0021 | code | 2 |
+| T-0023 | Bot brain v1 (State Tree) | B2 | T-0021 | C++ only; asset on PC | 1 |
+| T-0024 | Combat tactics: movement, cover, retreat | B3 | T-0022, T-0023 | C++ only; EQS on PC | 2 |
+| T-0025 | Pickups, weapon choice and grenades | B3 | T-0023 | code | 2 |
+| T-0030 | Bot performance and debugging tools | B3 | T-0023 | code | 2 |
+| T-0026 | Fairness, personality and "fun" pass | B3 | T-0024 | code | 2 |
+| T-0027 | Team Deathmatch bots | B4 | T-0024 | code | 3 |
+| T-0028 | Capture the Flag bots | B4 | T-0027 | C++ only; hints on PC | 3 |
+| T-0031 | Playtest and tuning pass | B4, B5 | T-0026 | PC only | 2–3 |
+| T-0029 | Bots in online matches (optional) | B5 | T-0026 | code | 3 |
+
+Tier 1 = playable (B1 + B2 minus T-0022). Tier 2 = fun. Tier 3 = polished. Start with B1.
+
 ## Done
 
 | ID | Title | Closed | Notes |
