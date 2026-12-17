@@ -108,5 +108,13 @@ private:
 	// Track current graphics quality level
 	int32 CurrentGraphicsQuality = 1; // Default to Medium
 
+	// Leave flow state (BUG-027 / BUG-071 / BUG-073)
+	bool bLeaving = false;
+	bool bDestroyIssued = false;
+	TWeakObjectPtr<class AShooterCharacter> BoundCharacter;
+	FTimerHandle LeaveFallbackTimer;
+	void UnbindLeftGame();
+	void TravelToMainMenu();
+
 
 };

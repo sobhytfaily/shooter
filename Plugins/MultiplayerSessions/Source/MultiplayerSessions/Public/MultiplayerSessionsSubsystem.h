@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Interfaces/OnlineSessionInterface.h"
+#include "OnlineSessionSettings.h"
+#include "GameFramework/OnlineReplStructs.h"
 
 #include "MultiplayerSessionsSubsystem.generated.h"
 
@@ -27,6 +29,9 @@ class MULTIPLAYERSESSIONS_API UMultiplayerSessionsSubsystem : public UGameInstan
 public:
 	UMultiplayerSessionsSubsystem();
 
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+
 	//
 	// To handle session functionality. The Menu class will call these
 	//
@@ -35,6 +40,10 @@ public:
 	void JoinSession(const FOnlineSessionSearchResult& SessionResult);
 	void DestroySession();
 	void StartSession();
+
+	// Host only: stop advertising the lobby so the in-progress match no longer shows up in Find (BUG-078).
+	// Call from the lobby game mode right before it travels to the match map.
+	void StopAdvertisingSession();
 
 	//
 	// Our own custom delegates for the Menu class to bind callbacks to
@@ -82,6 +91,17 @@ private:
 	bool bCreateSessionOnDestroy{ false };
 	int32 LastNumPublicConnections;
 	FString LastMatchType;
+
+	// Join waiting on a destroy of the stale session (BUG-069)
+	bool bJoinSessionOnDestroy{ false };
+	FOnlineSessionSearchResult LastJoinSessionResult;
+
+	// Returning to a standalone world (main menu) while a session still exists -> destroy it (BUG-069)
+	void HandlePostLoadMap(UWorld* LoadedWorld);
+	FDelegateHandle PostLoadMapHandle;
+
+	// Resolves the first local player's net id; false (and no side effects) if the world/player/id isn't ready (BUG-070)
+	bool GetLocalPlayerNetId(FUniqueNetIdRepl& OutNetId) const;
 
 
 };

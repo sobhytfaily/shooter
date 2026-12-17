@@ -5,6 +5,9 @@
 #include "OnlineSubsystem.h"
 #include "OnlineSessionSettings.h"
 #include "Online/OnlineSessionNames.h"
+#include "Engine/World.h"
+#include "Engine/LocalPlayer.h"
+#include "UObject/UObjectGlobals.h"
 
 #if MPSESSIONS_WITH_STEAM
 THIRD_PARTY_INCLUDES_START
@@ -26,12 +29,86 @@ UMultiplayerSessionsSubsystem::UMultiplayerSessionsSubsystem():
 	}
 }
 
+void UMultiplayerSessionsSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+
+	if (!SessionInterface.IsValid())
+	{
+		IOnlineSubsystem* Subsystem = IOnlineSubsystem::Get();
+		if (Subsystem)
+		{
+			SessionInterface = Subsystem->GetSessionInterface();
+		}
+	}
+
+	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
+}
+
+void UMultiplayerSessionsSubsystem::Deinitialize()
+{
+	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
+	PostLoadMapHandle.Reset();
+
+	Super::Deinitialize();
+}
+
+bool UMultiplayerSessionsSubsystem::GetLocalPlayerNetId(FUniqueNetIdRepl& OutNetId) const
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr)
+	{
+		return false;
+	}
+	const ULocalPlayer* LocalPlayer = World->GetFirstLocalPlayerFromController();
+	if (LocalPlayer == nullptr)
+	{
+		return false;
+	}
+	OutNetId = LocalPlayer->GetPreferredUniqueNetId();
+	return OutNetId.IsValid();
+}
+
+void UMultiplayerSessionsSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
+{
+	// We are back in a standalone world (main menu) but a session is still registered: the host left or the
+	// connection dropped. Destroy it so Host/Join work again without restarting the game.
+	if (LoadedWorld == nullptr || !LoadedWorld->IsGameWorld() || LoadedWorld->GetNetMode() != NM_Standalone)
+	{
+		return;
+	}
+	if (!SessionInterface.IsValid() || bCreateSessionOnDestroy || bJoinSessionOnDestroy)
+	{
+		return;
+	}
+	const FNamedOnlineSession* Existing = SessionInterface->GetNamedSession(NAME_GameSession);
+	if (Existing != nullptr && Existing->SessionState != EOnlineSessionState::Destroying)
+	{
+		DestroySession();
+	}
+}
+
+void UMultiplayerSessionsSubsystem::StopAdvertisingSession()
+{
+	if (!SessionInterface.IsValid())
+	{
+		return;
+	}
+	FNamedOnlineSession* Existing = SessionInterface->GetNamedSession(NAME_GameSession);
+	if (Existing != nullptr && Existing->bHosting && Existing->SessionSettings.bShouldAdvertise)
+	{
+		Existing->SessionSettings.bShouldAdvertise = false;
+		SessionInterface->UpdateSession(NAME_GameSession, Existing->SessionSettings, true);
+	}
+}
+
 void UMultiplayerSessionsSubsystem::CreateSession(int32 NumPublicConnections, FString MatchType)
 {
 	DesiredNumPublicConnections = NumPublicConnections;
 	DesiredMatchType = MatchType;
 	if (!SessionInterface.IsValid())
 	{
+		MultiplayerOnCreateSessionComplete.Broadcast(false);
 		return;
 	}
 
@@ -39,10 +116,18 @@ void UMultiplayerSessionsSubsystem::CreateSession(int32 NumPublicConnections, FS
 	if (ExistingSession != nullptr)
 	{
 		bCreateSessionOnDestroy = true;
+		bJoinSessionOnDestroy = false; // latest request wins
 		LastNumPublicConnections = NumPublicConnections;
 		LastMatchType = MatchType;
 
 		DestroySession();
+		return;
+	}
+
+	FUniqueNetIdRepl LocalNetId;
+	if (!GetLocalPlayerNetId(LocalNetId))
+	{
+		MultiplayerOnCreateSessionComplete.Broadcast(false);
 		return;
 	}
 
@@ -59,8 +144,7 @@ void UMultiplayerSessionsSubsystem::CreateSession(int32 NumPublicConnections, FS
 	LastSessionSettings->Set(FName("MatchType"), MatchType, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	LastSessionSettings->bUseLobbiesIfAvailable = true;
 
-	const ULocalPlayer* LocalPlayer = GetWorld()->GetFirstLocalPlayerFromController();
-	if (!SessionInterface->CreateSession(*LocalPlayer->GetPreferredUniqueNetId(), NAME_GameSession, *LastSessionSettings))
+	if (!SessionInterface->CreateSession(*LocalNetId, NAME_GameSession, *LastSessionSettings))
 	{
 		SessionInterface->ClearOnCreateSessionCompleteDelegate_Handle(CreateSessionCompleteDelegateHandle);
 
@@ -81,7 +165,15 @@ void UMultiplayerSessionsSubsystem::FindSessions(int32 MaxSearchResults)
 		return;
 	}
 
-	FindSessionsCompleteDelegateHandle = SessionInterface->AddOnFindSessionsCompleteDelegate_Handle(FindSessionsCompleteDelegate);
+	FUniqueNetIdRepl LocalNetId;
+	if (!GetLocalPlayerNetId(LocalNetId))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[MPSessions] FindSessions ABORTED: no world / local player / net id yet"));
+		MultiplayerOnFindSessionsComplete.Broadcast(TArray<FOnlineSessionSearchResult>(), false);
+		return;
+	}
+
+	FindSessionsCompleteDelegateHandle =SessionInterface->AddOnFindSessionsCompleteDelegate_Handle(FindSessionsCompleteDelegate);
 
 	LastSessionSearch = MakeShareable(new FOnlineSessionSearch());
 	LastSessionSearch->MaxSearchResults = MaxSearchResults;
@@ -102,8 +194,7 @@ void UMultiplayerSessionsSubsystem::FindSessions(int32 MaxSearchResults)
 	}
 #endif
 
-	const ULocalPlayer* LocalPlayer = GetWorld()->GetFirstLocalPlayerFromController();
-	const bool bStarted = SessionInterface->FindSessions(*LocalPlayer->GetPreferredUniqueNetId(), LastSessionSearch.ToSharedRef());
+	const bool bStarted = SessionInterface->FindSessions(*LocalNetId, LastSessionSearch.ToSharedRef());
 	UE_LOG(LogTemp, Warning, TEXT("[MPSessions] FindSessions started=%s bIsLanQuery=%d"), bStarted ? TEXT("true") : TEXT("false"), LastSessionSearch->bIsLanQuery);
 
 	if (!bStarted)
@@ -123,10 +214,27 @@ void UMultiplayerSessionsSubsystem::JoinSession(const FOnlineSessionSearchResult
 		return;
 	}
 
+	if (SessionInterface->GetNamedSession(NAME_GameSession) != nullptr)
+	{
+		// A stale session (e.g. from a previous match) would make JoinSession fail with AlreadyInSession:
+		// destroy it first and join from OnDestroySessionComplete.
+		bJoinSessionOnDestroy = true;
+		bCreateSessionOnDestroy = false; // latest request wins
+		LastJoinSessionResult = SessionResult;
+		DestroySession();
+		return;
+	}
+
+	FUniqueNetIdRepl LocalNetId;
+	if (!GetLocalPlayerNetId(LocalNetId))
+	{
+		MultiplayerOnJoinSessionComplete.Broadcast(EOnJoinSessionCompleteResult::UnknownError);
+		return;
+	}
+
 	JoinSessionCompleteDelegateHandle = SessionInterface->AddOnJoinSessionCompleteDelegate_Handle(JoinSessionCompleteDelegate);
 
-	const ULocalPlayer* LocalPlayer = GetWorld()->GetFirstLocalPlayerFromController();
-	if (!SessionInterface->JoinSession(*LocalPlayer->GetPreferredUniqueNetId(), NAME_GameSession, SessionResult))
+	if (!SessionInterface->JoinSession(*LocalNetId, NAME_GameSession, SessionResult))
 	{
 		SessionInterface->ClearOnJoinSessionCompleteDelegate_Handle(JoinSessionCompleteDelegateHandle);
 
@@ -152,6 +260,11 @@ void UMultiplayerSessionsSubsystem::DestroySession()
 			// The create waiting on this destroy can't happen: report it so the menu re-enables Host.
 			bCreateSessionOnDestroy = false;
 			MultiplayerOnCreateSessionComplete.Broadcast(false);
+		}
+		if (bJoinSessionOnDestroy)
+		{
+			bJoinSessionOnDestroy = false;
+			MultiplayerOnJoinSessionComplete.Broadcast(EOnJoinSessionCompleteResult::UnknownError);
 		}
 		MultiplayerOnDestroySessionComplete.Broadcast(false);
 	}
@@ -230,6 +343,18 @@ void UMultiplayerSessionsSubsystem::OnDestroySessionComplete(FName SessionName, 
 		else
 		{
 			MultiplayerOnCreateSessionComplete.Broadcast(false); // menu shows "Failed to create session!" and re-enables Host
+		}
+	}
+	if (bJoinSessionOnDestroy)
+	{
+		bJoinSessionOnDestroy = false;
+		if (bWasSuccessful)
+		{
+			JoinSession(LastJoinSessionResult);
+		}
+		else
+		{
+			MultiplayerOnJoinSessionComplete.Broadcast(EOnJoinSessionCompleteResult::UnknownError);
 		}
 	}
 	MultiplayerOnDestroySessionComplete.Broadcast(bWasSuccessful);

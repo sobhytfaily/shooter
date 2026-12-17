@@ -11,6 +11,8 @@
 #include "MultiplayerSessionsSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/GameUserSettings.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 
 void UReturnToMainMenu::MenuSetup()
 {
@@ -41,10 +43,21 @@ void UReturnToMainMenu::MenuSetup()
 		ReturnButton->OnClicked.AddDynamic(this, &UReturnToMainMenu::ReturnButtonClicked);
 	}
 
-	if (SensitivitySlider && !SensitivitySlider->OnValueChanged.IsBound())
+	if (SensitivitySlider)
 	{
-		SensitivitySlider->OnValueChanged.AddDynamic(this, &UReturnToMainMenu::OnSensitivityChanged);
+		// Always show the saved value (SetValue does not fire OnValueChanged)
 		LoadSensitivity();
+		if (!SensitivitySlider->OnValueChanged.IsBound())
+		{
+			SensitivitySlider->OnValueChanged.AddDynamic(this, &UReturnToMainMenu::OnSensitivityChanged);
+		}
+	}
+
+	bLeaving = false;
+	bDestroyIssued = false;
+	if (ReturnButton)
+	{
+		ReturnButton->SetIsEnabled(true);
 	}
 
 	// Bind resolution buttons
@@ -102,6 +115,7 @@ void UReturnToMainMenu::MenuSetup()
 		MultiplayerSessionsSubsystem = GameInstance->GetSubsystem<UMultiplayerSessionsSubsystem>();
 		if (MultiplayerSessionsSubsystem)
 		{
+			MultiplayerSessionsSubsystem->MultiplayerOnDestroySessionComplete.RemoveDynamic(this, &UReturnToMainMenu::OnDestroySession);
 			MultiplayerSessionsSubsystem->MultiplayerOnDestroySessionComplete.AddDynamic(this, &UReturnToMainMenu::OnDestroySession);
 		}
 	}
@@ -120,15 +134,18 @@ void UReturnToMainMenu::OnDestroySession(bool bWasSuccessful)
 {
 	UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] OnDestroySession bWasSuccessful=%d"), bWasSuccessful);
 
-	if (!bWasSuccessful)
+	// Only react to the destroy we asked for, and leave the match even if the destroy failed
+	// (the session may already be gone) so the player is never stuck in the match.
+	if (!bLeaving)
 	{
-		if (ReturnButton)
-		{
-			ReturnButton->SetIsEnabled(true);
-		}
 		return;
 	}
+	bLeaving = false;
+	TravelToMainMenu();
+}
 
+void UReturnToMainMenu::TravelToMainMenu()
+{
 	UWorld* World = GetWorld();
 	if (!World) return;
 
@@ -146,12 +163,24 @@ void UReturnToMainMenu::OnDestroySession(bool bWasSuccessful)
 	// Client path: instead of relying on ClientReturnToMainMenuWithTextReason
 	// (which is fragile in packaged builds), travel directly to the main menu map.
 	UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] Client path: OpenLevel(StartGameMap)"));
-	UGameplayStatics::OpenLevel(this, FName(TEXT("StartGameMap")));
+	UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/StartGameMap")));
+}
+
+void UReturnToMainMenu::UnbindLeftGame()
+{
+	if (AShooterCharacter* Character = BoundCharacter.Get())
+	{
+		Character->OnLeftGame.RemoveDynamic(this, &UReturnToMainMenu::OnPlayerLeftGame);
+	}
+	BoundCharacter.Reset();
 }
 
 
 void UReturnToMainMenu::MenuTearDown()
 {
+	// A leave is in progress (server already eliminated us): keep the menu and its callbacks alive so the leave
+	// completes; otherwise the player would be stuck dead in the match.
+	if (bLeaving) return;
 	RemoveFromParent();
 	UWorld* World = GetWorld();
 	if (World)
@@ -201,49 +230,82 @@ void UReturnToMainMenu::MenuTearDown()
 		MultiplayerSessionsSubsystem->MultiplayerOnDestroySessionComplete.RemoveDynamic(this, &UReturnToMainMenu::OnDestroySession);
 	}
 
+	UnbindLeftGame();
+	if (UWorld* TimerWorld = GetWorld())
+	{
+		TimerWorld->GetTimerManager().ClearTimer(LeaveFallbackTimer);
+	}
+
+	// Persist the sensitivity once on teardown instead of on every slider tick (BUG-076)
+	if (GConfig)
+	{
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
 }
 
 void UReturnToMainMenu::ReturnButtonClicked()
 {
 	UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] ReturnButtonClicked"));
-	ReturnButton->SetIsEnabled(false);
+	if (bLeaving)
+	{
+		return;
+	}
+	bLeaving = true;
+	bDestroyIssued = false;
+	if (ReturnButton)
+	{
+		ReturnButton->SetIsEnabled(false);
+	}
 
 	UWorld* World = GetWorld();
-	if (World)
+	APlayerController* FirstPlayerController = World ? World->GetFirstPlayerController() : nullptr;
+	AShooterCharacter* ShooterCharacter = FirstPlayerController ? Cast<AShooterCharacter>(FirstPlayerController->GetPawn()) : nullptr;
+	if (ShooterCharacter)
 	{
-		APlayerController* FirstPlayerController = World->GetFirstPlayerController();
-		if (FirstPlayerController)
-		{
-			AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(FirstPlayerController->GetPawn());
-			if (ShooterCharacter)
-			{
-				UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] Calling ServerLeaveGame on character"));
-				ShooterCharacter->ServerLeaveGame();
-				ShooterCharacter->OnLeftGame.AddDynamic(this, &UReturnToMainMenu::OnPlayerLeftGame);
-			}
-			else
-			{
-				UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] No ShooterCharacter found! Re-enabling button"));
-				ReturnButton->SetIsEnabled(true);
-			}
-		}
-		else
-		{
-			UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] No PlayerController"));
-		}
+		// Bind once, before the RPC, so the broadcast can't be missed
+		UnbindLeftGame();
+		ShooterCharacter->OnLeftGame.AddDynamic(this, &UReturnToMainMenu::OnPlayerLeftGame);
+		BoundCharacter = ShooterCharacter;
+		UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] Calling ServerLeaveGame on character"));
+		ShooterCharacter->ServerLeaveGame();
+
+		// OnLeftGame is only broadcast once the elim timer finishes; if it never arrives, leave anyway.
+		World->GetTimerManager().SetTimer(LeaveFallbackTimer, this, &UReturnToMainMenu::OnPlayerLeftGame, 5.f, false);
+	}
+	else
+	{
+		// Dead / no pawn: nothing to wait for, leave right away
+		UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] No pawn - leaving directly"));
+		OnPlayerLeftGame();
 	}
 }
 
 void UReturnToMainMenu::OnPlayerLeftGame()
 {
+	if (bDestroyIssued)
+	{
+		return;
+	}
+	bDestroyIssued = true;
+	bLeaving = true;
 	UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] OnPlayerLeftGame fired - destroying session"));
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LeaveFallbackTimer);
+	}
+	UnbindLeftGame();
+
 	if (MultiplayerSessionsSubsystem)
 	{
+		// OnDestroySession travels to the main menu whether or not the destroy succeeds
 		MultiplayerSessionsSubsystem->DestroySession();
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] No MultiplayerSessionsSubsystem!"));
+		UE_LOG(LogTemp, Warning, TEXT("[ReturnToMainMenu] No MultiplayerSessionsSubsystem - travelling directly"));
+		bLeaving = false;
+		TravelToMainMenu();
 	}
 }
 
@@ -290,8 +352,8 @@ void UReturnToMainMenu::SaveSensitivity(float Sensitivity)
 {
 	if (GConfig)
 	{
+		// Flushed to disk in MenuTearDown, not per slider tick
 		GConfig->SetFloat(TEXT("Shooter.Settings"), TEXT("MouseSensitivity"), Sensitivity, GGameUserSettingsIni);
-		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 
 	// Apply immediately to the local character (it caches the value)
@@ -338,11 +400,17 @@ void UReturnToMainMenu::SetResolution(int32 Width, int32 Height)
 	UGameUserSettings* Settings = UGameUserSettings::GetGameUserSettings();
 	if (Settings)
 	{
-		// Set screen resolution
+		// Clamp to the desktop resolution so a too-large preset can't produce an invalid mode (BUG-075)
+		const FIntPoint Desktop = Settings->GetDesktopResolution();
+		if (Desktop.X > 0 && Desktop.Y > 0)
+		{
+			Width = FMath::Min(Width, Desktop.X);
+			Height = FMath::Min(Height, Desktop.Y);
+		}
 		Settings->SetScreenResolution(FIntPoint(Width, Height));
 
-		// Set to fullscreen (you can change to Windowed or WindowedFullscreen if preferred)
-		Settings->SetFullscreenMode(EWindowMode::Fullscreen);
+		// Keep the player's current window mode (no longer forced to Fullscreen)
+		Settings->SetFullscreenMode(Settings->GetFullscreenMode());
 
 		// Apply and save settings
 		Settings->ApplySettings(false);
