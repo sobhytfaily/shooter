@@ -68,7 +68,7 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 							AShooterCharacter* ShooterOwner = Cast<AShooterCharacter>(InstigatorPawn);
 							if (Cast<AProjectileBullet>(SpawnedProjectile) && ShooterOwner && ShooterOwner->GetLagCompansationComponent())
 							{
-								ShooterOwner->GetLagCompansationComponent()->GrantProjectileCredit();
+								ShooterOwner->GetLagCompansationComponent()->GrantProjectileCredit(SpawnedProjectile->TraceStart, SpawnedProjectile->InitialVelocity, this);
 							}
 						}
 					}
@@ -119,7 +119,8 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 			}
 		}
 
-		if (!SpawnedProjectile)
+		// Only the authority is expected to spawn a projectile; clients/proxies legitimately spawn none
+		if (!SpawnedProjectile && InstigatorPawn->HasAuthority())
 		{
 			UE_LOG(LogTemp, Warning, TEXT("AProjectileWeapon::Fire - Failed to spawn projectile! Check if ProjectileClass is set in Blueprint."));
 		}

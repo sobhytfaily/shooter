@@ -17,6 +17,7 @@ class SHOOTER_API Ashotgun : public AHitScanWeapon
 public:
 	void ShotgunTraceEndWithScatter(const FVector& HitTarget, TArray<FVector_NetQuantize>& HitTargets, bool bIsAiming);
 	virtual void FireShotgun(const TArray<FVector_NetQuantize>& HitTargets);
+	FORCEINLINE uint32 GetNumberOfPellets() const { return numberOfPellets; }
 private:
 	UPROPERTY(EditAnywhere)
 	uint32 numberOfPellets = 10;

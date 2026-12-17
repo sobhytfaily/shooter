@@ -56,10 +56,32 @@ All checks are server-side; the listen-server host is never rate-limited.
 - `ServerFire` / `ServerShotgunFire` and hitscan/shotgun score requests share `UCombatComponent::CanServerAcceptShot`
   (weapon, ammo, CombatState) and leaky-bucket rate limits with a `BurstShots` (2) allowance. Rejected remote shots call
   `AWeapon::ResyncOwnerAmmo()` so the client's predicted magazine stays correct.
-- Hitscan/shotgun score requests must be matched by real shots: `UnmatchedScoreRequests` (+1 per accepted request,
+- Hitscan/shotgun score requests must be matched by real shots: `UnmatchedRequestTimes` (+1 per accepted request,
   −1 per accepted `ServerFire` via `NoteServerShot`) may not exceed `BurstShots`.
 - Projectile score requests spend a credit granted only when the server spawns a non-damaging rewind
   `AProjectileBullet` for a remote shooter (`AProjectileWeapon::Fire`); credits cap at `MaxProjectileCredits` and expire
   after `MaxRecordTime`. Rockets/grenades never grant credits.
 - Score requests also check `HitTime` window, `TraceStart` distance (400 hitscan / 2500 projectile), and valid targets.
 All thresholds are `EditAnywhere` under **Validation** on the components.
+
+## Hardening (T-0010, 2026-12-17; unverified in editor)
+- BUG-033: `ConfirmHit` / `ProjectileConfirmHit` / `ShotgunConfirmHit` return a miss for a frame with no character or
+  no boxes or a missing `"head"` box; `MoveBoxes` / `ResetHitBoxes` / `InterpBetweenFrames` use `Find()`.
+- NET-010: hitscan/shotgun requests are rejected when the shooter's weapon `UsesServerSideRewind()` is false.
+- NET-008: shotgun `HitLocations` are truncated to `Ashotgun::GetNumberOfPellets()`.
+- NET-009: `HitTime` must be within `min(MaxRecordTime, shooter PlayerState ping + HitTimePingMargin)` of now
+  (server-measured ping; while it still reads 0 right after joining, the full `MaxRecordTime` is allowed).
+  Projectile credits store the server's `TraceStart`, `InitialVelocity` and weapon (`FProjectileCredit`);
+  `ProjectileServerScoreRequest` spends the **closest** credit within tolerance (`ProjectileCreditStartTolerance`,
+  `ProjectileCreditVelocityTolerance`) and rewinds/damages with the **stored** values. After a confirmed hit,
+  `IsOccludedByWorld` traces `ECC_Visibility` from `TraceStart` to the impact point (pawns and projectiles skipped,
+  stops `OcclusionEndTolerance` short); world-blocked = miss. Hitscan/shotgun requests also need a clear line from
+  the shooter's server-side eye (`GetPawnViewLocation`) to the claimed `TraceStart`.
+  Projectile occlusion uses a straight line, so a lobbed shot over a wall corner may be rejected.
+- BUG-034: stale `UnmatchedRequestTimes` entries (older than `UnmatchedRequestLifetime`, 1 s) are dropped in
+  `NoteServerShot`, i.e. only when an accepted shot arrives — time alone never refills the allowance.
+- PERF-009: frames are `MoveTemp`ed into the history (no per-tick TMap copy).
+- BUG-036 (fixed in T-0015): `AProjectile::IsNetRelevantFor` hides the server's SSR bullet from its own shooter, who
+  already has a cosmetic copy.
+- Playtest watch: point-blank shots while strafing may miss the 25 % velocity tolerance; shots fired with the muzzle
+  pushed into a wall may fail the eye-to-muzzle check.

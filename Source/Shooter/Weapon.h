@@ -248,6 +248,7 @@ public:
 	FORCEINLINE float GetDamage() { return Damage; }
 	FORCEINLINE float GetHeadShotDamage() { return HeadShotDamage; }
 	FORCEINLINE ETeam GetTeam() { return Team; }
+	FORCEINLINE bool UsesServerSideRewind() const { return bUseServerSideRewind; }
 
 
 };

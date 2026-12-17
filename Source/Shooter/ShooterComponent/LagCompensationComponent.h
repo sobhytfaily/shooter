@@ -27,13 +27,22 @@ struct FFramePackage
 	GENERATED_BODY()
 
 	UPROPERTY()
-		float Time;
+		float Time = 0.f;
 
 	UPROPERTY()
 		TMap<FName, FBoxInformation> HitBoxInfo;
 
 	UPROPERTY()
-		AShooterCharacter* Character;
+		AShooterCharacter* Character = nullptr;
+};
+
+// One credit per accepted SSR projectile ServerFire; remembers what the server actually fired (NET-009)
+struct FProjectileCredit
+{
+	double Time = 0.0;
+	FVector TraceStart = FVector::ZeroVector;
+	FVector InitialVelocity = FVector::ZeroVector;
+	TWeakObjectPtr<class AWeapon> Weapon;
 };
 
 
@@ -127,7 +136,8 @@ public:
 		float HitTime
 		);
 
-	void GrantProjectileCredit();
+	// Server-side values of the shot that granted the credit (TraceStart / InitialVelocity / weapon)
+	void GrantProjectileCredit(const FVector& InTraceStart, const FVector& InInitialVelocity, class AWeapon* InWeapon);
 	// Called for every accepted ServerFire/ServerShotgunFire: pairs real shots with hitscan/shotgun score requests
 	void NoteServerShot();
 	FShotgunServerSideRewindResult ShotgunServerSideRewind(
@@ -213,16 +223,34 @@ private:
 	bool IsValidHitCharacter(const AShooterCharacter* HitCharacter) const;
 	// Validates HitTime / TraceStart / rate and records the request if accepted
 	bool ValidateScoreRequest(const FVector& TraceStart, float HitTime, float MaxStartDistance, bool bProjectile, bool bShotgun);
-	bool ConsumeProjectileCredit();
+	// Finds and spends the credit matching the claimed TraceStart / velocity; false if none matches
+	bool ConsumeProjectileCredit(const FVector& ClaimedTraceStart, const FVector& ClaimedVelocity, FProjectileCredit& OutCredit);
+	// True if world geometry (not pawns) blocks the straight line from Start to ImpactPoint
+	bool IsOccludedByWorld(const FVector& Start, const FVector& ImpactPoint, AShooterCharacter* HitCharacter) const;
 	// One credit per accepted projectile-weapon ServerFire; spent by ProjectileServerScoreRequest
-	TArray<double> ProjectileCredits;
+	TArray<FProjectileCredit> ProjectileCredits;
+	// Hitscan/shotgun request timestamps not yet matched by a real ServerFire (oldest first)
+	TArray<double> UnmatchedRequestTimes;
+	// Unmatched requests older than this (seconds) expire (BUG-034)
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float UnmatchedRequestLifetime = 1.f;
+	// Seconds added to the shooter's measured RTT when bounding how old a HitTime may be (NET-009)
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float HitTimePingMargin = 0.2f;
+	// Max distance (uu) between a projectile score request's TraceStart and the stored server-side shot
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float ProjectileCreditStartTolerance = 300.f;
+	// Max |claimed velocity - stored velocity| as a fraction of the stored speed
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float ProjectileCreditVelocityTolerance = 0.25f;
+	// Occlusion trace stops this many uu short of the impact point so the hit box surface is not counted
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float OcclusionEndTolerance = 15.f;
 	// Extra requests (in shots) allowed in a burst before the rate limit rejects
 	UPROPERTY(EditAnywhere, Category = "Validation")
 	float BurstShots = 2.f;
 	UPROPERTY(EditAnywhere, Category = "Validation")
 	int32 MaxProjectileCredits = 16;
-	// Hitscan/shotgun score requests not yet matched by a real ServerFire (honest clients go 0 -> 1 -> 0)
-	int32 UnmatchedScoreRequests = 0;
 
 public:
 
