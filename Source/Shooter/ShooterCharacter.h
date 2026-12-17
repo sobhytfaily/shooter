@@ -174,6 +174,8 @@ protected:
 	void LookUp(float Value);
 	void EquipButtonPressed();
 	void CrouchButtonPressed();
+	void CrouchHoldPressed();
+	void CrouchHoldReleased();
 	void AimButtonPressed();
 	void AimButtonReleased();
 	void FireButtonPressed();
@@ -219,7 +221,34 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Movement")
 		class UAnimSequenceBase* SlideAnimation;
 	UPROPERTY(EditAnywhere, Category = "Movement")
-		FName SlideSlotName = FName(TEXT("ElimSlot"));
+		FName SlideSlotName = FName(TEXT("DefaultSlot"));
+
+	// Movement sounds for clips that have no sound notifies (the sprint run and the slide).
+	// Sprint footsteps are distance based, so faster running gives faster steps.
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		class USoundBase* SprintFootstepSound;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		float SprintStepDistance = 175.f;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		float SprintFootstepVolume = 1.f;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		USoundBase* SlideStartSound;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		USoundBase* SlideImpactSound;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		USoundBase* SlideEndSound;
+	// Gravel scrape played for the length of the slide. It follows the slide's speed and is
+	// faded out the moment the slide ends early (jump, crouch released, hitting a wall).
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		USoundBase* SlideScrapeSound;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		float SlideScrapeVolume = 1.f;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		float SlideScrapeFadeOut = 0.12f;
+	UPROPERTY(Transient)
+		class UAudioComponent* SlideScrapeAudio;
+	float SprintStepAccum = 0.f;
+	void UpdateSprintFootsteps(float DeltaTime);
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		UAnimMontage* ThrowGrenadeMontage;
 	UPROPERTY(EditAnywhere, Category = "Combat")

@@ -461,7 +461,7 @@ void USettingsWidget::BuildControls(UVerticalBox* Column)
 	struct FAct { const TCHAR* Action; const TCHAR* Label; };
 	const FAct Acts[] = {
 		{ TEXT("Fire"), TEXT("Fire") }, { TEXT("Aim"), TEXT("Aim") }, { TEXT("Reload"), TEXT("Reload") },
-		{ TEXT("Jump"), TEXT("Jump") }, { TEXT("Crouch"), TEXT("Crouch") }, { TEXT("Equip"), TEXT("Pick Up") },
+		{ TEXT("Jump"), TEXT("Jump") }, { TEXT("Crouch"), TEXT("Crouch (Toggle)") }, { TEXT("CrouchHold"), TEXT("Crouch (Hold)") }, { TEXT("Equip"), TEXT("Pick Up") },
 		{ TEXT("SwapToPrimary"), TEXT("Primary Weapon") }, { TEXT("SwapToSecondary"), TEXT("Secondary Weapon") },
 		{ TEXT("Gernade"), TEXT("Grenade") }, { TEXT("SmokeGernade"), TEXT("Smoke Grenade") },
 		{ TEXT("ChangeFOV"), TEXT("Camera View") }, { TEXT("Scoreboard"), TEXT("Scoreboard") }, { TEXT("Quit"), TEXT("Menu") } };

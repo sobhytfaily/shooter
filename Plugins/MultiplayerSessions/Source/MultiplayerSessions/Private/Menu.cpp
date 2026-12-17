@@ -17,6 +17,8 @@
 #include "Components/CheckBox.h"
 #include "Components/EditableTextBox.h"
 #include "Components/ButtonSlot.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 
 FOnMenuPlayVsBots UMenu::OnPlayVsBotsRequested;
 FOnMenuSettings UMenu::OnSettingsRequested;
@@ -465,6 +467,10 @@ void UMenu::NativeConstruct()
 	{
 		JoinButton->SetVisibility(ESlateVisibility::Collapsed);
 	}
+	if (bBotsComingSoon)
+	{
+		ApplyBotsComingSoon();
+	}
 	LayoutPlayButtons();
 
 	// Glass plate behind the play buttons
@@ -592,4 +598,43 @@ void UMenu::LayoutPlayButtons()
 			Label->SetJustification(ETextJustify::Center);
 		}
 	}
+}
+
+void UMenu::ApplyBotsComingSoon()
+{
+	// Bot mode isn't finished: keep the button visible (so players know it's on the way) but greyed out and
+	// unclickable, with a COMING SOON tag. MULTIPLAYER becomes the headline (amber) button meanwhile.
+	if (!PlayVsBotsButton || !WidgetTree) return;
+
+	UTextBlock* OldLabel = Cast<UTextBlock>(PlayVsBotsButton->GetContent());
+	FSlateFontInfo Font = OldLabel ? OldLabel->GetFont() : FSlateFontInfo();
+
+	UVerticalBox* Stack = WidgetTree->ConstructWidget<UVerticalBox>();
+	UTextBlock* Title = WidgetTree->ConstructWidget<UTextBlock>();
+	Title->SetText(FText::FromString(TEXT("PLAY VS BOTS")));
+	Title->SetFont(Font);
+	Title->SetColorAndOpacity(FSlateColor(FLinearColor(0.55f, 0.55f, 0.52f, 1.f)));
+	Title->SetJustification(ETextJustify::Center);
+	FShooterUITheme::StyleText(Title, 1);
+	UTextBlock* Tag = WidgetTree->ConstructWidget<UTextBlock>();
+	Tag->SetText(FText::FromString(TEXT("COMING SOON")));
+	FSlateFontInfo TagFont = Font;
+	TagFont.Size = FMath::Max(10, FMath::RoundToInt(Font.Size * 0.45f));
+	Tag->SetFont(TagFont);
+	Tag->SetColorAndOpacity(FSlateColor(FShooterUITheme::Accent));
+	Tag->SetJustification(ETextJustify::Center);
+	FShooterUITheme::StyleText(Tag, 1);
+	UVerticalBoxSlot* TitleSlot = Stack->AddChildToVerticalBox(Title);
+	TitleSlot->SetHorizontalAlignment(HAlign_Center);
+	UVerticalBoxSlot* TagSlot = Stack->AddChildToVerticalBox(Tag);
+	TagSlot->SetHorizontalAlignment(HAlign_Center);
+	TagSlot->SetPadding(FMargin(0.f, -2.f, 0.f, 0.f));
+
+	PlayVsBotsButton->ClearChildren();
+	PlayVsBotsButton->AddChild(Stack);
+	FShooterUITheme::StyleButton(PlayVsBotsButton, false);
+	PlayVsBotsButton->SetIsEnabled(false);
+	PlayVsBotsButton->SetToolTipText(FText::FromString(TEXT("Offline matches against bots are coming in a future update")));
+
+	FShooterUITheme::StyleButton(HostButton, true);
 }

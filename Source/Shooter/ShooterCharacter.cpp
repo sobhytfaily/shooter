@@ -2,6 +2,7 @@
 
 
 #include "ShooterCharacter.h"
+#include "GameFramework/InputSettings.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -24,6 +25,8 @@
 #include "Shooter/Weapon/WeaponTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundCue.h"
+#include "Components/AudioComponent.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/boxComponent.h"
 #include "Particles/ParticleSystemComponent.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
@@ -35,6 +38,18 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 {
 
 	PrimaryActorTick.bCanEverTick = true;
+
+	// Default movement sounds (the Blueprint can override them)
+	static ConstructorHelpers::FObjectFinder<USoundBase> FootstepFinder(TEXT("/Game/Sound/Footsteps/SCue_FS_Tile.SCue_FS_Tile"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> SlideStartFinder(TEXT("/Game/Sound/Foley/S_Slide_Whoosh.S_Slide_Whoosh"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> SlideImpactFinder(TEXT("/Game/Sound/Foley/SCue_Foley_Jumpland_Tile.SCue_Foley_Jumpland_Tile"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> SlideScrapeFinder(TEXT("/Game/Sound/Foley/S_Slide_Whoosh.S_Slide_Whoosh"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> SlideEndFinder(TEXT("/Game/Sound/Foley/SCue_Foley_Run.SCue_Foley_Run"));
+	SprintFootstepSound = FootstepFinder.Object;
+	SlideStartSound = nullptr; // the whoosh below is the slide sound
+	SlideImpactSound = SlideImpactFinder.Object;
+	SlideScrapeSound = SlideScrapeFinder.Object;
+	SlideEndSound = SlideEndFinder.Object;
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(GetMesh());
@@ -337,6 +352,7 @@ void AShooterCharacter::Tick(float DeltaTime)
 	}
 	// Handle sprint
 	UpdateSprint();
+	UpdateSprintFootsteps(DeltaTime);
 
 	RotateInPlace(DeltaTime);
 	DeltaTimeFov = DeltaTime;
@@ -510,6 +526,19 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 	PlayerInputComponent->BindAxis("LookUp", this, &AShooterCharacter::LookUp);
 	PlayerInputComponent->BindAction("Equip", IE_Pressed, this, &AShooterCharacter::EquipButtonPressed);
 	PlayerInputComponent->BindAction("Crouch", IE_Pressed, this, &AShooterCharacter::CrouchButtonPressed);
+	// Hold-to-crouch (C by default): crouch / slide while held, stand on release. "Crouch" (Ctrl) stays a toggle.
+	// Players with saved custom keybinds have a user Input.ini that replaces the default list: give them C too.
+	if (UInputSettings* InputSettings = UInputSettings::GetInputSettings())
+	{
+		TArray<FInputActionKeyMapping> Existing;
+		InputSettings->GetActionMappingByName(FName("CrouchHold"), Existing);
+		if (Existing.Num() == 0)
+		{
+			InputSettings->AddActionMapping(FInputActionKeyMapping(FName("CrouchHold"), EKeys::C), true);
+		}
+	}
+	PlayerInputComponent->BindAction("CrouchHold", IE_Pressed, this, &AShooterCharacter::CrouchHoldPressed);
+	PlayerInputComponent->BindAction("CrouchHold", IE_Released, this, &AShooterCharacter::CrouchHoldReleased);
 	PlayerInputComponent->BindAction("Aim", IE_Pressed, this, &AShooterCharacter::AimButtonPressed);
 	PlayerInputComponent->BindAction("Aim", IE_Released, this, &AShooterCharacter::AimButtonReleased);
 	PlayerInputComponent->BindAction("Fire", IE_Pressed, this, &AShooterCharacter::FireButtonPressed);
@@ -661,6 +690,22 @@ void AShooterCharacter::CrouchButtonPressed()
 	}
 	else{
 		Crouch();
+	}
+}
+void AShooterCharacter::CrouchHoldPressed()
+{
+	if (bDisableGameplay) return;
+	if (Combat && Combat->bHoldingTheFlag) return;
+	if (!bIsCrouched)
+	{
+		Crouch();
+	}
+}
+void AShooterCharacter::CrouchHoldReleased()
+{
+	if (bIsCrouched || (GetCharacterMovement() && GetCharacterMovement()->bWantsToCrouch))
+	{
+		UnCrouch();
 	}
 }
 void AShooterCharacter::CalculateYO_Ptich()
@@ -1978,6 +2023,36 @@ void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultip
 	}
 }
 
+void AShooterCharacter::UpdateSprintFootsteps(float DeltaTime)
+{
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	if (SlideScrapeAudio)
+	{
+		if (!IsSliding())
+		{
+			// Safety net: the slide ended without going through the stop path
+			SlideScrapeAudio->FadeOut(SlideScrapeFadeOut, 0.f);
+			SlideScrapeAudio = nullptr;
+		}
+		else
+		{
+			const float SpeedAlpha = FMath::Clamp(GetVelocity().Size2D() / 900.f, 0.f, 1.f);
+			SlideScrapeAudio->SetVolumeMultiplier(SlideScrapeVolume * (0.25f + 0.75f * SpeedAlpha));
+		}
+	}
+	if (!SprintFootstepSound || !Move || !IsSprinting() || !Move->IsMovingOnGround() || IsSliding())
+	{
+		SprintStepAccum = SprintStepDistance * 0.6f;   // first step lands shortly after a sprint starts
+		return;
+	}
+	SprintStepAccum += GetVelocity().Size2D() * DeltaTime;
+	if (SprintStepAccum >= SprintStepDistance)
+	{
+		SprintStepAccum = FMath::Fmod(SprintStepAccum, SprintStepDistance);
+		PlayCharacterSound(SprintFootstepSound, SprintFootstepVolume);
+	}
+}
+
 bool AShooterCharacter::IsSliding() const
 {
 	const UShooterMovementComponent* Move = GetShooterMovement();
@@ -2004,6 +2079,14 @@ void AShooterCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, ui
 		{
 			Anim->PlaySlotAnimationAsDynamicMontage(SlideAnimation, SlideSlotName, 0.12f, 0.2f, 1.f, 1000);
 		}
+		PlayCharacterSound(SlideStartSound, 1.2f);
+		PlayCharacterSound(SlideImpactSound, 1.f);
+		if (SlideScrapeAudio) { SlideScrapeAudio->Stop(); SlideScrapeAudio = nullptr; }
+		if (SlideScrapeSound)
+		{
+			SlideScrapeAudio = UGameplayStatics::SpawnSoundAttached(SlideScrapeSound, GetRootComponent(), NAME_None,
+				FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, SlideScrapeVolume);
+		}
 	}
 	else if (bWasSliding && !bNowSliding)
 	{
@@ -2011,6 +2094,12 @@ void AShooterCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, ui
 		{
 			Anim->StopSlotAnimation(0.2f, SlideSlotName);
 		}
+		if (SlideScrapeAudio)
+		{
+			SlideScrapeAudio->FadeOut(SlideScrapeFadeOut, 0.f);
+			SlideScrapeAudio = nullptr;
+		}
+		PlayCharacterSound(SlideEndSound, 0.8f);
 	}
 }
 
