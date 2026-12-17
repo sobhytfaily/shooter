@@ -11,6 +11,5 @@ public class ShooterEditorTarget : TargetRules
 		DefaultBuildSettings = BuildSettingsVersion.V6;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
 		ExtraModuleNames.Add("Shooter");
-		bOverrideBuildEnvironment = true;
 	}
 }

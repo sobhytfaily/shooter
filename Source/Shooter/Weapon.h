@@ -35,7 +35,6 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void OnRep_Owner() override;
 	void SetHudAmmo();
-	virtual void Tick(float DeltaTime) override;
 
 	void ShowPickUpWidget(bool BShowWidget);
 	virtual void Fire(const FVector& HitTarget);
@@ -70,6 +69,12 @@ public:
 		class USoundBase* HitMarker;
 
 	bool bDestroyWeapon = false;
+
+	// Map-placed weapons: the server spawns a fresh copy at the original spot this long after it is first picked up
+	UPROPERTY(EditAnywhere, Category = "Respawn")
+	bool bRespawnAfterPickup = true;
+	UPROPERTY(EditAnywhere, Category = "Respawn", meta = (EditCondition = "bRespawnAfterPickup", ClampMin = "0.1"))
+	float RespawnDelay = 60.f;
 
 	UPROPERTY(EditAnywhere)
 	EFireType FireType;
@@ -157,6 +162,15 @@ private:
 
 	void DestroyWeapon();
 
+	// BP-configured value of bUseServerSideRewind; high ping can only turn SSR off within this
+	bool bWantsServerSideRewind = false;
+
+	// Respawn-at-origin (server only)
+	FTransform SpawnTransform;
+	bool bPlacedInWorld = false;
+	bool bRespawnScheduled = false;
+	void ScheduleRespawn();
+
 
 	UPROPERTY(VisibleAnywhere, Category = "Weapon Properties")
 	class USkeletalMeshComponent* WeaponMesh;
@@ -219,6 +233,8 @@ public:
 	void EnableCustomDepth(bool bEnable);
 	void SetWeaponState(EWeaponState State);
 	void AddAmmo(int32 AmmoToAdd);
+	// Server: send the owning client the authoritative ammo (reconciles a rejected predicted shot)
+	void ResyncOwnerAmmo() { ClientUpdateAmmo(Ammo); }
 	FORCEINLINE USphereComponent* GetAreaSphere() const { return AreaSphere; }
 	FORCEINLINE USkeletalMeshComponent* GetWeaponMesh() const { return WeaponMesh; }
 	FORCEINLINE UWidgetComponent* GetPickUpWidget() const { return PickupWidget; }
@@ -232,6 +248,7 @@ public:
 	FORCEINLINE float GetDamage() { return Damage; }
 	FORCEINLINE float GetHeadShotDamage() { return HeadShotDamage; }
 	FORCEINLINE ETeam GetTeam() { return Team; }
+	FORCEINLINE bool UsesServerSideRewind() const { return bUseServerSideRewind; }
 
 
 };

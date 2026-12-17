@@ -63,7 +63,7 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		CharacterRotationLastFrame = CharacterRotation;
 		CharacterRotation = ShooterCharacter->GetActorRotation();
 		const FRotator Delta = UKismetMathLibrary::NormalizedDeltaRotator(CharacterRotation, CharacterRotationLastFrame);
-		const float target = Delta.Yaw / DeltaTime;
+		const float target = DeltaTime > SMALL_NUMBER ? Delta.Yaw / DeltaTime : 0.f;
 		const float Interp = FMath::FInterpTo(Lean, target, DeltaTime, 6.f);
 		Lean = FMath::Clamp(Interp, -90.f, 90.f);
 		AO_Yaw = ShooterCharacter->GetAO_Yaw();
@@ -101,30 +101,3 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 			bUseAimOffsets = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
 			bTransformRightHand = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
 		}
-
-		void UShooterAnimInstance::AnimNotify_PlaySound(USoundBase* Sound, float VolumeMultiplier, float PitchMultiplier)
-		{
-			if (!Sound || !ShooterCharacter) return;
-
-			// For locally controlled characters (your own character), always play sound
-			if (ShooterCharacter->IsLocallyControlled())
-			{
-				UGameplayStatics::PlaySound2D(this, Sound, VolumeMultiplier, PitchMultiplier);
-			}
-			// For non-locally controlled characters (other players), use 3D spatial audio
-			else
-			{
-				// Only play if the character mesh is valid
-				if (USkeletalMeshComponent* Mesh = ShooterCharacter->GetMesh())
-				{
-					UGameplayStatics::PlaySoundAtLocation(
-						this,
-						Sound,
-						Mesh->GetComponentLocation(),
-						VolumeMultiplier,
-						PitchMultiplier
-					);
-				}
-			}
-		}
-

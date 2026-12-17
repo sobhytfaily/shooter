@@ -39,7 +39,7 @@ void ATeamsGameMode::PostLogin(APlayerController* newPlayer)
 void ATeamsGameMode::Logout(AController* Exiting)
 {
 	AShooterGameState* ShooterGameState = Cast<AShooterGameState>(UGameplayStatics::GetGameState(this));
-	AShooterPlayerState* ShooterState = Exiting->GetPlayerState<AShooterPlayerState>();
+	AShooterPlayerState* ShooterState = Exiting ? Exiting->GetPlayerState<AShooterPlayerState>() : nullptr;
 	if (ShooterGameState && ShooterState)
 	{
 		if (ShooterGameState->RedTeam.Contains(ShooterState))
@@ -51,10 +51,12 @@ void ATeamsGameMode::Logout(AController* Exiting)
 			ShooterGameState->BlueTeam.Remove(ShooterState);
 		}
 	}
+	Super::Logout(Exiting);
 }
 
 float ATeamsGameMode::CalculateDamage(AController* Attacker, AController* Victim, float BaseDamage)
 {
+	if (Attacker == nullptr || Victim == nullptr) return BaseDamage;
 	AShooterPlayerState* AttackerPState = Attacker->GetPlayerState<AShooterPlayerState>();
 	AShooterPlayerState* VictimPState = Victim->GetPlayerState<AShooterPlayerState>();
 	if (AttackerPState == nullptr || VictimPState == nullptr) return BaseDamage;
@@ -98,7 +100,10 @@ void ATeamsGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AShoot
 
 	AShooterGameState* ShooterGameState = Cast<AShooterGameState>(UGameplayStatics::GetGameState(this));
 	AShooterPlayerState* AttackerPlayerState = AttackerController ? Cast<AShooterPlayerState>(AttackerController->PlayerState) : nullptr;
-	if (ShooterGameState && AttackerPlayerState)
+	AShooterPlayerState* VictimPlayerState = VictemController ? Cast<AShooterPlayerState>(VictemController->PlayerState) : nullptr;
+	// No team point outside InProgress or for self-kills
+	if (GetMatchState() != MatchState::InProgress) return;
+	if (ShooterGameState && AttackerPlayerState && AttackerPlayerState != VictimPlayerState)
 	{
 		if (AttackerPlayerState->GetTeam() == ETeam::ET_GreenTeam)
 		{

@@ -67,6 +67,11 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 	if (OwnerCharacter)
 	{
 		AShooterPlayerController* OwnerController = Cast<AShooterPlayerController>(OwnerCharacter->Controller);
+		if (OwnerController == nullptr && HasAuthority())
+		{
+			// Shooter died before the bullet landed: fall back to the controller cached at spawn
+			OwnerController = Cast<AShooterPlayerController>(GetFiringController());
+		}
 		if (OwnerController)
 		{
 			if (OwnerCharacter->HasAuthority() && !bUseServerSideRewind)
@@ -74,7 +79,7 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 				const bool bHeadShot = Hit.BoneName == FName("head") || Hit.BoneName == FName("neck_01");
 				const float BaseDamage = bHeadShot ? headShotDamage : damage;
 
-				AWeapon* OwnerWeapon = Cast<AWeapon>(GetOwner());
+				AWeapon* OwnerWeapon = SourceWeapon.Get() != nullptr ? SourceWeapon.Get() : Cast<AWeapon>(GetOwner());
 				float DamageToCause = BaseDamage;
 				if (OwnerWeapon)
 				{
@@ -94,6 +99,22 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 					HitCharacter, TraceStart, InitialVelocity,
 					OwnerController->GetServerTime() - OwnerController->SingleTripTime);
 			}
+		}
+	}
+	else if (HasAuthority() && !bUseServerSideRewind)
+	{
+		// Shooter's pawn/weapon chain is gone (died, weapon dropped): still apply damage with the controller cached at
+		// spawn so the bullet keeps its damage and kill credit (BUG-067).
+		if (AController* FiringController = GetFiringController())
+		{
+			const bool bHeadShot = Hit.BoneName == FName("head") || Hit.BoneName == FName("neck_01");
+			const float BaseDamage = bHeadShot ? headShotDamage : damage;
+			float DamageToCause = BaseDamage;
+			if (AWeapon* FiringWeapon = SourceWeapon.Get())
+			{
+				DamageToCause = FiringWeapon->CalculateDamageWithFalloff((Hit.ImpactPoint - TraceStart).Size(), BaseDamage);
+			}
+			UGameplayStatics::ApplyDamage(OtherActor, DamageToCause, FiringController, this, UDamageType::StaticClass());
 		}
 	}
 

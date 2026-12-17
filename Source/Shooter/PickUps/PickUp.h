@@ -16,7 +16,6 @@ public:
 	virtual void Destroyed() override;
 protected:
 	virtual void BeginPlay() override;
-	virtual void Tick(float DeltaTime) override;
 	UFUNCTION()
 	virtual void OnSphereOverlap(
 		UPrimitiveComponent* OverlappedComponent,
@@ -35,6 +34,10 @@ private:
 	FTimerHandle BindOverlapTimer;
 	float BindOverlapTime = 0.25f;
 	void BindOverlapTimerFinished();
+protected:
+	// Set once consumed so a second overlap can't use the pickup again
+	bool bConsumed = false;
+private:
 public:	
 
 

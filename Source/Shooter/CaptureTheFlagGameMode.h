@@ -17,5 +17,6 @@ public:
 	virtual void PlayerEliminated(class AShooterCharacter* ElimedCharacter,
 		class AShooterPlayerController* VictemController,
 		AShooterPlayerController* AttackerController) override;	
+	virtual void Logout(AController* Exiting) override;
 	void FlagCaptured(class AFlag* Flag, class AFlagZone* Zone);
 };

@@ -19,6 +19,9 @@
 #include "Components/Image.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/HUD/ScoreboardWidget.h"
+#include "GameFramework/GameUserSettings.h"
+#include "Misc/ConfigCacheIni.h"
+#include "TimerManager.h"
 
 void AShooterPlayerController::BeginPlay()
 {
@@ -26,18 +29,49 @@ void AShooterPlayerController::BeginPlay()
 
 	ShooterHUD = Cast<AShooterHud>(GetHUD());
 	ServerCheckMatchState();
+
+	if (IsLocalController())
+	{
+		// Set default graphics quality to Medium on first launch (runs on every machine, host or client)
+		UGameUserSettings* Settings = UGameUserSettings::GetGameUserSettings();
+		if (Settings && GConfig)
+		{
+			bool bHasInitializedGraphics = false;
+			GConfig->GetBool(TEXT("Shooter.Settings"), TEXT("HasInitializedGraphics"), bHasInitializedGraphics, GGameUserSettingsIni);
+			if (!bHasInitializedGraphics)
+			{
+				// Scalability levels: 0=Low, 1=Medium, 2=High, 3=Epic
+				Settings->SetOverallScalabilityLevel(1);
+				Settings->ApplySettings(false);
+				Settings->SaveSettings();
+
+				// Mark as initialized so we don't override user settings on next launch
+				GConfig->SetBool(TEXT("Shooter.Settings"), TEXT("HasInitializedGraphics"), true, GGameUserSettingsIni);
+				GConfig->Flush(false, GGameUserSettingsIni);
+			}
+		}
+	}
+
+	if (HasAuthority())
+	{
+		// Server measures each connection's ping itself (the client's report can't be trusted)
+		GetWorldTimerManager().SetTimer(ServerPingTimerHandle, this, &AShooterPlayerController::ServerCheckHighPing, CheckPingFrequency, true);
+	}
 }
 
 void AShooterPlayerController::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	// Everything below is time sync or HUD work: remote controllers on the server have neither
+	if (!IsLocalController()) return;
+
 	TimeSyncRunningTime += DeltaTime;
-	if (IsLocalController() && TimeSyncRunningTime > TimeSyncFreq)
+	if (TimeSyncRunningTime > TimeSyncFreq)
 	{
 		ServerRequestServerTime(GetWorld()->GetTimeSeconds());
 		TimeSyncRunningTime = 0.f;
 	}
-	if (!bShowTeamScores)
+	if (!bShowTeamScores && !bTeamScoresHidden)
 	{
 		HideTeamScores();
 	}
@@ -46,6 +80,12 @@ void AShooterPlayerController::Tick(float DeltaTime)
 	CheckPing(DeltaTime);
 }
 
+void AShooterPlayerController::ServerCheckHighPing()
+{
+	// Runs on the server: PlayerState ping here is the one measured on this player's connection
+	if (PlayerState == nullptr || IsLocalController()) return; // the listen host has no network ping
+	HighPingDelegate.Broadcast(PlayerState->GetPingInMilliseconds() > HighPingThreshold);
+}
 
 void AShooterPlayerController::CheckPing(float DeltaTime)
 {
@@ -58,15 +98,11 @@ void AShooterPlayerController::CheckPing(float DeltaTime)
 		}
 		if (PlayerState)
 		{
-			if (PlayerState->GetPingInMilliseconds() * 4 > HighPingThreshold)
+			// Client-side warning icon only; the server decides on its own (ServerCheckHighPing)
+			if (PlayerState->GetPingInMilliseconds() > HighPingThreshold)
 			{
 				HighPingWarning();
 				HighPingAnimationTime = 0.f;
-				ServerReportPingStatus(true);
-			}
-			else
-			{
-				ServerReportPingStatus(false);
 			}
 		}
 		HighPingRunningTime = 0.f;
@@ -93,10 +129,10 @@ void AShooterPlayerController::ShowReturnToMainMenu()
 	}
 	if (ReturnToMainMenu)
 	{
-		bReturnToMainMenuOpen = !bReturnToMainMenuOpen;
-		if (bReturnToMainMenuOpen)
+		// Derive open state from the widget itself (a stale flag survived level travel)
+		if (!ReturnToMainMenu->IsInViewport())
 		{
-			ReturnToMainMenu->MenuSetup(); 
+			ReturnToMainMenu->MenuSetup();
 		}
 		else
 		{
@@ -120,8 +156,9 @@ void AShooterPlayerController::OnRep_ShowTeamScores()
 
 void AShooterPlayerController::ServerReportPingStatus_Implementation(bool bHighPing)
 {
-	HighPingDelegate.Broadcast(bHighPing);
-}	
+	// Ignored: the server decides high ping from its own measurement (ServerCheckHighPing).
+	// RPC kept so existing callers/Blueprints still link.
+}
 void AShooterPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
@@ -140,7 +177,10 @@ void AShooterPlayerController::HandleCooldown()
 			FString AnnouncementText = Announcement::NewMatchStartsIn;
 			FString InfoTextString;
 
-			if (bShowTeamScores)
+			// Decide team vs FFA from the game mode: bShowTeamScores isn't set for players who joined mid-match.
+			AShooterGameMode* AuthGameMode = GetWorld() ? GetWorld()->GetAuthGameMode<AShooterGameMode>() : nullptr;
+			const bool bTeamMatch = AuthGameMode ? AuthGameMode->bTeamMatch : bShowTeamScores;
+			if (bTeamMatch)
 			{
 				InfoTextString = GetTeamsInfoText(ShooterGameState);
 			}
@@ -150,15 +190,8 @@ void AShooterPlayerController::HandleCooldown()
 				InfoTextString = GetInfoText(TopPlayers);
 			}
 
-			// Send to all clients including the server-player
-			for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-			{
-				AShooterPlayerController* ShooterPlayer = Cast<AShooterPlayerController>(*It);
-				if (ShooterPlayer)
-				{
-					ShooterPlayer->ClientShowCooldownAnnouncement(AnnouncementText, InfoTextString);
-				}
-			}
+			// OnMatchStateSet calls HandleCooldown on every PC, so only send to this one
+			ClientShowCooldownAnnouncement(AnnouncementText, InfoTextString);
 		}
 	}
 
@@ -175,24 +208,30 @@ FString AShooterPlayerController::GetInfoText(const TArray<class AShooterPlayerS
 {
 	AShooterPlayerState* CurrentPlayerState = GetPlayerState<AShooterPlayerState>();
 	if (CurrentPlayerState == nullptr) return FString();
+	// Skip stale entries (a top player who disconnected without using the leave menu).
+	TArray<AShooterPlayerState*> ValidPlayers;
+	for (AShooterPlayerState* TopPlayer : Players)
+	{
+		if (IsValid(TopPlayer)) ValidPlayers.Add(TopPlayer);
+	}
 	FString InfoTextString;
-	if (Players.Num() == 0)
+	if (ValidPlayers.Num() == 0)
 	{
 		InfoTextString = Announcement::ThereIsNoWinner;
 	}
-	else if (Players.Num() == 1 && Players[0] == CurrentPlayerState)
+	else if (ValidPlayers.Num() == 1 && ValidPlayers[0] == CurrentPlayerState)
 	{
 		InfoTextString = Announcement::YouAreTheWinner;
 	}
-	else if (Players.Num() == 1)
+	else if (ValidPlayers.Num() == 1)
 	{
-		InfoTextString = FString::Printf(TEXT("Winner: \n%s"), *Players[0]->GetPlayerName());
+		InfoTextString = FString::Printf(TEXT("Winner: \n%s"), *ValidPlayers[0]->GetPlayerName());
 	}
-	else if (Players.Num() > 1)
+	else
 	{
 		InfoTextString = Announcement::PlayersTiedForTheWin;
 		InfoTextString.Append(FString("\n"));
-		for (auto TiedPlayer : Players)
+		for (AShooterPlayerState* TiedPlayer : ValidPlayers)
 		{
 			InfoTextString.Append(FString::Printf(TEXT("%s\n"), *TiedPlayer->GetPlayerName()));
 		}
@@ -202,7 +241,7 @@ FString AShooterPlayerController::GetInfoText(const TArray<class AShooterPlayerS
 
 FString AShooterPlayerController::GetTeamsInfoText(AShooterGameState* ShooterGameState)
 {
-	if (ShooterGameMode == nullptr) return FString();
+	if (ShooterGameState == nullptr) return FString();
 	FString InfoTextString;
 
 	const int32 GreenTeamScore = ShooterGameState->GreenTeamScore;
@@ -263,7 +302,7 @@ void AShooterPlayerController::ClientElimAnnoucement_Implementation(AShooterPlay
 		{
 			if (Attacker == Self && Victim != Self)
 			{
-				ShooterHUD->AddElimAnnouncement("You", Victim->GetPlayerName());
+				ShooterHUD->AddElimAnnouncement("You", Victim->GetPlayerName(), true);
 				return;
 			}
 			if (Victim == Self && Attacker != Self)
@@ -319,6 +358,11 @@ void AShooterPlayerController::ClientShowCooldownAnnouncement_Implementation(con
 void AShooterPlayerController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+	// Re-arm the server ping check if the controller survived seamless travel (BeginPlay doesn't run again)
+	if (HasAuthority() && !GetWorldTimerManager().IsTimerActive(ServerPingTimerHandle))
+	{
+		GetWorldTimerManager().SetTimer(ServerPingTimerHandle, this, &AShooterPlayerController::ServerCheckHighPing, CheckPingFrequency, true);
+	}
 	AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(InPawn);
 	if (ShooterCharacter)
 	{
@@ -344,6 +388,7 @@ void AShooterPlayerController::SetHudDeaths(int32 Deaths)
 	else
 	{
 		bIntializeCharacterOverlay = true;
+		bCachedDeaths = true;
 		HudDeaths = Deaths;
 	}
 }
@@ -428,6 +473,7 @@ void AShooterPlayerController::SetHudDamageOverlay(float Health, float MaxHealth
 	else
 	{
 		bIntializeCharacterOverlay = true;
+		bCachedHealth = true;
 		HudHealth = Health;
 		HudMaxHealth = MaxHealth;
 	}
@@ -447,6 +493,7 @@ void AShooterPlayerController::SetHudScore(float Score)
 	else
 	{
 		bIntializeCharacterOverlay = true;
+		bCachedScore = true;
 		HudScore = Score;
 	}
 }
@@ -590,6 +637,7 @@ void AShooterPlayerController::HideTeamScores()
 		ShooterHUD->CharaterOverlay->GreenTeamScore->SetText(FText());
 		ShooterHUD->CharaterOverlay->GreyTeamScore->SetText(FText());
 		ShooterHUD->CharaterOverlay->ScoreSpacerText->SetText(FText());
+		bTeamScoresHidden = true;
 	}
 }
 
@@ -603,10 +651,14 @@ void AShooterPlayerController::InitTeamScores()
 		ShooterHUD->CharaterOverlay->ScoreSpacerText;
 	if (bHudValid)
 	{
-		FString Zero("0");
+		// Show the GameState's current scores (late joiners must not see 0|0)
+		AShooterGameState* ShooterGameState = GetWorld() ? GetWorld()->GetGameState<AShooterGameState>() : nullptr;
+		const int32 GreenScore = ShooterGameState ? ShooterGameState->GreenTeamScore : 0;
+		const int32 GreyScore = ShooterGameState ? ShooterGameState->GreyTeamScore : 0;
 		FString Spacer("|");
-		ShooterHUD->CharaterOverlay->GreenTeamScore->SetText(FText::FromString(Zero));
-		ShooterHUD->CharaterOverlay->GreyTeamScore->SetText(FText::FromString(Zero));
+		bTeamScoresHidden = false;
+		ShooterHUD->CharaterOverlay->GreenTeamScore->SetText(FText::FromString(FString::FromInt(GreenScore)));
+		ShooterHUD->CharaterOverlay->GreyTeamScore->SetText(FText::FromString(FString::FromInt(GreyScore)));
 		ShooterHUD->CharaterOverlay->ScoreSpacerText->SetText(FText::FromString(Spacer));
 	}
 }
@@ -651,12 +703,15 @@ void AShooterPlayerController::SetHudTime()
 		if (ShooterGameMode == nullptr)
 		{
 			ShooterGameMode = Cast<AShooterGameMode>(UGameplayStatics::GetGameMode(this));
-			LevelStartingTime = ShooterGameMode->LevelStartingTime;
+			if (ShooterGameMode)
+			{
+				LevelStartingTime = ShooterGameMode->LevelStartingTime;
+			}
 		}
 		ShooterGameMode = ShooterGameMode == nullptr ? Cast<AShooterGameMode>(UGameplayStatics::GetGameMode(this)) : ShooterGameMode;
 		if (ShooterGameMode)
 		{
-			SecondsLeft = FMath::CeilToInt(ShooterGameMode->GetCountdownTime() + LevelStartingTime);
+			SecondsLeft = FMath::CeilToInt(ShooterGameMode->GetCountdownTime()); // already relative to LevelStartingTime
 		}
 	}
 	if (CountDownInt != SecondsLeft)
@@ -678,6 +733,7 @@ void AShooterPlayerController::PollInit()
 {
 	if (CharacterOverlay == nullptr)
 	{
+		ShooterHUD = ShooterHUD == nullptr ? Cast<AShooterHud>(GetHUD()) : ShooterHUD;
 		if (ShooterHUD && ShooterHUD->CharaterOverlay)
 		{
 			CharacterOverlay = ShooterHUD->CharaterOverlay;
@@ -686,12 +742,13 @@ void AShooterPlayerController::PollInit()
 					// Health bar removed - commented out
 					// SetHudHealth(HudHealth, HudMaxHealth);
 
-					// Initialize damage overlay with cached health values
-					SetHudDamageOverlay(HudHealth, HudMaxHealth);
-					SetHudScore(HudScore);
-				SetHudDeaths(HudDeaths);
-				if (bIntializeCarriedAmmo) SetHudCarriedAmmo(HudCarriedAmmo);
-				if (bIntializeWeaponAmmo) SetHudWeaponAmmo(HudWeaponAmmo);
+					// Only apply values that were actually cached (stale defaults would overwrite live ones)
+					if (bCachedHealth) { bCachedHealth = false; SetHudDamageOverlay(HudHealth, HudMaxHealth); }
+					if (bCachedScore) { bCachedScore = false; SetHudScore(HudScore); }
+					if (bCachedDeaths) { bCachedDeaths = false; SetHudDeaths(HudDeaths); }
+					if (bIntializeCarriedAmmo) SetHudCarriedAmmo(HudCarriedAmmo);
+					if (bIntializeWeaponAmmo) SetHudWeaponAmmo(HudWeaponAmmo);
+					if (bShowTeamScores) InitTeamScores();
 
 							AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(GetPawn());
 							if (ShooterCharacter && ShooterCharacter->getCombatComponent())
@@ -805,6 +862,7 @@ void AShooterPlayerController::ClientJoinMidGame_Implementation(FName StateOfMat
 	MatchState = StateOfMatch;
 	CooldownTime = Cooldown;
 	OnMatchStateSet(MatchState);
+	ShooterHUD = ShooterHUD == nullptr ? Cast<AShooterHud>(GetHUD()) : ShooterHUD;
 	if (ShooterHUD && MatchState == MatchState::WaitingToStart)
 	{
 		ShooterHUD->AddAnnouncement();
@@ -821,7 +879,12 @@ void AShooterPlayerController::ServerCheckMatchState_Implementation()
 		LevelStartingTime = GameMode->LevelStartingTime;
 		CooldownTime = GameMode->CooldownTime;
 		MatchState = GameMode->GetMatchState();
+		bShowTeamScores = GameMode->bTeamMatch;
 		ClientJoinMidGame(MatchState, WarmUpTime, MatchTime, LevelStartingTime, CooldownTime);
+		if (MatchState == MatchState::Cooldown)
+		{
+			HandleCooldown(); // joined during cooldown: send this player its winner announcement
+		}
 	}
 }
 

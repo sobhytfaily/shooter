@@ -4,7 +4,7 @@
 
 APickUpSpawnPoint::APickUpSpawnPoint()
 {
-	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
 }
 
@@ -39,13 +39,10 @@ void APickUpSpawnPoint::SpawnPickUp()
 		if (HasAuthority() && SpawnedPickUp)
 		{
 			SpawnedPickUp->OnDestroyed.AddDynamic(this, &APickUpSpawnPoint::StartPickUpTimer);
+			return;
 		}
 	}
-}
-
-void APickUpSpawnPoint::Tick(float DeltaTime)
-{
-	Super::Tick(DeltaTime);
-
+	// Spawn failed or nothing configured: retry later so the spawn point never dies
+	StartPickUpTimer((AActor*)nullptr);
 }
 

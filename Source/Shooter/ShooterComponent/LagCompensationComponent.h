@@ -27,13 +27,22 @@ struct FFramePackage
 	GENERATED_BODY()
 
 	UPROPERTY()
-		float Time;
+		float Time = 0.f;
 
 	UPROPERTY()
 		TMap<FName, FBoxInformation> HitBoxInfo;
 
 	UPROPERTY()
-		AShooterCharacter* Character;
+		AShooterCharacter* Character = nullptr;
+};
+
+// One credit per accepted SSR projectile ServerFire; remembers what the server actually fired (NET-009)
+struct FProjectileCredit
+{
+	double Time = 0.0;
+	FVector TraceStart = FVector::ZeroVector;
+	FVector InitialVelocity = FVector::ZeroVector;
+	TWeakObjectPtr<class AWeapon> Weapon;
 };
 
 
@@ -61,6 +70,9 @@ struct FShotgunServerSideRewindResult
 		TMap<AShooterCharacter*, uint32> HeadShots;
 	UPROPERTY()
 		TMap<AShooterCharacter*, uint32> BodyShots;
+	// Sum of confirmed impact distances (TraceStart to ImpactPoint) of all pellets that hit each character
+	UPROPERTY()
+		TMap<AShooterCharacter*, float> HitDistanceSums;
 
 };
 
@@ -124,6 +136,10 @@ public:
 		float HitTime
 		);
 
+	// Server-side values of the shot that granted the credit (TraceStart / InitialVelocity / weapon)
+	void GrantProjectileCredit(const FVector& InTraceStart, const FVector& InInitialVelocity, class AWeapon* InWeapon);
+	// Called for every accepted ServerFire/ServerShotgunFire: pairs real shots with hitscan/shotgun score requests
+	void NoteServerShot();
 	FShotgunServerSideRewindResult ShotgunServerSideRewind(
 		const TArray<AShooterCharacter*>& HitCharacters,
 		const FVector_NetQuantize& TraceStart,
@@ -180,6 +196,61 @@ private:
 
 	UPROPERTY(EditAnywhere)
 	float MaxRecordTime = 4.f;
+
+	// --- Server-side score request validation (NET-002) ---
+	// Max seconds a claimed HitTime may be ahead of server time
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MaxHitTimeFuture = 0.2f;
+	// Max distance (uu) between claimed TraceStart and the shooter's current location (hitscan / shotgun)
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MaxTraceStartDistance = 400.f;
+	// Same for projectiles; larger because the shooter keeps moving while the projectile flies
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MaxProjectileTraceStartDistance = 2500.f;
+	// Each accepted request costs weapon FireDelay * this scale of rate "debt" (debt drains in real time)
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MinRequestIntervalScale = 0.8f;
+	// Extra debt (seconds) allowed so requests bunched by jitter are not rejected
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float RequestJitterTolerance = 0.25f;
+	// Max entries accepted in shotgun HitCharacters / HitLocations
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	int32 MaxShotgunScoreEntries = 32;
+
+	float ScoreRequestDebt = 0.f;
+	double LastScoreRequestTime = -1000.0;
+
+	bool IsValidHitCharacter(const AShooterCharacter* HitCharacter) const;
+	// Validates HitTime / TraceStart / rate and records the request if accepted
+	bool ValidateScoreRequest(const FVector& TraceStart, float HitTime, float MaxStartDistance, bool bProjectile, bool bShotgun);
+	// Finds and spends the credit matching the claimed TraceStart / velocity; false if none matches
+	bool ConsumeProjectileCredit(const FVector& ClaimedTraceStart, const FVector& ClaimedVelocity, FProjectileCredit& OutCredit);
+	// True if world geometry (not pawns) blocks the straight line from Start to ImpactPoint
+	bool IsOccludedByWorld(const FVector& Start, const FVector& ImpactPoint, AShooterCharacter* HitCharacter) const;
+	// One credit per accepted projectile-weapon ServerFire; spent by ProjectileServerScoreRequest
+	TArray<FProjectileCredit> ProjectileCredits;
+	// Hitscan/shotgun request timestamps not yet matched by a real ServerFire (oldest first)
+	TArray<double> UnmatchedRequestTimes;
+	// Unmatched requests older than this (seconds) expire (BUG-034)
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float UnmatchedRequestLifetime = 1.f;
+	// Seconds added to the shooter's measured RTT when bounding how old a HitTime may be (NET-009)
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float HitTimePingMargin = 0.2f;
+	// Max distance (uu) between a projectile score request's TraceStart and the stored server-side shot
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float ProjectileCreditStartTolerance = 300.f;
+	// Max |claimed velocity - stored velocity| as a fraction of the stored speed
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float ProjectileCreditVelocityTolerance = 0.25f;
+	// Occlusion trace stops this many uu short of the impact point so the hit box surface is not counted
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float OcclusionEndTolerance = 15.f;
+	// Extra requests (in shots) allowed in a burst before the rate limit rejects
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float BurstShots = 2.f;
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	int32 MaxProjectileCredits = 16;
 
 public:
 

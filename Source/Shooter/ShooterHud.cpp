@@ -19,22 +19,45 @@ void AShooterHud::BeginPlay()
 void AShooterHud::AddCaracterOverlay()
 {
 	 APlayerController* playerController = GetOwningPlayerController();
+	 if (CharaterOverlay)
+	 {
+		 // Already created: just make sure it is on screen (e.g. after cooldown removed it)
+		 if (!CharaterOverlay->IsInViewport())
+		 {
+			 CharaterOverlay->AddToViewport();
+		 }
+		 return;
+	 }
 	 if (playerController && CharacterOverlayClass)
 	 {
 		 CharaterOverlay = CreateWidget<UCharacterOverlay>(playerController, CharacterOverlayClass);
-		 CharaterOverlay->AddToViewport();
+		 if (CharaterOverlay)
+		 {
+			 CharaterOverlay->AddToViewport();
+		 }
 	 }
 }
 void AShooterHud::AddAnnouncement()
 {
 	APlayerController* playerController = GetOwningPlayerController();
+	if (AnnouncementWidget)
+	{
+		if (!AnnouncementWidget->IsInViewport())
+		{
+			AnnouncementWidget->AddToViewport();
+		}
+		return;
+	}
 	if (playerController && AnnouncmentClass)
 	{
 		AnnouncementWidget = CreateWidget<UAnnouncement>(playerController, AnnouncmentClass);
-		AnnouncementWidget->AddToViewport();
+		if (AnnouncementWidget)
+		{
+			AnnouncementWidget->AddToViewport();
+		}
 	}
 }
-void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName)
+void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, bool bLocalKill)
 {
 	OwningPlayer = OwningPlayer == nullptr ? GetOwningPlayerController() : OwningPlayer;
 	if (OwningPlayer && ElimAnnoucementClass)
@@ -45,7 +68,7 @@ void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName)
 			ElimAnnouncementWidget->SetElimAnnouncementText(AttackerName, VictimName);
 			ElimAnnouncementWidget->AddToViewport();
 			AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(OwningPlayer->GetPawn());
-			if (ShooterCharacter && AttackerName == "You")
+			if (ShooterCharacter && bLocalKill)
 			{
 				ShooterCharacter->ShowKillMarker();
 			}
@@ -81,6 +104,7 @@ void AShooterHud::ElimAnnouncementTimerFinished(UElimAnnouncement* MsgToRemove)
 	if (MsgToRemove)
 	{
 		MsgToRemove->RemoveFromParent();
+		ElimMessages.Remove(MsgToRemove);
 	}
 }
 void AShooterHud::DrawCrosshair(UTexture2D* Texture, FVector2D ViewportCenter, FVector2D Spread, FLinearColor CrosshairColor)

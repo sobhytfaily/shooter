@@ -6,9 +6,10 @@
 #include "Sound/SoundCue.h"
 #include "Shooter/Weapon/WeaponTypes.h"
 #include "Components/SphereComponent.h"
+#include "GameFramework/Pawn.h"
 APickUp::APickUp()
 {
-	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	OverlapSphere = CreateDefaultSubobject<USphereComponent>(TEXT("overlapSphere"));
@@ -42,12 +43,6 @@ void APickUp::BeginPlay()
 	}
 }
 
-void APickUp::Tick(float DeltaTime)
-{
-	Super::Tick(DeltaTime);
-
-}
-
 void APickUp::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
 
@@ -57,5 +52,17 @@ void APickUp::BindOverlapTimerFinished()
 {
 
 	OverlapSphere->OnComponentBeginOverlap.AddDynamic(this, &APickUp::OnSphereOverlap);
+
+	// Anyone already standing inside the sphere never gets a BeginOverlap, so check once now
+	TArray<AActor*> OverlappingActors;
+	OverlapSphere->GetOverlappingActors(OverlappingActors, APawn::StaticClass());
+	for (AActor* OverlappingActor : OverlappingActors)
+	{
+		if (bConsumed || IsActorBeingDestroyed())
+		{
+			break;
+		}
+		OnSphereOverlap(OverlapSphere, OverlappingActor, nullptr, 0, false, FHitResult());
+	}
 }
 

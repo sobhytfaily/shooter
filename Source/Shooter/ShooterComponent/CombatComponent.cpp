@@ -18,15 +18,19 @@
 #include "Sound/SoundCue.h"
 #include "Shooter/Weapon/Projectile.h"
 #include "Shooter/Weapon/Shotgun.h"
+#include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "Components/SplineComponent.h"
 #include "Components/SplineMeshComponent.h"
 #include "Components/DecalComponent.h"
 #include "Kismet/GameplayStaticsTypes.h"
 
 
+
 UCombatComponent::UCombatComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
+	// PERF-011: only the locally controlled pawn needs the tick; enabled on possession changes
+	PrimaryComponentTick.bStartWithTickEnabled = false;
 	SetIsReplicatedByDefault(true);
 }
 
@@ -55,7 +59,8 @@ void UCombatComponent::BeginPlay()
 
 	if (Character)
 	{
-		Character->GetCharacterMovement()->MaxWalkSpeed = BaseWalkSpeed;
+		Character->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &UCombatComponent::OnPawnControllerChanged);
+		SetComponentTickEnabled(Character->IsLocallyControlled());
 		if (Character->GetFollowCamera())
 		{
 			DefualtFov  = 120.f;
@@ -67,6 +72,14 @@ void UCombatComponent::BeginPlay()
 		{
 			IntializeCarriedAmmo();
 		}
+	}
+}
+
+void UCombatComponent::OnPawnControllerChanged(APawn* Pawn, AController* OldController, AController* NewController)
+{
+	if (Character)
+	{
+		SetComponentTickEnabled(Character->IsLocallyControlled());
 	}
 }
 
@@ -83,9 +96,6 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 
 		// Update grenade trajectory while aiming
 		UpdateGrenadeTrajectory();
-
-		// Only the locally-controlled player should trigger auto-reload
-		ReloadEmptyWeapon();
 	}
 }
 
@@ -116,7 +126,7 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 				HUDPackage.CrosshairsTop = nullptr;
 			}
 			//Calculate Crosshair Spread
-			FVector2D WalkSpeedRange(0.f, Character->GetCharacterMovement()->MaxWalkSpeed);
+			FVector2D WalkSpeedRange(0.f, FMath::Max(Character->GetCharacterMovement()->GetMaxSpeed(), 1.f)); // predicted sprint/aim speed (T-0012)
 			FVector2D VelocityMultiplierRange(0.f, 1.f);
 			FVector Velocity = Character->GetVelocity();
 			Velocity.Z = 0.f;
@@ -154,7 +164,7 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 }
 void UCombatComponent::InterpFov(float DeltaTime)
 {
-	if (EquippedWeapon == nullptr) return;
+	if (EquippedWeapon == nullptr || Character == nullptr) return;
 	if (bAiming)
 	{
 		if (!Character->inFirst)
@@ -225,6 +235,7 @@ void UCombatComponent::OnRep_EuippedWeapon()
 		Character->bUseControllerRotationYaw = true;
 		PlayEquipedWeaponSound(EquippedWeapon);
 		EquippedWeapon->SetHudAmmo();
+		if (Character->IsLocallyControlled()) ReloadEmptyWeapon();
 	}
 }
 void UCombatComponent::OnRep_SecondaryWeapon()
@@ -249,7 +260,12 @@ void UCombatComponent::OnRep_SecondaryWeapon()
 }
 void UCombatComponent::Fire()
 {
-	
+	// Pressing fire on an empty weapon starts a reload (fallback for any missed auto-reload trigger)
+	if (EquippedWeapon && EquippedWeapon->IsEmpty())
+	{
+		ReloadEmptyWeapon();
+		return;
+	}
 	if(CanFire())
 	{
 		bCanFire = false;
@@ -337,17 +353,19 @@ void UCombatComponent::JumpToShotgunEnd()
 		}
 	}
 }
-void UCombatComponent::PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount)
+bool UCombatComponent::PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount)
 {
-	if (CarriedAmmoMap.Contains(weaponType))
-	{
-		CarriedAmmoMap[weaponType] = FMath::Clamp(CarriedAmmoMap[weaponType] + AmmoAmount, 0, MaxCarriedAmmo);
-		UpdateCarriedAmmo();
-	}
-	if (EquippedWeapon && EquippedWeapon->IsEmpty() && EquippedWeapon->GetWeaponType() == weaponType)
+	int32* Carried = CarriedAmmoMap.Find(weaponType);
+	if (Carried == nullptr || AmmoAmount <= 0 || *Carried >= MaxCarriedAmmo) return false;
+	*Carried = FMath::Clamp(*Carried + AmmoAmount, 0, MaxCarriedAmmo);
+	UpdateCarriedAmmo();
+	// Remote owners react through OnRep_CarriedAmmo -> ReloadEmptyWeapon; only the locally controlled host reloads here
+	if (Character && Character->IsLocallyControlled() &&
+		EquippedWeapon && EquippedWeapon->IsEmpty() && EquippedWeapon->GetWeaponType() == weaponType)
 	{
 		Reload();
 	}
+	return true;
 }
 void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 {
@@ -398,8 +416,43 @@ void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 	
 
 }
+bool UCombatComponent::CanServerAcceptShot(bool bShotgun) const
+{
+	if (Character && (Character->IsElimed() || Character->getDisabledGameplay())) return false;
+	if (EquippedWeapon == nullptr || EquippedWeapon->IsEmpty()) return false;
+	if (CombatState == ECombatState::ECS_Unoccupied) return true;
+	return bShotgun && CombatState == ECombatState::ECS_Reloading;
+}
+bool UCombatComponent::ConsumeServerFireBudget()
+{
+	if (EquippedWeapon == nullptr || GetWorld() == nullptr) return false;
+	// The listen-server host's own pawn is the authority; never rate-limit it
+	if (Character && Character->IsLocallyControlled()) return true;
+	const double Now = GetWorld()->GetTimeSeconds();
+	const float Cost = EquippedWeapon->FireDelay * MinFireIntervalScale;
+	// Drain the debt by the real time since the last accepted shot, then add this shot's cost
+	const float Elapsed = static_cast<float>(FMath::Max(Now - LastAcceptedServerFireTime, 0.0));
+	const float NewDebt = FMath::Max(ServerFireDebt - Elapsed, 0.f) + Cost;
+	if (NewDebt > Cost + FMath::Max(FireJitterTolerance, BurstShots * Cost)) return false;
+	ServerFireDebt = NewDebt;
+	LastAcceptedServerFireTime = Now;
+	return true;
+}
 void UCombatComponent::ServerFire_Implementation(const FVector_NetQuantize& TraceHitTarget, float FireDelay)
 {
+	// NET-001: validate against server state; ignore the client-supplied FireDelay
+	if (!CanServerAcceptShot(false) || !ConsumeServerFireBudget())
+	{
+		// Reconcile the client's predicted (now rejected) round
+		if (EquippedWeapon && Character && !Character->IsLocallyControlled()) EquippedWeapon->ResyncOwnerAmmo();
+		return;
+	}
+	// Match this real shot against an earlier hitscan score request (prevents score-only "infinite magazine").
+	// Projectile credits are granted in AProjectileWeapon::Fire, only for server-spawned rewind bullets.
+	if (Character && Character->GetLagCompansationComponent())
+	{
+		Character->GetLagCompansationComponent()->NoteServerShot();
+	}
 	MulticastFire(TraceHitTarget);
 }
 void UCombatComponent::MulticastFire_Implementation(const FVector_NetQuantize& TraceHitTarget)
@@ -409,6 +462,19 @@ void UCombatComponent::MulticastFire_Implementation(const FVector_NetQuantize& T
 }
 void UCombatComponent::ServerShotgunFire_Implementation(const TArray<FVector_NetQuantize>& TraceHitTargets, float FireDelay)
 {
+	// NET-001: validate against server state; ignore the client-supplied FireDelay
+	const Ashotgun* ServerShotgun = Cast<Ashotgun>(EquippedWeapon);
+	const int32 PelletCap = ServerShotgun ? FMath::Min(MaxShotgunPellets, static_cast<int32>(ServerShotgun->GetNumberOfPellets())) : 0;
+	if (!CanServerAcceptShot(true) || TraceHitTargets.Num() == 0 || TraceHitTargets.Num() > PelletCap || !ConsumeServerFireBudget())
+	{
+		// Reconcile the client's predicted (now rejected) round
+		if (EquippedWeapon && Character && !Character->IsLocallyControlled()) EquippedWeapon->ResyncOwnerAmmo();
+		return;
+	}
+	if (Character && Character->GetLagCompansationComponent())
+	{
+		Character->GetLagCompansationComponent()->NoteServerShot();
+	}
 	MulticastShotgunFire(TraceHitTargets);
 }
 void UCombatComponent::MulticastShotgunFire_Implementation(const TArray<FVector_NetQuantize>& TraceHitTargets)
@@ -422,10 +488,6 @@ void UCombatComponent::LocalFire(const FVector_NetQuantize& TraceHitTarget)
 	if (Character && CombatState == ECombatState::ECS_Unoccupied)
 	{
 		Character->PlayFireMontage(bAiming);
-		if (EquippedWeapon->GetWeaponType() == EWeaponType::EWT_AssualtRifle && HUDPackage.CrosshairColor == FColor::Red)
-		{
-			Character->ShowHitMarker();
-		}
 		EquippedWeapon->Fire(TraceHitTarget);
 	}
 }
@@ -445,23 +507,20 @@ void UCombatComponent::LocalShotgunFire(const TArray<FVector_NetQuantize>& Trace
 
 void UCombatComponent::SeverSetAiming_Implementation(bool bisAiming)
 {
+	// Speed comes from the predicted aim move flag (UShooterMovementComponent), not from this RPC
 	bAiming = bisAiming;
-	if (Character)
-	{
-		Character->GetCharacterMovement()->MaxWalkSpeed = bisAiming ? AimWalkSpeed : BaseWalkSpeed;
-	}
-
 }
 void UCombatComponent::SetAiming(bool bisAiming)
 {
-	if (Character == nullptr || EquippedWeapon == nullptr) return;
+	// Releasing aim must always work (even with no weapon) so the aim state can't stick
+	if (Character == nullptr || (EquippedWeapon == nullptr && bisAiming)) return;
 	bAiming = bisAiming;
 	SeverSetAiming(bisAiming);
-	if (Character)
+	if (Character->IsLocallyControlled())
 	{
-		Character->GetCharacterMovement()->MaxWalkSpeed = bisAiming ? AimWalkSpeed : BaseWalkSpeed;
+		Character->SetAimMoveFlag(bisAiming); // predicted by the CMC (NET-012)
 	}
-	if (Character->IsLocallyControlled() && EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle)
+	if (Character->IsLocallyControlled() && (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle))
 	{
 		Character->ShowSnipeScopeWidget(bisAiming);
 	}
@@ -510,6 +569,7 @@ void UCombatComponent::SwapWeapon()
 
 	Character->PlaySwapMontage();
 	Character->bFinishedSwaping = false;
+	bSwapAttachDone = false;
 	CombatState = ECombatState::ECS_SwapingWeapons;
 
 	AWeapon* TempWeapon = EquippedWeapon;
@@ -527,7 +587,7 @@ void UCombatComponent::ServerFinishSwap_Implementation()
 {
 	if (CombatState == ECombatState::ECS_SwapingWeapons)
 	{
-		FinishSwapWeapons();
+		if (!bSwapAttachDone) FinishSwapWeapons();
 		CombatState = ECombatState::ECS_Unoccupied;
 	}
 }
@@ -564,9 +624,8 @@ void UCombatComponent::EquipPrimaryWeapon(AWeapon* WeaponToEquip)
 	EquippedWeapon->SetHudAmmo();
 	UpdateCarriedAmmo();
 	PlayEquipedWeaponSound(EquippedWeapon);
-	// Note: do NOT call ReloadEmptyWeapon() here.
-	// TickComponent already calls it every frame. Calling it during equip
-	// races with the tick and causes a double ServerReload → infinite reload loop.
+	// Auto-reload an empty weapon (owner only). Reload() is guarded by CombatState / bLocallyReloading.
+	if (Character->IsLocallyControlled()) ReloadEmptyWeapon();
 	EquippedWeapon->EnableCustomDepth(false);
 }
 void UCombatComponent::EquipSecondayWeapon(AWeapon* WeaponToEquip)
@@ -599,7 +658,8 @@ void UCombatComponent::OnRep_Aiming()
 }
 void UCombatComponent::ReloadEmptyWeapon()
 {
-
+	// Event-driven auto-reload (PERF-005); only the owning player starts reloads
+	if (Character == nullptr || !Character->IsLocallyControlled()) return;
 	if (EquippedWeapon && EquippedWeapon->IsEmpty())
 	{
 		Reload();
@@ -621,7 +681,8 @@ void UCombatComponent::UpdateCarriedAmmo()
 		CarriedAmmo = CarriedAmmoMap[EquippedWeapon->GetWeaponType()];
 	}
 
-	Controller = Controller  == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	if (Character == nullptr) return;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
 		Controller->SetHudCarriedAmmo(CarriedAmmo);
@@ -716,8 +777,13 @@ int32 UCombatComponent::AmountToReload()
 void UCombatComponent::ThrowGernade()
 {
 	if (CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr || Gerandes == 0) return;
+	// Still holding (e.g. server auto-threw but its ClientCancelGrenade hasn't arrived yet): don't start a new throw
+	if (bGrenadeHeld || bLocallyReloading || bHoldingTheFlag) return;
+	if (Character && (Character->IsElimed() || Character->getDisabledGameplay())) return;
 
 	bThrowingSmokeGernade = false;  // Regular grenade
+	bGrenadeHeld = true;
+	bGrenadeLaunched = false;
 	CombatState = ECombatState::ECS_ThrowingGernade;
 	if (Character)
 	{
@@ -725,6 +791,7 @@ void UCombatComponent::ThrowGernade()
 		AttachActorToLeftHand(EquippedWeapon);
 		ShowAttachedGernade(true);
 	}
+	StartGrenadeHoldTimer();
 	if (Character && !Character->HasAuthority())
 	{
 		ServerThrowGernade();
@@ -733,27 +800,35 @@ void UCombatComponent::ThrowGernade()
 	{
 		Gerandes = FMath::Clamp(Gerandes - 1, 0, MaxGerandes);
 		UpdateHudGerandes();
+		Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, FMath::Max(MaxGrenadeHoldTime, 0.5f), false);
 	}
 
 }
 
 void UCombatComponent::ServerThrowGernade_Implementation()
 {
-	if (Gerandes == 0) return;
-	bThrowingSmokeGernade = false;  // Regular grenade
-	CombatState = ECombatState::ECS_ThrowingGernade;
-	if (Character)
+	// NET-011: only a valid, idle, armed, living player may start a throw
+	if (Character == nullptr || Gerandes <= 0 || CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr ||
+		bHoldingTheFlag || Character->IsElimed() || Character->getDisabledGameplay())
 	{
-		Character->PlayGernadeMontage();
-		AttachActorToLeftHand(EquippedWeapon);
-		ShowAttachedGernade(true);
+		if (Character && !Character->IsLocallyControlled()) ClientCancelGrenade();
+		return;
 	}
+	bThrowingSmokeGernade = false;  // Regular grenade
+	bGrenadeHeld = true;
+	bGrenadeLaunched = false;
+	CombatState = ECombatState::ECS_ThrowingGernade;
+	Character->PlayGernadeMontage();
+	AttachActorToLeftHand(EquippedWeapon);
+	ShowAttachedGernade(true);
 	Gerandes = FMath::Clamp(Gerandes - 1, 0, MaxGerandes);
 	UpdateHudGerandes();
+	Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, FMath::Max(MaxGrenadeHoldTime, 0.5f), false);
 }
 void UCombatComponent::UpdateHudGerandes()
 {
-	Controller = Controller ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	if (Character == nullptr) return;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
 		Controller->SetHudGernades(Gerandes);
@@ -762,7 +837,8 @@ void UCombatComponent::UpdateHudGerandes()
 
 void UCombatComponent::UpdateHudSmokeGerandes()
 {
-	Controller = Controller ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	if (Character == nullptr) return;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
 		Controller->SetHudSmokeGernades(SmokeGerandes);
@@ -774,6 +850,13 @@ void UCombatComponent::OnRep_CombatState()
 	switch (CombatState)
 	{
 	case ECombatState::ECS_Unoccupied:
+		ClearStaleLocalReloading();
+		// Remote view of a grenade thrown on release: cut the throw montage short like the owner did.
+		if (Character && !Character->IsLocallyControlled() && Character->StopGrenadeMontage())
+		{
+			ShowAttachedGernade(false);
+			AttachActorToRightHand(EquippedWeapon);
+		}
 		if (bFireButtonPressed)
 		{
 			Fire();
@@ -828,7 +911,7 @@ void UCombatComponent::UpdateShotgunAmmoValues()
 		CarriedAmmoMap[EquippedWeapon->GetWeaponType()] -= 1;
 		CarriedAmmo = CarriedAmmoMap[EquippedWeapon->GetWeaponType()];
 	}
-	Controller = Controller ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
 		Controller->SetHudCarriedAmmo(CarriedAmmo);
@@ -876,8 +959,14 @@ void UCombatComponent::FinishSwap()
 {
 	if (Character && Character->HasAuthority())
 	{
+		// BUG-043: the server may never run the mid-montage FinishSwapWeapons notify; make sure the re-attach happened
+		if (CombatState == ECombatState::ECS_SwapingWeapons && !bSwapAttachDone)
+		{
+			FinishSwapWeapons();
+		}
 		CombatState = ECombatState::ECS_Unoccupied;
 	}
+	ClearStaleLocalReloading();
 	// For locally-controlled non-authority clients: reset the state we set locally
 	// and tell the server to reset too (in case the server-side anim notify didn't fire).
 	if (Character && !Character->HasAuthority() && Character->IsLocallyControlled())
@@ -889,9 +978,23 @@ void UCombatComponent::FinishSwap()
 	{
 		Character->bFinishedSwaping = true;
 	}
+	ReloadEmptyWeapon(); // swapped to an empty weapon: state is Unoccupied now, so Reload() can run
+}
+void UCombatComponent::ClearStaleLocalReloading()
+{
+	// A reload interrupted by another montage (swap/grenade) never reaches FinishReloading; unlock it
+	// once the reload montage is no longer playing.
+	if (!bLocallyReloading || Character == nullptr) return;
+	UAnimInstance* AnimInstance = Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
+	UAnimMontage* ReloadMontage = Character->GetReloadMontage();
+	if (AnimInstance == nullptr || ReloadMontage == nullptr || !AnimInstance->Montage_IsPlaying(ReloadMontage))
+	{
+		bLocallyReloading = false;
+	}
 }
 void UCombatComponent::FinishSwapWeapons()
 {
+	bSwapAttachDone = true;
 	if (EquippedWeapon)
 	{
 		EquippedWeapon->SetWeaponState(EWeaponState::EWS_Equipped);
@@ -910,6 +1013,7 @@ void UCombatComponent::FinishSwapWeapons()
 		EquippedWeapon->SetHudAmmo();
 		UpdateCarriedAmmo();
 		PlayEquipedWeaponSound(EquippedWeapon);
+		if (Character && Character->IsLocallyControlled()) ReloadEmptyWeapon();
 	}
 
 	if (SecondaryWeapon)
@@ -929,49 +1033,35 @@ void UCombatComponent::FinishSwapWeapons()
 }
 void UCombatComponent::ThrowGernadeFinish()
 {
+	// Montage notify; also called directly by FinishGrenadeThrow. Ignore late calls (e.g. during blend-out)
+	// so we never clobber a state the player has already moved on to.
+	if (CombatState != ECombatState::ECS_ThrowingGernade) return;
 	CombatState = ECombatState::ECS_Unoccupied;
+	ClearStaleLocalReloading();
 	AttachActorToRightHand(EquippedWeapon);
 	bThrowingSmokeGernade = false;  // Reset flag
+	ReloadEmptyWeapon(); // e.g. the throw interrupted a reload of an empty weapon
 }
 void UCombatComponent::LunchGernade()
 {
-	// Clear aiming flags in case the player is still holding the button when the notify fires.
+	// Montage notify at the hand-release frame of the throw.
+	if (bGrenadeHeld)
+	{
+		// Safety net (normally the hold timer froze the montage earlier): keep waiting for release.
+		if (Character) Character->PauseGrenadeMontage();
+		return;
+	}
+	if (bGrenadeLaunched) return;
+
 	bIsAimingGrenade = false;
 	bIsAimingSmokeGrenade = false;
-	ShowAttachedGernade(false);
-	if(Character && Character->IsLocallyControlled())
+	if (Character && Character->IsLocallyControlled())
 	{
-		// Check which grenade type to launch
-		if (bThrowingSmokeGernade)
-		{
-			ServerLunchSmokeGernade(HitTarget);
-		}
-		else
-		{
-			ServerLunchGernade(HitTarget);
-		}
+		LaunchGrenadeNow(); // button was released; the throw just reached the release frame
 	}
-}
-
-void UCombatComponent::ServerLunchSmokeGernade_Implementation(const FVector_NetQuantize& Target)
-{
-	if (Character && SmokeGernadeClass && Character->GetAttachedGernade())
+	else
 	{
-		const FVector StartingLocation = Character->GetAttachedGernade()->GetComponentLocation();
-		FVector ToTarget = Target - StartingLocation;
-		FVector ThrowDirection = ToTarget.GetSafeNormal();
-
-		// Spawn grenade with forward offset to clear character's body
-		FVector SpawnLocation = StartingLocation + FVector(0.f, 0.f, 20.f) + (ThrowDirection * 50.f);
-
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.Owner = Character;
-		SpawnParams.Instigator = Character;
-		UWorld* World = GetWorld();
-		if (World)
-		{
-			World->SpawnActor<AProjectile>(SmokeGernadeClass, SpawnLocation, ToTarget.Rotation(), SpawnParams);
-		}
+		ShowAttachedGernade(false); // remote view: the grenade has left the hand
 	}
 }
 
@@ -984,36 +1074,19 @@ void UCombatComponent::OnRep_HoldingTheFlag()
 }
 bool UCombatComponent::ShouldSwapWeapons()
 {
-	return EquippedWeapon != nullptr && SecondaryWeapon != nullptr;
-}
-void UCombatComponent::ServerLunchGernade_Implementation(const FVector_NetQuantize& Target)
-{
-	if (Character && GernadeClass && Character->GetAttachedGernade())
-	{
-		const FVector StartingLocation = Character->GetAttachedGernade()->GetComponentLocation();
-		FVector ToTarget = Target - StartingLocation;
-		FVector ThrowDirection = ToTarget.GetSafeNormal();
-
-		// Spawn grenade with forward offset to clear character's body
-		FVector SpawnLocation = StartingLocation + FVector(0.f, 0.f, 20.f) + (ThrowDirection * 50.f);
-
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.Owner = Character;
-		SpawnParams.Instigator = Character;
-		UWorld* World = GetWorld();
-		if (World)
-		{
-			World->SpawnActor<AProjectile>(GernadeClass, SpawnLocation, ToTarget.Rotation(), SpawnParams);
-		}
-	}
+	return EquippedWeapon != nullptr && SecondaryWeapon != nullptr && !bLocallyReloading;
 }
 
 void UCombatComponent::ThrowSmokeGernade()
 {
 	if (SmokeGerandes == 0) return;
 	if (CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr) return;
+	if (bGrenadeHeld || bLocallyReloading || bHoldingTheFlag) return;
+	if (Character && (Character->IsElimed() || Character->getDisabledGameplay())) return;
 
 	bThrowingSmokeGernade = true;  // Set flag for smoke grenade
+	bGrenadeHeld = true;
+	bGrenadeLaunched = false;
 	CombatState = ECombatState::ECS_ThrowingGernade;
 	if (Character)
 	{
@@ -1021,6 +1094,7 @@ void UCombatComponent::ThrowSmokeGernade()
 		AttachActorToLeftHand(EquippedWeapon);
 		ShowAttachedGernade(true);
 	}
+	StartGrenadeHoldTimer();
 	if (Character && !Character->HasAuthority())
 	{
 		ServerThrowSmokeGernade();
@@ -1029,22 +1103,29 @@ void UCombatComponent::ThrowSmokeGernade()
 	{
 		SmokeGerandes = FMath::Clamp(SmokeGerandes - 1, 0, MaxSmokeGerandes);
 		UpdateHudSmokeGerandes();
+		Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, FMath::Max(MaxGrenadeHoldTime, 0.5f), false);
 	}
 }
 
 void UCombatComponent::ServerThrowSmokeGernade_Implementation()
 {
-	if (SmokeGerandes == 0) return;
-	bThrowingSmokeGernade = true;  // Set flag for smoke grenade
-	CombatState = ECombatState::ECS_ThrowingGernade;
-	if (Character)
+	// NET-011: only a valid, idle, armed, living player may start a throw
+	if (Character == nullptr || SmokeGerandes <= 0 || CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr ||
+		bHoldingTheFlag || Character->IsElimed() || Character->getDisabledGameplay())
 	{
-		Character->PlayGernadeMontage();
-		AttachActorToLeftHand(EquippedWeapon);
-		ShowAttachedGernade(true);
+		if (Character && !Character->IsLocallyControlled()) ClientCancelGrenade();
+		return;
 	}
+	bThrowingSmokeGernade = true;  // Set flag for smoke grenade
+	bGrenadeHeld = true;
+	bGrenadeLaunched = false;
+	CombatState = ECombatState::ECS_ThrowingGernade;
+	Character->PlayGernadeMontage();
+	AttachActorToLeftHand(EquippedWeapon);
+	ShowAttachedGernade(true);
 	SmokeGerandes = FMath::Clamp(SmokeGerandes - 1, 0, MaxSmokeGerandes);
 	UpdateHudSmokeGerandes();
+	Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, FMath::Max(MaxGrenadeHoldTime, 0.5f), false);
 }
 
 bool UCombatComponent::CanFire()
@@ -1063,6 +1144,7 @@ bool UCombatComponent::CanFire()
 }
 void UCombatComponent::OnRep_CarriedAmmo()
 {
+	if (Character == nullptr) return;
 	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
@@ -1076,6 +1158,10 @@ void UCombatComponent::OnRep_CarriedAmmo()
 	if (bJumpToShotgunEnd)
 	{
 		JumpToShotgunEnd();
+	}
+	else if (Character->IsLocallyControlled())
+	{
+		ReloadEmptyWeapon();
 	}
 }
 void UCombatComponent::IntializeCarriedAmmo()
@@ -1096,7 +1182,8 @@ void UCombatComponent::GrenadeButtonPressed()
 	if (!Character || !Character->IsLocallyControlled()) return;
 	if (Gerandes <= 0) return;
 	if (CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr) return;
-	if (bHoldingTheFlag) return;
+	if (bHoldingTheFlag || bLocallyReloading) return;
+	if (Character->IsElimed() || Character->getDisabledGameplay()) return;
 
 	bIsAimingGrenade = true;
 	bIsAimingSmokeGrenade = false;
@@ -1112,12 +1199,7 @@ void UCombatComponent::GrenadeButtonReleased()
 
 	bIsAimingGrenade = false;
 	ShowGrenadeTrajectory(false);
-
-	// Speed up any remaining windup so the throw feels instant on release.
-	if (Character)
-	{
-		Character->AccelerateGrenadeMontage(3.f);
-	}
+	ReleaseGrenade();
 }
 
 void UCombatComponent::SmokeGrenadeButtonPressed()
@@ -1125,7 +1207,8 @@ void UCombatComponent::SmokeGrenadeButtonPressed()
 	if (!Character || !Character->IsLocallyControlled()) return;
 	if (SmokeGerandes <= 0) return;
 	if (CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr) return;
-	if (bHoldingTheFlag) return;
+	if (bHoldingTheFlag || bLocallyReloading) return;
+	if (Character->IsElimed() || Character->getDisabledGameplay()) return;
 
 	bIsAimingSmokeGrenade = true;
 	bIsAimingGrenade = false;
@@ -1140,12 +1223,198 @@ void UCombatComponent::SmokeGrenadeButtonReleased()
 
 	bIsAimingSmokeGrenade = false;
 	ShowGrenadeTrajectory(false);
+	ReleaseGrenade();
+}
 
-	// Speed up any remaining windup so the throw feels instant on release.
+void UCombatComponent::StartGrenadeHoldTimer()
+{
+	// Owner only: freeze the wind-up at GrenadeHoldPoseTime while the button is held.
+	if (Character == nullptr || !Character->IsLocallyControlled()) return;
+	Character->GetWorldTimerManager().SetTimer(GrenadeHoldTimer, this, &UCombatComponent::GrenadeHoldTimerFinished, FMath::Max(GrenadeHoldPoseTime, 0.01f), false);
+}
+
+void UCombatComponent::GrenadeHoldTimerFinished()
+{
+	if (bGrenadeHeld && Character)
+	{
+		Character->PauseGrenadeMontage();
+	}
+}
+
+void UCombatComponent::ReleaseGrenade()
+{
+	// Owning client (or listen-server host): play the throw; the grenade launches at the LunchGernade notify.
+	if (Character == nullptr || !bGrenadeHeld) return;
+	bGrenadeHeld = false;
+	Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
+
+	if (!Character->ResumeGrenadeMontage(GrenadeReleasePlayRate))
+	{
+		LaunchGrenadeNow(); // montage missing/ended: don't lose the throw
+	}
+}
+
+void UCombatComponent::LaunchGrenadeNow()
+{
+	// Owner only. Spawns on the server and cuts the rest of the montage so the player can act right away.
+	if (Character == nullptr || bGrenadeLaunched) return;
+	bGrenadeLaunched = true;
+	if (Character->HasAuthority())
+	{
+		SpawnGrenade(HitTarget, bThrowingSmokeGernade);
+		FinishGrenadeThrow();
+	}
+	else
+	{
+		FinishGrenadeThrow(); // predict locally
+		ServerReleaseGrenade(HitTarget);
+	}
+}
+
+void UCombatComponent::ServerReleaseGrenade_Implementation(const FVector_NetQuantize& Target)
+{
+	if (bGrenadeLaunched || CombatState != ECombatState::ECS_ThrowingGernade) return;
+	// Only death cancels a release. A release during cooldown (gameplay disabled) still throws, like the host's own
+	// release and the max-hold auto-throw, so server and owner never disagree about the held grenade.
+	if (Character == nullptr || Character->IsElimed()) return;
+	bGrenadeHeld = false;
+	bGrenadeLaunched = true;
+	SpawnGrenade(Target, bThrowingSmokeGernade); // server's own flag decides the grenade type
+	FinishGrenadeThrow();
+}
+
+void UCombatComponent::SpawnGrenade(const FVector_NetQuantize& Target, bool bSmoke)
+{
+	// Server only. The grenade was already consumed on press: spawn it, or refund if it can't be spawned.
+	if (Character == nullptr || !Character->HasAuthority()) return;
+	if (Character->IsElimed() || !SpawnGrenadeProjectile(Target, bSmoke))
+	{
+		RefundGrenade(bSmoke);
+	}
+}
+
+bool UCombatComponent::SpawnGrenadeProjectile(const FVector_NetQuantize& Target, bool bSmoke)
+{
+	TSubclassOf<AProjectile> ProjectileClass = bSmoke ? SmokeGernadeClass : GernadeClass;
+	UWorld* World = GetWorld();
+	if (Character == nullptr || World == nullptr || ProjectileClass == nullptr || Character->GetAttachedGernade() == nullptr) return false;
+
+	const FVector StartingLocation = Character->GetAttachedGernade()->GetComponentLocation();
+	FVector ToTarget = Target - StartingLocation;
+	FVector ThrowDirection = ToTarget.GetSafeNormal();
+
+	// Spawn grenade with forward offset to clear character's body
+	FVector SpawnLocation = StartingLocation + FVector(0.f, 0.f, 20.f) + (ThrowDirection * 50.f);
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = Character;
+	SpawnParams.Instigator = Character;
+	return World->SpawnActor<AProjectile>(ProjectileClass, SpawnLocation, ToTarget.Rotation(), SpawnParams) != nullptr;
+}
+
+void UCombatComponent::RefundGrenade(bool bSmoke)
+{
+	if (Character == nullptr || !Character->HasAuthority()) return;
+	if (bSmoke)
+	{
+		SmokeGerandes = FMath::Clamp(SmokeGerandes + 1, 0, MaxSmokeGerandes);
+		UpdateHudSmokeGerandes();
+	}
+	else
+	{
+		Gerandes = FMath::Clamp(Gerandes + 1, 0, MaxGerandes);
+		UpdateHudGerandes();
+	}
+}
+
+void UCombatComponent::GrenadeMaxHoldTimerFinished()
+{
+	// Server only: the owner held the grenade too long (or never sent a release) - throw it so it is never lost.
+	if (Character == nullptr || !Character->HasAuthority()) return;
+	if (!bGrenadeHeld || bGrenadeLaunched || CombatState != ECombatState::ECS_ThrowingGernade) return;
+
+	if (Character->IsLocallyControlled())
+	{
+		// Host: same path as releasing the button
+		bIsAimingGrenade = false;
+		bIsAimingSmokeGrenade = false;
+		ShowGrenadeTrajectory(false);
+		ReleaseGrenade();
+		return;
+	}
+
+	// Remote owner: aim along the pawn's view rotation, since the owner's crosshair target is not known here
+	const FVector Start = Character->GetAttachedGernade() ? Character->GetAttachedGernade()->GetComponentLocation() : Character->GetActorLocation();
+	const FVector Target = Start + Character->GetBaseAimRotation().Vector() * 5000.f;
+	bGrenadeHeld = false;
+	bGrenadeLaunched = true;
+	SpawnGrenade(Target, bThrowingSmokeGernade);
+	FinishGrenadeThrow();
+	ClientCancelGrenade();
+}
+
+void UCombatComponent::ClientCancelGrenade_Implementation()
+{
+	// Owning client: the server rejected or already finished our throw; drop the local hold state
+	if (!bGrenadeHeld && CombatState != ECombatState::ECS_ThrowingGernade) return;
+	bIsAimingGrenade = false;
+	bIsAimingSmokeGrenade = false;
+	bGrenadeHeld = false;
+	bGrenadeLaunched = false;
+	bThrowingSmokeGernade = false;
 	if (Character)
 	{
-		Character->AccelerateGrenadeMontage(3.f);
+		Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
+		Character->StopGrenadeMontage();
 	}
+	ShowAttachedGernade(false);
+	AttachActorToRightHand(EquippedWeapon);
+	if (CombatState == ECombatState::ECS_ThrowingGernade)
+	{
+		CombatState = ECombatState::ECS_Unoccupied;
+	}
+}
+
+void UCombatComponent::CancelGrenade()
+{
+	// Elimination: forget any held grenade on every machine. The server also returns the unthrown grenade.
+	if (Character == nullptr) return;
+	const bool bWasHolding = (bGrenadeHeld || CombatState == ECombatState::ECS_ThrowingGernade) && !bGrenadeLaunched;
+	Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
+	Character->GetWorldTimerManager().ClearTimer(GrenadeMaxHoldTimer);
+	bIsAimingGrenade = false;
+	bIsAimingSmokeGrenade = false;
+	ShowGrenadeTrajectory(false);
+	if (bWasHolding)
+	{
+		Character->StopGrenadeMontage();
+		ShowAttachedGernade(false);
+		if (Character->HasAuthority())
+		{
+			RefundGrenade(bThrowingSmokeGernade);
+			if (CombatState == ECombatState::ECS_ThrowingGernade)
+			{
+				CombatState = ECombatState::ECS_Unoccupied;
+			}
+		}
+	}
+	bGrenadeHeld = false;
+	bGrenadeLaunched = false;
+	bThrowingSmokeGernade = false;
+}
+
+void UCombatComponent::FinishGrenadeThrow()
+{
+	if (Character)
+	{
+		Character->GetWorldTimerManager().ClearTimer(GrenadeMaxHoldTimer);
+	}
+	ShowAttachedGernade(false);
+	if (Character)
+	{
+		Character->StopGrenadeMontage();
+	}
+	ThrowGernadeFinish(); // back to Unoccupied, weapon to right hand
 }
 
 void UCombatComponent::ShowGrenadeTrajectory(bool bShow)

@@ -38,7 +38,8 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void ShotgunShellReload();
 	void JumpToShotgunEnd();
-	void PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount);
+	/** Server: adds carried ammo. Returns false (nothing added) for an untracked type or when already at MaxCarriedAmmo. */
+	bool PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount);
 
 	bool bLocallyReloading = false;
 
@@ -79,13 +80,36 @@ protected:
 	UFUNCTION(Server, Reliable)
 		void ServerFire(const FVector_NetQuantize& TraceHitTarget, float FireDelay );
 
-	UFUNCTION(NetMulticast, Reliable)
+	UFUNCTION(NetMulticast, Unreliable)
 		void MulticastFire(const FVector_NetQuantize& TraceHitTarget);
 	UFUNCTION(Server, Reliable)
 		void ServerShotgunFire(const TArray<FVector_NetQuantize>& TraceHitTargets, float FireDelay);
 
-	UFUNCTION(NetMulticast, Reliable)
+	UFUNCTION(NetMulticast, Unreliable)
 		void MulticastShotgunFire(const TArray<FVector_NetQuantize>& TraceHitTargets);
+
+	// Server-side fire validation (NET-001). Each accepted shot costs weapon FireDelay * this scale
+	// (<1 tolerates jitter) of "fire time debt"; the debt drains in real time.
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float MinFireIntervalScale = 0.8f;
+	// Extra debt (seconds) allowed so packets bunched by jitter are not rejected
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float FireJitterTolerance = 0.1f;
+	float ServerFireDebt = 0.f;
+	// Extra shots allowed in a burst before the fire-rate budget rejects
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	float BurstShots = 2.f;
+	// Max pellets accepted in one ServerShotgunFire
+	UPROPERTY(EditAnywhere, Category = "Validation")
+	int32 MaxShotgunPellets = 32;
+	// Server time of the last accepted ServerFire / ServerShotgunFire
+	double LastAcceptedServerFireTime = -1000.0;
+	// Returns true (and records the shot) if the server fire rate allows another shot
+	bool ConsumeServerFireBudget();
+public:
+	// Server state gates shared by ServerFire and the SSR score requests (weapon, ammo, CombatState)
+	bool CanServerAcceptShot(bool bShotgun) const;
+protected:
 
 
 		void TraceUnderCrosshairs(FHitResult& TraceHitResult);
@@ -113,6 +137,44 @@ protected:
 
 			// Track which grenade type is being thrown
 				bool bThrowingSmokeGernade = false;
+
+				// Hold-to-aim grenades: the throw montage pauses at the LunchGernade notify while the
+				// button is held; releasing launches immediately. Set on the owning client and the server.
+				bool bGrenadeHeld = false;
+				bool bGrenadeLaunched = false;
+				// Seconds into ThrowGrenadeMontage where the wind-up freezes while the button is held (tune in BP)
+				UPROPERTY(EditAnywhere, Category = "Grenade")
+				float GrenadeHoldPoseTime = 0.35f;
+				// Montage play rate for the throw after the button is released (tune in BP)
+				UPROPERTY(EditAnywhere, Category = "Grenade")
+				float GrenadeReleasePlayRate = 1.75f;
+				FTimerHandle GrenadeHoldTimer;
+				void StartGrenadeHoldTimer();
+				void GrenadeHoldTimerFinished();
+				void LaunchGrenadeNow();
+				void ReleaseGrenade();
+				UFUNCTION(Server, Reliable)
+				void ServerReleaseGrenade(const FVector_NetQuantize& Target);
+				void SpawnGrenade(const FVector_NetQuantize& Target, bool bSmoke);
+				// Server only: spawns the projectile actor. Returns false if nothing was spawned (caller refunds).
+				bool SpawnGrenadeProjectile(const FVector_NetQuantize& Target, bool bSmoke);
+				void FinishGrenadeThrow();
+
+				// Server-side max hold: auto-releases the grenade if the owner never sends a release (BUG-041)
+				UPROPERTY(EditAnywhere, Category = "Grenade")
+				float MaxGrenadeHoldTime = 5.f;
+				FTimerHandle GrenadeMaxHoldTimer;
+				void GrenadeMaxHoldTimerFinished();
+				void RefundGrenade(bool bSmoke);
+				// Server told the owning client its grenade request was rejected / force-finished: drop local hold state
+				UFUNCTION(Client, Reliable)
+				void ClientCancelGrenade();
+				void ClearStaleLocalReloading();
+				// Server: FinishSwapWeapons (attach/visibility) already ran for the current swap
+				bool bSwapAttachDone = false;
+
+				UFUNCTION()
+				void OnPawnControllerChanged(class APawn* Pawn, class AController* OldController, class AController* NewController);
 
 				void EquipPrimaryWeapon(AWeapon* WeaponToEquip);
 				void EquipSecondayWeapon(AWeapon* WeaponToEquip);
@@ -294,11 +356,8 @@ public:
 	UFUNCTION(BlueprintCallable)
 		void LunchGernade();
 
-	UFUNCTION(Server, Reliable)
-	void ServerLunchGernade(const FVector_NetQuantize& Target);
-
-	UFUNCTION(Server, Reliable)
-	void ServerLunchSmokeGernade(const FVector_NetQuantize& Target);
+	// Cancels any held/in-flight grenade throw (elimination). Safe to call on any machine.
+	void CancelGrenade();
 
 	UPROPERTY(ReplicatedUsing = OnRep_HoldingTheFlag)
 	bool bHoldingTheFlag = false;

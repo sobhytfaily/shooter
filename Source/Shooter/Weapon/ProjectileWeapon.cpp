@@ -6,6 +6,8 @@
 #include "Shooter/Weapon.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Projectile.h"
+#include "ProjectileBullet.h"
+#include "Shooter/ShooterComponent/LagCompensationComponent.h"
 void AProjectileWeapon::Fire(const FVector& HitTarget)
 {
 	Super::Fire(HitTarget);
@@ -43,6 +45,9 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 							SpawnedProjectile->bUseServerSideRewind = false;
 							SpawnedProjectile->damage = Damage;
 							SpawnedProjectile->headShotDamage = HeadShotDamage;
+							SpawnedProjectile->SourceWeapon = this;
+							SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
+							SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
 						}
 					}
 				}
@@ -54,9 +59,20 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 						if (SpawnedProjectile)
 						{
 							SpawnedProjectile->bUseServerSideRewind = true;
+							SpawnedProjectile->SourceWeapon = this;
+							SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
+							SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
+
+							// This server bullet deals no damage; the remote shooter will claim its hit via
+							// ProjectileServerScoreRequest. Grant exactly one credit for that claim.
+							AShooterCharacter* ShooterOwner = Cast<AShooterCharacter>(InstigatorPawn);
+							if (Cast<AProjectileBullet>(SpawnedProjectile) && ShooterOwner && ShooterOwner->GetLagCompansationComponent())
+							{
+								ShooterOwner->GetLagCompansationComponent()->GrantProjectileCredit(SpawnedProjectile->TraceStart, SpawnedProjectile->InitialVelocity, this);
+							}
 						}
 					}
-				}	
+				}
 			}
 			else
 			{
@@ -71,6 +87,7 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 						if (SpawnedProjectile)
 						{
 							SpawnedProjectile->bUseServerSideRewind = true;
+							SpawnedProjectile->SourceWeapon = this;
 							SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
 							SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
 						}
@@ -93,6 +110,7 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 						SpawnedProjectile->damage = Damage;	
 						SpawnedProjectile->headShotDamage = HeadShotDamage;
 						SpawnedProjectile->Owner = InstigatorPawn;
+						SpawnedProjectile->SourceWeapon = this;
 						// Set TraceStart so damage falloff calculation in OnHit uses correct distance
 						SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
 						SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
@@ -101,7 +119,8 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 			}
 		}
 
-		if (!SpawnedProjectile)
+		// Only the authority is expected to spawn a projectile; clients/proxies legitimately spawn none
+		if (!SpawnedProjectile && InstigatorPawn->HasAuthority())
 		{
 			UE_LOG(LogTemp, Warning, TEXT("AProjectileWeapon::Fire - Failed to spawn projectile! Check if ProjectileClass is set in Blueprint."));
 		}

@@ -5,6 +5,7 @@
 #include "Components/SphereComponent.h"
 #include "Components/WidgetComponent.h" 
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/Flag.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimationAsset.h"
@@ -18,7 +19,7 @@
 AWeapon::AWeapon()
 {
  	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
-	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
 	SetReplicateMovement(true);
 
@@ -71,22 +72,62 @@ void AWeapon::BeginPlay()
 	{
 		PickupWidget->SetVisibility(false);
 	}
+
+	bWantsServerSideRewind = bUseServerSideRewind;
+
+	if (HasAuthority())
+	{
+		// Remember where map-placed weapons start so they can be respawned there after pickup.
+		// Default/starting weapons also begin in EWS_intial but are flagged bDestroyWeapon before equip and are skipped.
+		SpawnTransform = GetActorTransform();
+		bPlacedInWorld = (WeaponState == EWeaponState::EWS_intial);
+	}
 }
 
-
-
-void AWeapon::Tick(float DeltaTime)
+void AWeapon::ScheduleRespawn()
 {
-	Super::Tick(DeltaTime);
+	if (!HasAuthority() || !bRespawnAfterPickup || !bPlacedInWorld || bRespawnScheduled || bDestroyWeapon) return;
+	if (WeaponType == EWeaponType::EWT_Flag) return;
+	UWorld* World = GetWorld();
+	if (World == nullptr) return;
+	bRespawnScheduled = true;
 
+	// Timer lives on the world (not this actor) so it still fires if this weapon is later dropped and despawns.
+	const TSubclassOf<AWeapon> WeaponClass = GetClass();
+	const FTransform RespawnTransform = SpawnTransform;
+	FTimerHandle RespawnHandle;
+	World->GetTimerManager().SetTimer(
+		RespawnHandle,
+		FTimerDelegate::CreateWeakLambda(World, [World, WeaponClass, RespawnTransform]()
+		{
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			World->SpawnActor<AWeapon>(WeaponClass, RespawnTransform, Params);
+		}),
+		FMath::Max(RespawnDelay, 0.1f),
+		false);
 }
+
+
 
 void AWeapon::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
 	AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(OtherActor);
 	if (ShooterCharacter)
 	{
-		if (WeaponType == EWeaponType::EWT_Flag && ShooterCharacter->GetTeam() == Team) return;		
+		if (WeaponType == EWeaponType::EWT_Flag && ShooterCharacter->GetTeam() == Team)
+		{
+			// Owning team touching their own dropped flag returns it to base immediately
+			if (HasAuthority())
+			{
+				AFlag* OwnFlag = Cast<AFlag>(this);
+				if (OwnFlag)
+				{
+					OwnFlag->ReturnToBaseIfDropped();
+				}
+			}
+			return;
+		}
 		if (ShooterCharacter->IsHoldingTheFlag()) return;
 		ShooterCharacter->SetOverlappingWeapon(this);
 	}
@@ -99,7 +140,25 @@ void AWeapon::OnSphereEndOverlap(UPrimitiveComponent* OverlappedComponent, AActo
 	{
 		if (WeaponType == EWeaponType::EWT_Flag && ShooterCharacter->GetTeam() == Team) return;
 		if (ShooterCharacter->IsHoldingTheFlag()) return;
-		ShooterCharacter->SetOverlappingWeapon(nullptr);
+
+		// The character has no getter for its current overlapping weapon (ShooterCharacter.h is locked), so only clear
+		// when no other weapon's pickup sphere still overlaps them; otherwise hand the prompt to that weapon.
+		AWeapon* StillOverlapping = nullptr;
+		TArray<AActor*> OverlappingActors;
+		ShooterCharacter->GetOverlappingActors(OverlappingActors, AWeapon::StaticClass());
+		for (AActor* Actor : OverlappingActors)
+		{
+			AWeapon* Other = Cast<AWeapon>(Actor);
+			if (Other == nullptr || Other == this) continue;
+			if (Other->GetWeaponType() == EWeaponType::EWT_Flag && Other->GetTeam() == ShooterCharacter->GetTeam()) continue;
+			USphereComponent* OtherSphere = Other->GetAreaSphere();
+			if (OtherSphere && OtherSphere->IsOverlappingActor(ShooterCharacter))
+			{
+				StillOverlapping = Other;
+				break;
+			}
+		}
+		ShooterCharacter->SetOverlappingWeapon(StillOverlapping);
 	}
 }
 
@@ -110,7 +169,7 @@ void AWeapon::SpendRound()
 	// Guard clause: prevent spending ammo if magazine is empty
 	if (Ammo <= 0)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Cannot spend round - Weapon %s has no ammo!"), *GetName());
+		UE_LOG(LogTemp, Verbose, TEXT("Cannot spend round - Weapon %s has no ammo!"), *GetName());
 		return;
 	}
 
@@ -129,7 +188,7 @@ void AWeapon::SpendRound()
 	// Log and notify if weapon is now empty after firing
 	if (IsEmpty())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Weapon %s magazine is now empty - reload needed!"), *GetName());
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s magazine is now empty - reload needed!"), *GetName());
 		// Note: Reload logic should be handled by CombatComponent based on reserve ammo availability
 	}
 }
@@ -156,7 +215,7 @@ void AWeapon::AddAmmo(int32 AmmoToAdd)
 	// Handle empty-to-full transition (weapon went from empty to having ammo)
 	if (bWasEmpty && Ammo > 0)
 	{
-		UE_LOG(LogTemp, Log, TEXT("Weapon %s received ammo - now has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s received ammo - now has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
 
 		// Trigger reload logic on server if weapon had no ammo but now has some
 		if (HasAuthority())
@@ -171,18 +230,18 @@ void AWeapon::AddAmmo(int32 AmmoToAdd)
 				{
 					// Signal that weapon has ammo available for firing
 					// Actual reload trigger should be handled by CombatComponent
-					UE_LOG(LogTemp, Log, TEXT("Notifying CombatComponent that %s has ammo available"), *GetName());
+					UE_LOG(LogTemp, Verbose, TEXT("Notifying CombatComponent that %s has ammo available"), *GetName());
 				}
 			}
 		}
 	}
 	else if (IsFull())
 	{
-		UE_LOG(LogTemp, Log, TEXT("Weapon %s is now full with %d/%d rounds"), *GetName(), Ammo, MagCapacity);
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s is now full with %d/%d rounds"), *GetName(), Ammo, MagCapacity);
 	}
 	else if (Ammo > 0 && Ammo < MagCapacity)
 	{
-		UE_LOG(LogTemp, Log, TEXT("Weapon %s has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
 	}
 }
 void AWeapon::ClientAddAmmo_Implementation(int32 AmmoToAdd)
@@ -203,7 +262,7 @@ void AWeapon::ClientAddAmmo_Implementation(int32 AmmoToAdd)
 		// If weapon was empty and now has ammo, notify combat component
 		if (bWasEmpty && Ammo > 0)
 		{
-			UE_LOG(LogTemp, Log, TEXT("Client: Weapon %s now has ammo after being empty"), *GetName());
+			UE_LOG(LogTemp, Verbose, TEXT("Client: Weapon %s now has ammo after being empty"), *GetName());
 			// Combat component can trigger reload based on this state change
 		}
 
@@ -219,6 +278,9 @@ void AWeapon::ClientAddAmmo_Implementation(int32 AmmoToAdd)
 
 void AWeapon::SetHudAmmo()
 {
+	// Only the equipped weapon drives the HUD ammo (not the secondary / dropped / initial weapons)
+	if (WeaponState != EWeaponState::EWS_Equipped) return;
+
 	AActor* OwnerActor = GetOwner();
 	if (!OwnerActor) return;
 
@@ -326,7 +388,7 @@ void AWeapon::SetWeaponState(EWeaponState State)
 		// Log state change information
 		const FString OldState = StaticEnum<EWeaponState>()->GetValueAsString(WeaponState);
 		const FString NewState = StaticEnum<EWeaponState>()->GetValueAsString(State);
-		UE_LOG(LogTemp, Log, TEXT("Weapon %s state changing from %s to %s (Ammo: %d/%d)"), 
+		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s state changing from %s to %s (Ammo: %d/%d)"), 
 			*GetName(), *OldState, *NewState, Ammo, MagCapacity);
 	}
 
@@ -355,7 +417,7 @@ void AWeapon::OnWeaponStateSet()
 
 void AWeapon::OnPingTooHigh(bool bPingTooHigh)
 {
-	bUseServerSideRewind = !bPingTooHigh;
+	bUseServerSideRewind = bWantsServerSideRewind && !bPingTooHigh;
 }
 
 
@@ -380,19 +442,16 @@ void AWeapon::OnRep_Ammo()
 		PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(PlayerCharacter->Controller) : PlayerController;
 		if (PlayerController)
 		{
-			// Update weapon empty/full status on HUD
-			PlayerController->SetHudWeaponAmmo(Ammo);
-
 			// Notify if weapon became empty
 			if (IsEmpty())
 			{
 				// Could add additional logic here for empty state (e.g., disable firing, play sound)
-				UE_LOG(LogTemp, Warning, TEXT("Weapon %s is now empty"), *GetName());
+				UE_LOG(LogTemp, Verbose, TEXT("Weapon %s is now empty"), *GetName());
 			}
 			// Notify if weapon is full
 			else if (IsFull())
 			{
-				UE_LOG(LogTemp, Log, TEXT("Weapon %s is now full"), *GetName());
+				UE_LOG(LogTemp, Verbose, TEXT("Weapon %s is now full"), *GetName());
 			}
 		}
 	}
@@ -401,6 +460,8 @@ void AWeapon::OnRep_Ammo()
 
 void AWeapon::OnEquippedSecondary()
 {
+	GetWorldTimerManager().ClearTimer(DestroyWeaponTimer);
+	ScheduleRespawn();
 	ShowPickUpWidget(false);
 	AreaSphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	WeaponMesh->SetSimulatePhysics(false);
@@ -427,15 +488,12 @@ void AWeapon::OnEquippedSecondary()
 	PlayerCharacter = PlayerCharacter == nullptr ? Cast<AShooterCharacter>(OwnerActor) : PlayerCharacter;
 	if (PlayerCharacter)
 	{
-		// Update HUD with current ammo state for secondary weapon
-		SetHudAmmo();
-
-		if (bUseServerSideRewind)
+		if (bWantsServerSideRewind)
 		{
 			PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(PlayerCharacter->Controller) : PlayerController;
-			if (PlayerController && HasAuthority() && !PlayerController->HighPingDelegate.IsBound())
+			if (PlayerController && HasAuthority())
 			{
-				PlayerController->HighPingDelegate.AddDynamic(this, &AWeapon::OnPingTooHigh);
+				PlayerController->HighPingDelegate.AddUniqueDynamic(this, &AWeapon::OnPingTooHigh);
 			}
 		}
 	}
@@ -443,6 +501,8 @@ void AWeapon::OnEquippedSecondary()
 
 void AWeapon::OnWeaponEquipped()
 {
+	GetWorldTimerManager().ClearTimer(DestroyWeaponTimer);
+	ScheduleRespawn();
 	ShowPickUpWidget(false);
 	AreaSphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	WeaponMesh->SetSimulatePhysics(false);
@@ -480,27 +540,27 @@ void AWeapon::OnWeaponEquipped()
 		if (Ammo > 0)
 		{
 			// Weapon has ammo - can proceed with normal firing
-			UE_LOG(LogTemp, Log, TEXT("Equipped weapon %s with ammo (%d/%d)"), *GetName(), Ammo, MagCapacity);
+			UE_LOG(LogTemp, Verbose, TEXT("Equipped weapon %s with ammo (%d/%d)"), *GetName(), Ammo, MagCapacity);
 		}
 		else
 		{
 			// Weapon has no ammo - inform player and potentially trigger reload
-			UE_LOG(LogTemp, Warning, TEXT("Equipped weapon %s but it has no ammo - please reload"), *GetName());
+			UE_LOG(LogTemp, Verbose, TEXT("Equipped weapon %s but it has no ammo - please reload"), *GetName());
 			// Note: Actual reload logic should be handled by CombatComponent based on available reserve ammo
 		}
 
 		// Log additional state for full magazine
 		if (IsFull())
 		{
-			UE_LOG(LogTemp, Log, TEXT("Equipped weapon %s with full magazine"), *GetName());
+			UE_LOG(LogTemp, Verbose, TEXT("Equipped weapon %s with full magazine"), *GetName());
 		}
 
-		if (bUseServerSideRewind)
+		if (bWantsServerSideRewind)
 		{
 			PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(PlayerCharacter->Controller) : PlayerController;
-			if (PlayerController && HasAuthority() && !PlayerController->HighPingDelegate.IsBound())
+			if (PlayerController && HasAuthority())
 			{
-				PlayerController->HighPingDelegate.AddDynamic(this, &AWeapon::OnPingTooHigh);
+				PlayerController->HighPingDelegate.AddUniqueDynamic(this, &AWeapon::OnPingTooHigh);
 			}
 		}
 	}
@@ -526,10 +586,10 @@ void AWeapon::OnWeaponDropped()
 	if (!OwnerActor) return;
 
 	PlayerCharacter = PlayerCharacter == nullptr ? Cast<AShooterCharacter>(OwnerActor) : PlayerCharacter;
-	if (PlayerCharacter && bUseServerSideRewind)
+	if (PlayerCharacter)
 	{
 		PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(PlayerCharacter->Controller) : PlayerController;
-		if (PlayerController && HasAuthority() && PlayerController->HighPingDelegate.IsBound())
+		if (PlayerController && HasAuthority())
 		{
 			PlayerController->HighPingDelegate.RemoveDynamic(this, &AWeapon::OnPingTooHigh);
 		}
@@ -542,13 +602,10 @@ void AWeapon::OnWeaponDropped()
 
 void AWeapon::DestroyWeapon()
 {
-	/*if (WeaponState == EWeaponState::EWS_Dropped)
+	if (HasAuthority() && WeaponState == EWeaponState::EWS_Dropped)
 	{
 		Destroy();
 	}
-	else {
-
-	}*/
 }
 
 void AWeapon::ShowPickUpWidget(bool bShowWidget)

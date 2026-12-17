@@ -21,7 +21,7 @@ class SHOOTER_API AShooterCharacter : public ACharacter, public	IInteractWithCro
 	GENERATED_BODY()
 
 public:
-	AShooterCharacter();
+	AShooterCharacter(const FObjectInitializer& ObjectInitializer);
 	virtual void Tick(float DeltaTime) override;
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -40,6 +40,9 @@ public:
 	void PlayElimMontage();
 	void PlaySwapMontage();
 	void AccelerateGrenadeMontage(float PlayRate);
+	void PauseGrenadeMontage();
+	bool ResumeGrenadeMontage(float PlayRate); // returns false if the montage isn't active
+	bool StopGrenadeMontage(float BlendOutTime = 0.15f); // returns true if the montage was playing
 	void Elim(bool bPlayerLeftGame);
 
 	void SetTeamColor(ETeam Team);
@@ -73,14 +76,15 @@ public:
 		void ServerShowDamageIndicator(AActor* DamagedActor, AActor* DamageCauser);
 
 
-	UFUNCTION(NetMulticast, Reliable)
-		void MulticastShowDamageIndicator(AActor* DamagedActor, AActor* DamageCauser);
+	// NET-005: owner-only, unreliable (only the victim shows the indicator)
+	UFUNCTION(Client, Unreliable)
+		void ClientShowDamageIndicator(FVector_NetQuantize CauserLocation);
 
 	UPROPERTY()
 		TMap<FName, class UBoxComponent*> HitCollisionBoxies;
 
 
-	bool bFinishedSwaping = false;
+	bool bFinishedSwaping = true;
 
 	// Ladder Climbing
 	UPROPERTY(BlueprintReadWrite, Category = "Movement")
@@ -96,11 +100,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement|Sprint")
 	float WalkSpeed = 600.f;
 
-	UPROPERTY(ReplicatedUsing = OnRep_IsSprinting, BlueprintReadOnly, Category = "Movement|Sprint")
+	// Replicated to everyone except the owner (the owner sets it locally in UpdateSprint; the server derives it from the
+	// validated sprint move flag).
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Movement|Sprint")
 	bool bIsSprinting = false;
-
-	UFUNCTION()
-	void OnRep_IsSprinting();
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement|Sprint")
 	float SprintAnimationPlayRate = 2.0f;  // Animation plays 2x faster!
@@ -116,11 +119,30 @@ public:
 	void SprintToggleButtonPressed();
 	void UpdateSprint();
 
-	UFUNCTION(Server, Reliable)
-	void ServerSetSprinting(bool bSprinting);
+	// Server only: called by UShooterMovementComponent for each client move. Validates the sprint flag (T-0007),
+	// mirrors it into bIsSprinting and returns the value the server should simulate with.
+	// bMoveAiming = the aim flag carried by the same move (arrives in order with the sprint flag).
+	bool ServerValidateSprintMove(bool bRequested, bool bMoveAiming);
+
+	// Speed source of truth for UShooterMovementComponent::GetMaxSpeed (WalkSpeed / SprintSpeed / Combat AimWalkSpeed)
+	float GetGroundMoveSpeed(bool bAim, bool bSprint) const;
+	bool IsAimingConst() const;
+	// Called by UCombatComponent::SetAiming (local player) to feed the predicted aim move flag
+	void SetAimMoveFlag(bool bAim);
+	class UShooterMovementComponent* GetShooterMovement() const;
+
+	// Server rejected a sprint request: stop locally (bIsSprinting may not replicate if the server value didn't change)
+	UFUNCTION(Client, Reliable)
+	void ClientSprintRejected();
 
 	UFUNCTION(BlueprintPure, Category = "Movement|Sprint")
 	bool CanSprint() const;
+	// CanSprint without the movement-speed check (server-side validation; server speed lags the client's).
+	// bCheckCrouch=false on the server: the client's uncrouch (CMC move) can arrive after the reliable sprint RPC.
+	// bCheckCombat=false skips aim/reload/grenade (the server judges those with a grace window, see ServerValidateSprintMove).
+	bool CanSprintState(bool bCheckCrouch = true, bool bCheckCombat = true) const;
+	// Aiming / reloading / throwing: states the server learns by RPC, out of order with the moves.
+	bool HasSprintCombatBlock() const;
 
 	UFUNCTION(BlueprintPure, Category = "Movement|Sprint")
 	FORCEINLINE bool IsSprinting() const { return bIsSprinting; }
@@ -259,6 +281,41 @@ private:
 	ETurningInPlace TurningInPlace;
 	void TurnInPlace(float DeltaTime);
 	void HideCameraWhenCharacterClose();
+
+	// Change-driven visibility cache (PERF-002)
+	uint8 LastCameraVisibilityMode = 255;
+	UPROPERTY()
+	TObjectPtr<AWeapon> LastVisibilityEquippedWeapon;
+	UPROPERTY()
+	TObjectPtr<AWeapon> LastVisibilitySecondaryWeapon;
+	UPROPERTY()
+	TArray<TObjectPtr<USkeletalMeshComponent>> ExtraSkelComps;
+	bool bExtraSkelCompsCached = false;
+	// Snapshot of the visibility flags this function last applied; other code (e.g. weapon swap) may overwrite them,
+	// in which case we re-apply even though mode/weapons are unchanged.
+	uint8 LastAppliedVisBits = 0;
+	uint8 ComputeVisibilityBits() const;
+
+	float SprintRetryBlockedUntil = 0.f;
+	float LastSprintRejectNotifyTime = -100.f;
+	// Server: when the current aim/reload/grenade block on sprint started (-1 = not blocked)
+	float SprintCombatBlockStart = -1.f;
+
+	// Ladder: movement values cached on enter, restored on exit (BUG-048)
+	bool bLadderValuesCached = false;
+	float CachedMaxAcceleration = 0.f;
+	float CachedBrakingDecelerationFlying = 0.f;
+	float CachedMaxFlySpeed = 0.f;
+	float CachedGravityScale = 1.f;
+
+	// Gamepad look rate per second at full stick before the axis scale (BUG-081); mouse input is unscaled
+	UPROPERTY(EditAnywhere, Category = "Input")
+	// Multiplied by the axis scale (2.5 with bEnableLegacyInputScales) → 36 ≈ 90 deg/s at full stick
+	float GamepadLookRate = 36.f;
+
+	// Cached mouse sensitivity (PERF-001)
+	float CachedMouseSensitivity = 1.f;
+
 	UPROPERTY(EditAnywhere)
 	float CameraThreshold = 150.f;
 	bool bRotateRootBone;
@@ -291,7 +348,10 @@ private:
 	float TimeSinceLastDamage = 0.f;
 	bool bIsRegeneratingHealth = false;
 
-	void RegenerateHealth(float DeltaTime);
+	// PERF-012: regen runs in fixed steps on a timer (started on damage, stops at full health)
+	void RegenerateHealth();
+	FTimerHandle HealthRegenTimer;
+	static constexpr float HealthRegenStep = 0.2f;
 
 	UPROPERTY()
 	class AShooterPlayerController* PlayerController;
@@ -366,6 +426,8 @@ private:
 
 
 public:
+	/** Re-reads MouseSensitivity from GameUserSettings.ini into the cached value. */
+	void RefreshMouseSensitivity();
 	void SpawnDefaultWeapon();
 	void SetOverlappingWeapon(AWeapon* Weapon);
 	bool IsWeaponEquipped();
