@@ -34,6 +34,11 @@ protected:
 	UFUNCTION()
 	void OnStartSession(bool bWasSuccessful);
 
+	// "Play vs Bots" (T-0020). The plugin can't see the game module, so the click is handed to the widget Blueprint,
+	// which opens the bot-match settings panel bound to UBotMatchSubsystem. No online session is involved.
+	UFUNCTION(BlueprintImplementableEvent, Category = "Menu")
+	void OnPlayVsBotsClicked();
+
 private:
 
 	UPROPERTY(meta = (BindWidget))
@@ -42,11 +47,18 @@ private:
 	UPROPERTY(meta = (BindWidget))
 	UButton* JoinButton;
 
+	// Optional so the existing menu Blueprint still compiles before the button is added
+	UPROPERTY(meta = (BindWidgetOptional))
+	UButton* PlayVsBotsButton;
+
 	UFUNCTION()
 	void HostButtonClicked();
 
 	UFUNCTION()
 	void JoinButtonClicked();
+
+	UFUNCTION()
+	void PlayVsBotsButtonClicked();
 
 	void MenuTearDown();
 

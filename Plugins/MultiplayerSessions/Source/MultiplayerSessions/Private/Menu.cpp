@@ -68,6 +68,10 @@ bool UMenu::Initialize()
 	{
 		JoinButton->OnClicked.AddDynamic(this, &ThisClass::JoinButtonClicked);
 	}
+	if (PlayVsBotsButton)
+	{
+		PlayVsBotsButton->OnClicked.AddDynamic(this, &ThisClass::PlayVsBotsButtonClicked);
+	}
 
 	return true;
 }
@@ -229,6 +233,11 @@ void UMenu::JoinButtonClicked()
 	{
 		MultiplayerSessionsSubsystem->FindSessions(10000);
 	}
+}
+
+void UMenu::PlayVsBotsButtonClicked()
+{
+	OnPlayVsBotsClicked();
 }
 
 void UMenu::MenuTearDown()

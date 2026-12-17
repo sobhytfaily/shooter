@@ -68,7 +68,7 @@ offset by `CrosshairSpreadMax * CrosshairSpread`, red when the trace hits an `II
 ## Return-to-main-menu widget
 `ShowReturnToMainMenu` toggles `UReturnToMainMenu::MenuSetup/MenuTearDown`; whether it's open is derived from
 `IsInViewport()` (survives travel). Leave flow (T-0016):
-`ReturnButtonClicked` → (no pawn, e.g. dead: leave immediately) else `ServerLeaveGame` → (server elim) → client
+`ReturnButtonClicked` → (offline bot match, `UBotMatchSubsystem::IsInBotMatch()`: `LeaveBotMatch()` opens `StartGameMap` directly, no session calls, T-0020) → (no pawn, e.g. dead: leave immediately) else `ServerLeaveGame` → (server elim) → client
 `OnLeftGame`, or a 5 s fallback timer → `DestroySession()` once (`bDestroyIssued`) → `OnDestroySession` →
 `TravelToMainMenu` **regardless of the destroy result**: host `ReturnToMainMenuHost()`, client
 `OpenLevel("/Game/Maps/StartGameMap")`. While `bLeaving`, `MenuTearDown` (Esc) is ignored so the leave can't be
