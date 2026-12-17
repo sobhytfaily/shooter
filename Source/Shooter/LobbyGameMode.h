@@ -18,6 +18,8 @@ public:
 	ALobbyGameMode();
 	virtual void PostLogin(APlayerController* newPlayer) override;
 	virtual void BeginPlay() override;
+	// The engine calls StartMatch as soon as the first player (the host) arrives: travel to the match right away.
+	virtual void StartMatch() override;
 
 	// Timer-based lobby transition settings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lobby")

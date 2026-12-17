@@ -8,8 +8,14 @@
 
 ALobbyGameMode::ALobbyGameMode()
 {
-	// Travel is StartTravelToMatch (no longer hides AGameMode::StartMatch), so the engine's normal match start just
-	// spawns lobby pawns. bDelayedStart stays false so players can move around the lobby while waiting.
+	// bDelayedStart stays false: the engine calls StartMatch as soon as the host arrives, and StartMatch travels.
+}
+
+void ALobbyGameMode::StartMatch()
+{
+	Super::StartMatch();
+	// 0.1.0 behaviour (restored in 0.2.1): the host goes straight to the match map; others join mid-match.
+	StartTravelToMatch();
 }
 
 void ALobbyGameMode::BeginPlay()
@@ -69,11 +75,7 @@ void ALobbyGameMode::StartTravelToMatch()
 	bMatchStarted = true;
 	bUseSeamlessTravel = true;
 
-	// Match is starting: stop advertising the lobby so late players don't find it (BUG-078)
-	if (Subsystem)
-	{
-		Subsystem->StopAdvertisingSession();
-	}
+	// Keep advertising the session: the host travels at once, so players join the match in progress (0.1.0 design).
 
 	if (MatchType == "Teams")
 	{
