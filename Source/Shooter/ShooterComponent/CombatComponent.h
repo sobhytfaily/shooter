@@ -113,6 +113,11 @@ protected:
 
 
 		void TraceUnderCrosshairs(FHitResult& TraceHitResult);
+
+	// Marks on the HUD where the shot will land when cover in front of the gun blocks the crosshair target
+	void UpdateShotBlocked();
+	UPROPERTY(EditAnywhere, Category = "Combat")
+	float ShotBlockedMinGap = 75.f;
 		// Bots (non-player controllers): refresh HitTarget from IBotAimInterface. Called on demand (fire, grenade
 		// launch), never per frame. No-op for human players, whose HitTarget comes from the crosshair trace in Tick.
 		void UpdateBotHitTarget();
@@ -276,12 +281,20 @@ protected:
 public:
 	// Current shot cone half-angle in degrees: weapon base (hip/aim) + movement + air + spray bloom
 	float GetCurrentSpreadDeg() const;
+	// Crouching on the ground tightens the whole spread (base + bloom + movement)
+	UPROPERTY(EditAnywhere, Category = "Combat|Spread")
+		float CrouchSpreadScale = 0.65f;
 protected:
 
 
 
 	//Aiming And FOV
 	float DefualtFov;  //no aiming
+public:
+	// Re-reads the Field of View setting (Settings > Mouse & View); default 120
+	void RefreshFovSetting();
+	static float GetSavedFov();
+protected:
 	UPROPERTY(EditAnywhere, Category ="Combat")
 		float ZoomedFov = 30.f;
 	UPROPERTY(EditAnywhere, Category = "Combat")
@@ -379,6 +392,13 @@ public:
 public:
 	FORCEINLINE int32 GetGernades() const { return Gerandes; }
 	FORCEINLINE int32 GetSmokeGernades() const { return SmokeGerandes; }
+	// Read-only access for the match HUD (UMatchHudWidget)
+	FORCEINLINE AWeapon* GetHudEquippedWeapon() const { return EquippedWeapon; }
+	FORCEINLINE AWeapon* GetHudSecondaryWeapon() const { return SecondaryWeapon; }
+	FORCEINLINE int32 GetHudCarriedAmmo() const { return CarriedAmmo; }
+	FORCEINLINE int32 GetMaxGernades() const { return MaxGerandes; }
+	FORCEINLINE int32 GetMaxSmokeGernades() const { return MaxSmokeGerandes; }
+	FORCEINLINE bool IsHoldingFlagForHud() const { return bHoldingTheFlag; }
 	bool ShouldSwapWeapons();
 
 };

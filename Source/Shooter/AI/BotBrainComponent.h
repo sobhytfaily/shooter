@@ -1,0 +1,212 @@
+// Bot brain v1: roam / engage / chase / search state machine (T-0023).
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "BotBrainComponent.generated.h"
+
+UENUM(BlueprintType)
+enum class EBotBrainState : uint8
+{
+	Roam,
+	Engage,
+	Chase,
+	Search,
+	// Walking to a weapon / ammo pickup (T-0025). Appended last: the enum is BlueprintType.
+	Fetch,
+	// Hiding behind cover to reload or recover (T-0024)
+	Cover
+};
+
+/**
+ * Pure C++ state machine owned by AShooterAIController (server only). Ticks every BrainTickInterval seconds (no
+ * per-frame work) and reads the controller's perception memory:
+ *   Roam   - walk / sprint between hint points (patrol, overlook, cover...) or random nav points, dwell and look around.
+ *   Engage - a visible enemy: stop sprinting, strafe on the navmesh, fire when the aim is lined up, reload / swap.
+ *   Chase  - walk to where an enemy was last perceived (lost sight, a hit, a heard gunshot).
+ *   Search - visit 3 to 5 points around the last known spot, sweeping the view, then back to Roam.
+ * Interrupts: a fresh hit sends Roam / Search to Chase toward the attacker; a fresh gunshot sends Roam to Chase.
+ * Firing, reloading and swapping use the same CombatComponent / character paths a player uses.
+ */
+UCLASS(ClassGroup = (Custom))
+class SHOOTER_API UBotBrainComponent : public UActorComponent
+{
+	GENERATED_BODY()
+public:
+	UBotBrainComponent();
+
+	UFUNCTION(BlueprintPure, Category = "Bot")
+	EBotBrainState GetBrainState() const { return State; }
+
+	// Seconds between brain updates
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Brain", meta = (ClampMin = "0.05"))
+	float BrainTickInterval = 0.1f;
+
+	// Engage: keep roughly this far from the enemy
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Brain")
+	float PreferredMinRange = 500.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Brain")
+	float PreferredMaxRange = 2200.f;
+	// Never shoot beyond this distance
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Brain")
+	float MaxFireRange = 6000.f;
+
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+private:
+	EBotBrainState State = EBotBrainState::Roam;
+	float StateEnterTime = 0.f;
+
+	TWeakObjectPtr<class AShooterCharacter> CachedPawn;
+
+	// Movement bookkeeping
+	FVector MoveGoal = FVector::ZeroVector;
+	bool bHasMoveGoal = false;
+	float LastMovingTime = 0.f;
+	FVector StuckSamplePos = FVector::ZeroVector;
+	float NextStuckSampleTime = 0.f;
+	int32 StuckCount = 0;
+
+	// Roam
+	bool bRoamDwelling = false;
+	float RoamDwellEnd = 0.f;
+	FVector RoamLookDir = FVector::ForwardVector;
+
+	// Engage
+	float LastVisibleTime = -1000.f;
+	FVector LastTargetLocation = FVector::ZeroVector;
+	float NextStrafeTime = 0.f;
+	float StrafeSign = 1.f;
+	bool bHoldingFire = false;
+	float BurstEndTime = 0.f;
+	float PauseEndTime = 0.f;
+
+	// Chase
+	FVector ChaseGoal = FVector::ZeroVector;
+	float ChaseStartTime = 0.f;
+
+	// Search
+	TArray<FVector> SearchPoints;
+	int32 SearchIndex = 0;
+	bool bSearchDwelling = false;
+	float SearchDwellStart = 0.f;
+	float SearchDwellEnd = 0.f;
+	float SearchBaseYaw = 0.f;
+
+	// Interrupt bookkeeping
+	float HandledNoiseTime = -1000.f;
+	float HandledDamageTime = -1000.f;
+	float NoiseCooldownEnd = 0.f;
+	float NextWeaponActionTime = 0.f;
+
+	// ---- Items and grenades (T-0025), implemented in BotBrainItems.cpp ----
+	// Fetch
+	TWeakObjectPtr<AActor> FetchTarget;
+	FVector FetchLocation = FVector::ZeroVector;
+	float FetchArriveTime = -1.f;
+	float FetchWaitUntil = 0.f; // > 0: waiting at an empty weapon rack for its respawn
+	float NextItemScanTime = 0.f;
+	float LastEngageRange = -1.f;
+	float NextSwapCheckTime = 0.f;
+	TMap<TWeakObjectPtr<AActor>, float> FetchBlacklist;
+
+	// Grenades
+	enum class EGrenadePhase : uint8 { None, Aiming, Holding, Releasing };
+	EGrenadePhase GrenadePhase = EGrenadePhase::None;
+	bool bGrenadeSmoke = false;
+	FVector GrenadeAimPoint = FVector::ZeroVector;
+	FVector GrenadeAimDir = FVector::ForwardVector;
+	float GrenadePhaseStart = 0.f;
+	float GrenadeCooldownEnd = 0.f;
+	float NextGrenadeCheckTime = 0.f;
+	TWeakObjectPtr<AActor> CamperTarget;
+	FVector CamperAnchor = FVector::ZeroVector;
+	float CamperSince = 0.f;
+	float RetreatUntil = 0.f;
+
+	// ---- Combat tactics (T-0024), implemented in BotBrainTactics.cpp ----
+	bool bCoverRetreat = false;
+	bool bCoverArrived = false;
+	FVector CoverPos = FVector::ZeroVector;
+	FVector CoverThreat = FVector::ZeroVector;
+	float CoverArriveTime = 0.f;
+	float CoverHoldTime = 0.f;
+	float NextCoverTime = 0.f;
+	float NextRetreatTime = 0.f;
+	float NextFlankCheck = 0.f;
+	float FlankUntil = 0.f;
+	float CrouchUntil = 0.f;
+	bool bBotCrouching = false;
+
+	// ---- Team play (T-0027 team deathmatch, T-0028 capture the flag), implemented in BotBrainTeam.cpp ----
+	bool bTeamsMatch = false;
+	bool bCtfMatch = false;
+	float NextTeamEvalTime = 0.f;
+	float NextCalloutTime = 0.f;
+	FVector TeamGoal = FVector::ZeroVector;
+	bool bHasTeamGoal = false;
+	TWeakObjectPtr<class AFlag> CtfGrabFlag;
+	bool bTeamDwelling = false;
+	float TeamDwellEnd = 0.f;
+
+	// Roam hook: team objective (CTF roles, follow the human, callouts). True = handled this tick.
+	bool UpdateTeamObjective(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	bool EvaluateCtf(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	bool EvaluateFollowHuman(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	bool PursueTeamGoal(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	// True if a friendly pawn stands in the line from the bot's eye to TargetLocation (no friendly fire)
+	bool IsAllyInLineOfFire(class AShooterCharacter* Pawn, class AShooterAIController* AI, const FVector& TargetLocation) const;
+	bool IsAllyNear(class AShooterCharacter* Pawn, class AShooterAIController* AI, const FVector& Location, float Radius) const;
+
+	bool FindCoverPoint(class AShooterCharacter* Pawn, const FVector& ThreatLocation, float MinDist, float MaxDist, bool bMustBeFartherFromThreat, FVector& OutPos) const;
+	void EnterCover(class AShooterCharacter* Pawn, class AShooterAIController* AI, const FVector& Pos, bool bRetreat, const FVector& Threat, float Now);
+	void UpdateCover(class AShooterCharacter* Pawn, class AShooterAIController* AI, bool bHaveTarget, const struct FBotTargetMemory& Target, float Now);
+	// Called while engaging: retreat / duck into cover / start a flank. True if the state changed.
+	bool TacticalEngageCheck(class AShooterCharacter* Pawn, class AShooterAIController* AI, const struct FBotTargetMemory& Target, float Now);
+	void GetPreferredRange(class AShooterCharacter* Pawn, float& OutMin, float& OutMax) const;
+
+	void EnterFetch(AActor* Item, const FVector& Location, float WaitUntil, float Now);
+	void UpdateFetch(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	bool TryStartFetch(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now, float MaxRadius = -1.f);
+	/** Close enough to the fetched item that seeing or hearing an enemy should not abort the grab */
+	bool IsFetchCommitted(const class AShooterCharacter* Pawn) const;
+	/** Only a pistol, or no usable ammo: worth grabbing a nearby gun even mid-fight */
+	bool IsUnderArmed(class AShooterCharacter* Pawn) const;
+	/** Item scan used outside Roam (chase / search), rate-limited and skipped right after taking damage */
+	bool TryOpportunisticFetch(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	float NextCombatItemScanTime = 0.f;
+	bool bFetchPreSwapDone = false;
+	bool ChooseWeaponForRange(class AShooterCharacter* Pawn, bool bEngaging, float Now);
+	void UpdateGrenades(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	void CancelGrenadeThrow(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	bool PlanGrenade(class AShooterCharacter* Pawn, class AShooterAIController* AI, const FVector& TargetPoint, bool bSmoke, float Now);
+
+	void ResetForPawn(class AShooterCharacter* NewPawn, class AShooterAIController* AI);
+
+	void EnterState(EBotBrainState NewState, float Now);
+	void EnterRoam(float Now);
+	void EnterEngage(float Now);
+	void EnterChase(const FVector& Goal, float Now);
+	void EnterSearch(const FVector& Center, float Now);
+
+	void UpdateRoam(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	void UpdateEngage(class AShooterCharacter* Pawn, class AShooterAIController* AI, const struct FBotTargetMemory& Target, float Now);
+	void UpdateChase(class AShooterCharacter* Pawn, class AShooterAIController* AI, bool bHaveTarget, const struct FBotTargetMemory& Target, float Now);
+	void UpdateSearch(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+
+	void UpdateWeapon(class AShooterCharacter* Pawn, bool bEngaging, float Now);
+	void UpdateFiring(class AShooterCharacter* Pawn, class AShooterAIController* AI, const FVector& TargetLocation, float Now);
+	void StopFiring(class AShooterCharacter* Pawn);
+	void CheckStuck(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	void OnStuck(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+
+	// Movement helpers
+	bool MoveTo(class AShooterAIController* AI, const FVector& Dest, float Acceptance);
+	bool HasArrived(const class AShooterCharacter* Pawn, const class AShooterAIController* AI, float Radius) const;
+	void StopMoving(class AShooterAIController* AI);
+	bool RandomNavPoint(const FVector& Origin, float Radius, FVector& Out) const;
+	bool ProjectToNav(const FVector& Point, FVector& Out) const;
+	bool PickRoamGoal(class AShooterCharacter* Pawn, FVector& OutGoal, FVector& OutLookDir);
+	void PickStrafeDestination(class AShooterCharacter* Pawn, class AShooterAIController* AI, const FVector& TargetLocation, float Now);
+};

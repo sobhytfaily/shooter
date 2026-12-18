@@ -101,10 +101,10 @@ void ULagCompensationComponent::ShowFramePackage(const FFramePackage& Package, c
 		);
 	}
 }
-FServerSideRewindResult ULagCompensationComponent::ServerSideRewind(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize& HitLocation, float HitTime)
+FServerSideRewindResult ULagCompensationComponent::ServerSideRewind(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize& HitLocation, float HitTime, bool bHeadShotClaim)
 {
 	FFramePackage FrameToCheck = GetFrameToCheck(HitCharacter, HitTime);
-	return ConfirmHit(FrameToCheck, HitCharacter, TraceStart, HitLocation);
+	return ConfirmHit(FrameToCheck, HitCharacter, TraceStart, HitLocation, bHeadShotClaim);
 }
 FServerSideRewindResult ULagCompensationComponent::ProjectileServerSideRewind(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize100& IntialVelocity, float HitTime)
 {
@@ -272,10 +272,15 @@ void ULagCompensationComponent::ProjectileServerScoreRequest_Implementation(ASho
 	AWeapon* FiringWeapon = Credit.Weapon.Get();
 	if (FiringWeapon == nullptr) return;
 
+	// The client's bullet may start up to MaxShotOriginShift off the muzzle, on its aim line (GetShotOrigin), so the
+	// server's own muzzle path can clip cover the real bullet cleared. Rewind along the client's path when it matched
+	// this credit and starts where the shooter's server-side eye can reach; otherwise along the server's own shot.
+	const bool bUseClaimedPath = FVector::Dist(TraceStart, Credit.TraceStart) <= FiringWeapon->MaxShotOriginShift + ClaimedOriginSlack
+		&& Character && !IsOccludedByWorld(Character->GetPawnViewLocation(), TraceStart, Character);
 	FServerSideRewindResult Confirm = ProjectileServerSideRewind(
 		HitCharacter,
-		FVector_NetQuantize(Credit.TraceStart),
-		FVector_NetQuantize100(Credit.InitialVelocity),
+		FVector_NetQuantize(bUseClaimedPath ? FVector(TraceStart) : Credit.TraceStart),
+		FVector_NetQuantize100(bUseClaimedPath ? FVector(IntialVelocity) : Credit.InitialVelocity),
 		HitTime);
 
 	if (Character && HitCharacter && Confirm.bHitConfirmed)
@@ -365,10 +370,10 @@ FFramePackage ULagCompensationComponent::GetFrameToCheck(AShooterCharacter* HitC
 	return FrameToCheck;
 }
 
-void ULagCompensationComponent::ServerScoreRequest_Implementation(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize& HitLocation, float HitTime)
+void ULagCompensationComponent::ServerScoreRequest_Implementation(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize& HitLocation, float HitTime, bool bHeadShotClaim)
 {
 	if (!IsValidHitCharacter(HitCharacter) || !ValidateScoreRequest(TraceStart, HitTime, MaxTraceStartDistance, false, false)) return;
-	FServerSideRewindResult Confirm = ServerSideRewind(HitCharacter, TraceStart, HitLocation, HitTime);
+	FServerSideRewindResult Confirm = ServerSideRewind(HitCharacter, TraceStart, HitLocation, HitTime, bHeadShotClaim);
 
 	if (Character && HitCharacter && Character->GetEqiuppedWeapon() && Confirm.bHitConfirmed)
 	{
@@ -544,7 +549,7 @@ void ULagCompensationComponent::CacheBoxPosition(AShooterCharacter* HitCharacter
 	}
 }
 
-FServerSideRewindResult ULagCompensationComponent::ConfirmHit(const FFramePackage& Package, AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize& HitLocation)
+FServerSideRewindResult ULagCompensationComponent::ConfirmHit(const FFramePackage& Package, AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize& HitLocation, bool bHeadShotClaim)
 {
 	// Empty / too-old frames (or a character without its hit boxes) are misses, never crashes
 	if (HitCharacter == nullptr || Package.Character == nullptr || Package.HitBoxInfo.Num() == 0) return FServerSideRewindResult{ false, false, 0.f };
@@ -621,9 +626,17 @@ FServerSideRewindResult ULagCompensationComponent::ConfirmHit(const FFramePackag
 						DrawDebugBox(GetWorld(), Box->GetComponentLocation(), Box->GetScaledBoxExtent(), FQuat(Box->GetComponentRotation()), FColor::Blue, true, 0, 20.f);
 					}
 				}*/
+				// Shooter saw a headshot and the body hit is right next to the (rewound) head box: count it
+				bool bNearHead = false;
+				if (bHeadShotClaim)
+				{
+					const FVector Local = HeadBox->GetComponentTransform().InverseTransformPositionNoScale(ConfirmHitResult.ImpactPoint);
+					const FVector Ext = HeadBox->GetScaledBoxExtent() + FVector(HeadShotClaimTolerance);
+					bNearHead = FMath::Abs(Local.X) <= Ext.X && FMath::Abs(Local.Y) <= Ext.Y && FMath::Abs(Local.Z) <= Ext.Z;
+				}
 				ResetHitBoxes(HitCharacter, CurrentFrame);
 				EnableCharacterMeshCollision(HitCharacter, ECollisionEnabled::QueryAndPhysics);
-				return FServerSideRewindResult{ true, false, HitDistance };
+				return FServerSideRewindResult{ true, bNearHead, HitDistance };
 			}
 		}
 	}

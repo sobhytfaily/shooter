@@ -15,7 +15,7 @@
 void Ashotgun::ShotgunTraceEndWithScatter(const FVector& HitTarget, TArray<FVector_NetQuantize>& HitTargets, float SpreadDeg)
 {
     // Every pellet gets its own direction inside the current cone (weapon base + movement + bloom)
-    const FVector TraceStart = GetMuzzleLocation();
+    const FVector TraceStart = GetShotOrigin();
     const FVector Dir = (HitTarget - TraceStart).GetSafeNormal();
     for (uint32 i = 0; i < numberOfPellets; i++)
     {
@@ -35,7 +35,7 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
 
     {
         const FTransform SocketTransform = MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh());
-        const FVector Start = SocketTransform.GetLocation();
+        const FVector Start = GetShotOrigin();
         TMap<AShooterCharacter*, uint32> HitMap; //Maps hit character to number of hits
         TMap<AShooterCharacter*, uint32> HeadShotHitMap; //Maps hit character to number of headshots
         TMap<AShooterCharacter*, float> DistanceMap; //Maps hit character to average distance (for falloff)

@@ -34,6 +34,12 @@ void APickUp::Destroyed()
 	}
 }
 
+void APickUp::BotTouch(AActor* Toucher)
+{
+	if (!HasAuthority() || bConsumed || IsActorBeingDestroyed() || Toucher == nullptr) return;
+	OnSphereOverlap(OverlapSphere, Toucher, nullptr, 0, false, FHitResult());
+}
+
 void APickUp::BeginPlay()
 {
 	Super::BeginPlay();

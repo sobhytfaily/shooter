@@ -40,6 +40,11 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		speed = Velocity.Size();
 		IsInAir = ShooterCharacter->GetCharacterMovement()->IsFalling();
 		isAccerlating = ShooterCharacter->GetCharacterMovement()->GetCurrentAcceleration().Size() > 0.f ? true : false;
+		// Bots: AI movement can report no acceleration while moving; never leave them in the idle pose while gliding
+		if (!isAccerlating && speed > 20.f && !ShooterCharacter->IsPlayerControlled())
+		{
+			isAccerlating = true;
+		}
 		bWeaponEquipped = ShooterCharacter->IsWeaponEquipped();
 		EquippedWeapon = ShooterCharacter->GetEqiuppedWeapon();
 		bIsCrouched = ShooterCharacter->bIsCrouched;

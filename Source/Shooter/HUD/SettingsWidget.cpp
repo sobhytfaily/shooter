@@ -2,6 +2,7 @@
 #include "ShooterUITheme.h"
 #include "UpscalingSettings.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -143,6 +144,168 @@ void USettingsSelectorRow::NativeOnMouseLeave(const FPointerEvent& Event)
 {
 	Super::NativeOnMouseLeave(Event);
 	if (Background) Background->SetBrush(FShooterUITheme::MakePanelBrush(FLinearColor::Transparent, 0.f));
+}
+
+// ============================================================ Dropdown row
+
+void USettingsDropdownItem::Setup(USettingsDropdownRow* InOwner, int32 InIndex, const FString& Text, const FSlateFontInfo& Font, bool bSelected)
+{
+	Owner = InOwner; Index = InIndex; bIsSelected = bSelected;
+	if (!WidgetTree) return;
+	Background = WidgetTree->ConstructWidget<UBorder>();
+	Background->SetBrush(FShooterUITheme::MakePanelBrush(bSelected ? FShooterUITheme::AccentSoft : FLinearColor::Transparent, 0.f));
+	Background->SetPadding(FMargin(12.f, 4.f));
+	WidgetTree->RootWidget = Background;
+	UTextBlock* T = WidgetTree->ConstructWidget<UTextBlock>();
+	T->SetText(FText::FromString(Text));
+	T->SetFont(Font);
+	T->SetColorAndOpacity(FSlateColor(bSelected ? FShooterUITheme::Accent : FShooterUITheme::Text));
+	T->SetJustification(ETextJustify::Center);
+	Background->SetContent(T);
+}
+
+FReply USettingsDropdownItem::NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	if (Event.GetEffectingButton() == EKeys::LeftMouseButton && Owner.IsValid())
+	{
+		Owner->Select(Index);
+		return FReply::Handled();
+	}
+	return Super::NativeOnMouseButtonDown(Geometry, Event);
+}
+
+void USettingsDropdownItem::NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	Super::NativeOnMouseEnter(Geometry, Event);
+	if (Background) Background->SetBrush(FShooterUITheme::MakeButtonStyle(false).Normal);
+}
+
+void USettingsDropdownItem::NativeOnMouseLeave(const FPointerEvent& Event)
+{
+	Super::NativeOnMouseLeave(Event);
+	if (Background) Background->SetBrush(FShooterUITheme::MakePanelBrush(bIsSelected ? FShooterUITheme::AccentSoft : FLinearColor::Transparent, 0.f));
+}
+
+void USettingsDropdownRow::Setup(const FString& Label, const TArray<FString>& InOptions, int32 InIndex, TFunction<void(int32)> InOnChanged,
+	const FSlateFontInfo& LabelFont, const FSlateFontInfo& ValueFont)
+{
+	Options = InOptions;
+	Index = FMath::Clamp(InIndex, 0, FMath::Max(0, Options.Num() - 1));
+	OnChanged = MoveTemp(InOnChanged);
+	ItemFont = LabelFont;
+	if (!WidgetTree) return;
+
+	UVerticalBox* Root = WidgetTree->ConstructWidget<UVerticalBox>();
+	WidgetTree->RootWidget = Root;
+
+	Header = WidgetTree->ConstructWidget<UBorder>();
+	Header->SetBrush(FShooterUITheme::MakePanelBrush(FLinearColor::Transparent, 0.f));
+	Header->SetPadding(FMargin(14.f, 5.f, 6.f, 5.f));
+	Root->AddChildToVerticalBox(Header);
+
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+	Header->SetContent(Row);
+	UTextBlock* LabelText = WidgetTree->ConstructWidget<UTextBlock>();
+	LabelText->SetText(FText::FromString(Label));
+	LabelText->SetFont(LabelFont);
+	LabelText->SetColorAndOpacity(FSlateColor(SettingsUI::Label));
+	UHorizontalBoxSlot* LS = Row->AddChildToHorizontalBox(LabelText);
+	LS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	LS->SetVerticalAlignment(VAlign_Center);
+
+	// Value box, same width as a selector row's "<  VALUE  >"
+	USizeBox* ValueSize = WidgetTree->ConstructWidget<USizeBox>();
+	ValueSize->SetWidthOverride(290.f);
+	UBorder* ValueFrame = WidgetTree->ConstructWidget<UBorder>();
+	ValueFrame->SetBrush(FShooterUITheme::MakePanelBrush(FShooterUITheme::Glass, 2.f, 1.f, FShooterUITheme::GlassLight));
+	ValueFrame->SetPadding(FMargin(12.f, 3.f));
+	ValueSize->AddChild(ValueFrame);
+	UHorizontalBox* ValueRow = WidgetTree->ConstructWidget<UHorizontalBox>();
+	ValueFrame->SetContent(ValueRow);
+	ValueText = WidgetTree->ConstructWidget<UTextBlock>();
+	ValueText->SetFont(ValueFont);
+	ValueText->SetColorAndOpacity(FSlateColor(FShooterUITheme::Text));
+	ValueText->SetJustification(ETextJustify::Center);
+	UHorizontalBoxSlot* VS = ValueRow->AddChildToHorizontalBox(ValueText);
+	VS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	VS->SetVerticalAlignment(VAlign_Center);
+	UTextBlock* Caret = WidgetTree->ConstructWidget<UTextBlock>();
+	Caret->SetText(FText::FromString(TEXT("v")));
+	Caret->SetFont(ValueFont);
+	Caret->SetColorAndOpacity(FSlateColor(FShooterUITheme::Accent));
+	ValueRow->AddChildToHorizontalBox(Caret)->SetVerticalAlignment(VAlign_Center);
+	Row->AddChildToHorizontalBox(ValueSize)->SetVerticalAlignment(VAlign_Center);
+
+	// Inline list, right-aligned under the value box
+	ListPanel = WidgetTree->ConstructWidget<UBorder>();
+	ListPanel->SetBrush(FShooterUITheme::MakePanelBrush(FShooterUITheme::Glass, 2.f, 1.f, FShooterUITheme::AccentSoft));
+	ListPanel->SetPadding(FMargin(2.f));
+	ListPanel->SetVisibility(ESlateVisibility::Collapsed);
+	USizeBox* ListSize = WidgetTree->ConstructWidget<USizeBox>();
+	ListSize->SetWidthOverride(290.f);
+	ListSize->SetMaxDesiredHeight(260.f);
+	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
+	ListBox = WidgetTree->ConstructWidget<UVerticalBox>();
+	Scroll->AddChild(ListBox);
+	ListSize->AddChild(Scroll);
+	ListPanel->SetContent(ListSize);
+	UVerticalBoxSlot* LPS = Root->AddChildToVerticalBox(ListPanel);
+	LPS->SetHorizontalAlignment(HAlign_Right);
+	LPS->SetPadding(FMargin(0.f, 0.f, 6.f, 4.f));
+
+	if (Options.IsValidIndex(Index)) ValueText->SetText(FText::FromString(Options[Index]));
+}
+
+void USettingsDropdownRow::RebuildList()
+{
+	if (!ListBox) return;
+	ListBox->ClearChildren();
+	for (int32 i = 0; i < Options.Num(); ++i)
+	{
+		USettingsDropdownItem* Item = CreateWidget<USettingsDropdownItem>(this, USettingsDropdownItem::StaticClass());
+		if (!Item) continue;
+		Item->Setup(this, i, Options[i], ItemFont, i == Index);
+		ListBox->AddChildToVerticalBox(Item);
+	}
+}
+
+void USettingsDropdownRow::SetOpen(bool bOpen)
+{
+	bListOpen = bOpen;
+	if (bOpen) RebuildList();
+	if (ListPanel) ListPanel->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+}
+
+void USettingsDropdownRow::Select(int32 NewIndex)
+{
+	SetOpen(false);
+	if (!Options.IsValidIndex(NewIndex)) return;
+	const bool bChanged = NewIndex != Index;
+	Index = NewIndex;
+	if (ValueText) ValueText->SetText(FText::FromString(Options[Index]));
+	if (bChanged && OnChanged) OnChanged(Index);
+}
+
+FReply USettingsDropdownRow::NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	if (Event.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		SetOpen(!bListOpen);
+		return FReply::Handled();
+	}
+	return Super::NativeOnMouseButtonDown(Geometry, Event);
+}
+
+void USettingsDropdownRow::NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	Super::NativeOnMouseEnter(Geometry, Event);
+	if (Header) Header->SetBrush(FShooterUITheme::MakeButtonStyle(false).Normal);
+}
+
+void USettingsDropdownRow::NativeOnMouseLeave(const FPointerEvent& Event)
+{
+	Super::NativeOnMouseLeave(Event);
+	if (Header) Header->SetBrush(FShooterUITheme::MakePanelBrush(FLinearColor::Transparent, 0.f));
 }
 
 // ============================================================ Settings screen
@@ -289,6 +452,15 @@ USettingsSelectorRow* USettingsWidget::AddSelectorRow(UVerticalBox* BodyBox, con
 	return Row;
 }
 
+USettingsDropdownRow* USettingsWidget::AddDropdownRow(UVerticalBox* BodyBox, const FString& Label, const TArray<FString>& Options, int32 Index, TFunction<void(int32)> OnChanged)
+{
+	USettingsDropdownRow* Row = CreateWidget<USettingsDropdownRow>(this, USettingsDropdownRow::StaticClass());
+	if (!Row) return nullptr;
+	Row->Setup(Label, Options, Index, MoveTemp(OnChanged), Body(15), Body(16, true));
+	BodyBox->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 1.f));
+	return Row;
+}
+
 void USettingsWidget::BuildSettings(UVerticalBox* BodyBox)
 {
 	UGameUserSettings* S = SettingsUI::GUS();
@@ -313,7 +485,7 @@ void USettingsWidget::BuildSettings(UVerticalBox* BodyBox)
 		Resolutions.Sort([](const FIntPoint& A, const FIntPoint& B) { return A.X != B.X ? A.X < B.X : A.Y < B.Y; });
 		TArray<FString> Names;
 		for (const FIntPoint& R : Resolutions) Names.Add(FString::Printf(TEXT("%d x %d"), R.X, R.Y));
-		AddSelectorRow(BodyBox, TEXT("Resolution"), Names, Resolutions.IndexOfByKey(CurrentRes),
+		AddDropdownRow(BodyBox, TEXT("Resolution"), Names, Resolutions.IndexOfByKey(CurrentRes),
 			[Resolutions](int32 I) { if (UGameUserSettings* G = SettingsUI::GUS()) { G->SetScreenResolution(Resolutions[I]); SettingsUI::ApplyAndSave(true); } });
 	}
 	AddSelectorRow(BodyBox, TEXT("V-Sync"), SettingsUI::OffOn, S->IsVSyncEnabled() ? 1 : 0,
@@ -381,49 +553,68 @@ void USettingsWidget::BuildSettings(UVerticalBox* BodyBox)
 	}
 
 	// ---------------- MOUSE
-	AddSection(BodyBox, TEXT("MOUSE"));
+	AddSection(BodyBox, TEXT("MOUSE & VIEW"));
 	{
-		UBorder* RowBg = WidgetTree->ConstructWidget<UBorder>();
-		RowBg->SetBrush(FShooterUITheme::MakePanelBrush(FLinearColor::Transparent, 0.f));
-		RowBg->SetPadding(FMargin(14.f, 8.f, 6.f, 8.f));
-		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
-		RowBg->SetContent(Row);
-		UHorizontalBoxSlot* LS = Row->AddChildToHorizontalBox(MakeText(TEXT("Sensitivity"), Body(15), SettingsUI::Label));
-		LS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		LS->SetVerticalAlignment(VAlign_Center);
-
 		float Sensitivity = 1.f;
 		if (GConfig) GConfig->GetFloat(TEXT("Shooter.Settings"), TEXT("MouseSensitivity"), Sensitivity, GGameUserSettingsIni);
-		SensitivitySlider = WidgetTree->ConstructWidget<USlider>();
-		SensitivitySlider->SetValue(FMath::GetMappedRangeValueClamped(FVector2D(0.1f, 3.f), FVector2D(0.f, 1.f), Sensitivity));
-		SensitivitySlider->SetStepSize(0.01f);
-		{
-			FSliderStyle Style = SensitivitySlider->GetWidgetStyle();
-			FSlateBrush Bar = FShooterUITheme::MakePanelBrush(FLinearColor(1.f, 1.f, 1.f, 0.18f), 1.f);
-			Bar.ImageSize = FVector2D(4.f, 3.f);
-			Style.SetNormalBarImage(Bar);
-			Style.SetHoveredBarImage(Bar);
-			FSlateBrush Thumb = FShooterUITheme::MakePanelBrush(FShooterUITheme::Accent, 1.f);
-			Thumb.ImageSize = FVector2D(8.f, 20.f);
-			Style.SetNormalThumbImage(Thumb);
-			Style.SetHoveredThumbImage(Thumb);
-			SensitivitySlider->SetWidgetStyle(Style);
-		}
+		UTextBlock* Value = nullptr;
+		SensitivitySlider = AddSliderRow(BodyBox, TEXT("Sensitivity"),
+			FMath::GetMappedRangeValueClamped(FVector2D(0.1f, 3.f), FVector2D(0.f, 1.f), Sensitivity), FString::Printf(TEXT("%.2f"), Sensitivity), Value);
+		SensitivityValue = Value;
 		SensitivitySlider->OnValueChanged.AddDynamic(this, &USettingsWidget::OnSensitivityChanged);
 		SensitivitySlider->OnMouseCaptureEnd.AddDynamic(this, &USettingsWidget::OnSensitivityCaptureEnd);
-		USizeBox* SliderBox = WidgetTree->ConstructWidget<USizeBox>();
-		SliderBox->SetWidthOverride(230.f);
-		SliderBox->AddChild(SensitivitySlider);
-		Row->AddChildToHorizontalBox(SliderBox)->SetVerticalAlignment(VAlign_Center);
-
-		USizeBox* ValueBox = WidgetTree->ConstructWidget<USizeBox>();
-		ValueBox->SetWidthOverride(70.f);
-		SensitivityValue = MakeText(FString::Printf(TEXT("%.2f"), Sensitivity), Body(16, true), FShooterUITheme::Accent);
-		SensitivityValue->SetJustification(ETextJustify::Right);
-		ValueBox->AddChild(SensitivityValue);
-		Row->AddChildToHorizontalBox(ValueBox)->SetVerticalAlignment(VAlign_Center);
-		BodyBox->AddChildToVerticalBox(RowBg);
 	}
+	{
+		const float Fov = UCombatComponent::GetSavedFov();
+		UTextBlock* Value = nullptr;
+		FovSlider = AddSliderRow(BodyBox, TEXT("Field of View"),
+			FMath::GetMappedRangeValueClamped(FVector2D(80.f, 120.f), FVector2D(0.f, 1.f), Fov), FString::Printf(TEXT("%d"), FMath::RoundToInt(Fov)), Value);
+		FovValue = Value;
+		FovSlider->SetStepSize(1.f / 40.f);
+		FovSlider->OnValueChanged.AddDynamic(this, &USettingsWidget::OnFovChanged);
+		FovSlider->OnMouseCaptureEnd.AddDynamic(this, &USettingsWidget::OnSensitivityCaptureEnd);
+	}
+}
+
+USlider* USettingsWidget::AddSliderRow(UVerticalBox* Box, const FString& Label, float Normalized, const FString& ValueText, UTextBlock*& OutValue)
+{
+	UBorder* RowBg = WidgetTree->ConstructWidget<UBorder>();
+	RowBg->SetBrush(FShooterUITheme::MakePanelBrush(FLinearColor::Transparent, 0.f));
+	RowBg->SetPadding(FMargin(14.f, 8.f, 6.f, 8.f));
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+	RowBg->SetContent(Row);
+	UHorizontalBoxSlot* LS = Row->AddChildToHorizontalBox(MakeText(Label, Body(15), SettingsUI::Label));
+	LS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	LS->SetVerticalAlignment(VAlign_Center);
+
+	USlider* Slider = WidgetTree->ConstructWidget<USlider>();
+	Slider->SetValue(Normalized);
+	Slider->SetStepSize(0.01f);
+	{
+		FSliderStyle Style = Slider->GetWidgetStyle();
+		FSlateBrush Bar = FShooterUITheme::MakePanelBrush(FLinearColor(1.f, 1.f, 1.f, 0.18f), 1.f);
+		Bar.ImageSize = FVector2D(4.f, 3.f);
+		Style.SetNormalBarImage(Bar);
+		Style.SetHoveredBarImage(Bar);
+		FSlateBrush Thumb = FShooterUITheme::MakePanelBrush(FShooterUITheme::Accent, 1.f);
+		Thumb.ImageSize = FVector2D(8.f, 20.f);
+		Style.SetNormalThumbImage(Thumb);
+		Style.SetHoveredThumbImage(Thumb);
+		Slider->SetWidgetStyle(Style);
+	}
+	USizeBox* SliderBox = WidgetTree->ConstructWidget<USizeBox>();
+	SliderBox->SetWidthOverride(230.f);
+	SliderBox->AddChild(Slider);
+	Row->AddChildToHorizontalBox(SliderBox)->SetVerticalAlignment(VAlign_Center);
+
+	USizeBox* ValueBox = WidgetTree->ConstructWidget<USizeBox>();
+	ValueBox->SetWidthOverride(70.f);
+	OutValue = MakeText(ValueText, Body(16, true), FShooterUITheme::Accent);
+	OutValue->SetJustification(ETextJustify::Right);
+	ValueBox->AddChild(OutValue);
+	Row->AddChildToHorizontalBox(ValueBox)->SetVerticalAlignment(VAlign_Center);
+	Box->AddChildToVerticalBox(RowBg);
+	return Slider;
 }
 
 void USettingsWidget::RefreshScalabilityRows()
@@ -446,6 +637,20 @@ void USettingsWidget::OnSensitivityChanged(float Value)
 	if (APlayerController* PC = GetOwningPlayer())
 	{
 		if (AShooterCharacter* Char = Cast<AShooterCharacter>(PC->GetPawn())) Char->RefreshMouseSensitivity();
+	}
+}
+
+void USettingsWidget::OnFovChanged(float Value)
+{
+	const float Fov = FMath::RoundToFloat(FMath::Lerp(80.f, 120.f, Value));
+	if (FovValue) FovValue->SetText(FText::FromString(FString::Printf(TEXT("%d"), FMath::RoundToInt(Fov))));
+	if (GConfig) GConfig->SetFloat(TEXT("Shooter.Settings"), TEXT("FieldOfView"), Fov, GGameUserSettingsIni);
+	if (APlayerController* PC = GetOwningPlayer())
+	{
+		if (AShooterCharacter* Char = Cast<AShooterCharacter>(PC->GetPawn()))
+		{
+			if (UCombatComponent* Combat = Char->GetCombatComponent()) Combat->RefreshFovSetting();
+		}
 	}
 }
 
@@ -527,6 +732,16 @@ void USettingsWidget::AddExistingFooterButton(UButton* Button, const FString& La
 	if (!Button) return;
 	Button->RemoveFromParent();
 	StyleFooterButton(Button, Label, bPrimary);
+}
+
+void USettingsWidget::AddFooterSpacer()
+{
+	if (!Footer || !WidgetTree) return;
+	USpacer* Gap = WidgetTree->ConstructWidget<USpacer>();
+	if (UHorizontalBoxSlot* GapSlot = Footer->AddChildToHorizontalBox(Gap))
+	{
+		GapSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	}
 }
 
 void USettingsWidget::OnBackClicked()

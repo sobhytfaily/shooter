@@ -22,6 +22,8 @@ public:
 	void SetHudHealth(float Health, float MaxHealth);
 	void SetHudDamageOverlay(float Health, float MaxHealth);  // New function for damage overlay only
 	virtual void OnPossess(APawn* InPawn) override;
+	// The host sends clients back to the menu when it quits: start host migration on the way out
+	virtual void ClientReturnToMainMenuWithTextReason_Implementation(const FText& ReturnReason) override;
 	void SetHudDeaths(int32 Deaths);
 	void SetHudScore(float Score);
 	void SetHudWeaponAmmo(int32 Ammo);
@@ -78,6 +80,11 @@ protected:
 
 	UFUNCTION(Client, Reliable)
 		void ClientElimAnnoucement(AShooterPlayerState* Attacker, AShooterPlayerState* Victim);
+public:
+	// "X joined / left the match" line in the kill feed
+	UFUNCTION(Client, Reliable)
+		void ClientFeedMessage(const FString& Message);
+protected:
 
 	UFUNCTION(Client, Reliable)
 	void ClientShowCooldownAnnouncement(const FString& AnnouncementText, const FString& InfoText);

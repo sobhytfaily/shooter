@@ -124,6 +124,13 @@ public:
 	static FVector RandomDirInCone(const FVector& Dir, float HalfAngleDeg);
 	FVector GetMuzzleLocation() const;
 
+	// Where shots start. For the local player this is the muzzle pulled up to MaxShotOriginShift toward the
+	// camera's aim line (if nothing is in the way), so bullets follow the crosshair instead of clipping cover
+	// the crosshair can see past. Everyone else (server copies, other players) uses the muzzle.
+	FVector GetShotOrigin() const;
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter")
+	float MaxShotOriginShift = 45.f;
+
 private:
 	struct FBloomTuning { float PerShot; float Max; float Recovery; float Delay; };
 	FBloomTuning GetBloomTuning() const;
@@ -260,6 +267,10 @@ public:
 	Enable or disable Custom Depth
 	*/
 	void EnableCustomDepth(bool bEnable);
+	// Owner-no-see for the gun and every attachment mesh (scope, silencer...) added in the Blueprint
+	void SetWeaponOwnerNoSee(bool bNoSee);
+	// Attachment meshes added in the Blueprint (everything rendered besides WeaponMesh)
+	void GetAttachmentMeshes(TArray<UMeshComponent*>& Out) const;
 	void SetWeaponState(EWeaponState State);
 	void AddAmmo(int32 AmmoToAdd);
 	// Server: send the owning client the authoritative ammo (reconciles a rejected predicted shot)

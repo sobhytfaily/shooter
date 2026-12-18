@@ -23,6 +23,9 @@ public:
 	 float CrosshairSpreadDeg = 0.f;   // shot cone half-angle; the HUD converts it to pixels with the camera FOV
 	 float CrosshairKickPx = 0.f;
 	 FLinearColor CrosshairColor;
+	 // The shot from the gun would hit something before the crosshair target: where it lands (world space)
+	 bool bShotBlocked = false;
+	 FVector BlockedLocation = FVector::ZeroVector;
 };
 /**
  * 
@@ -51,6 +54,8 @@ public:
 	void AddAnnouncement();
 
 	void AddElimAnnouncement(FString AttackerName, FString VictimName, bool bLocalKill = false);
+	// Plain line in the kill feed ("X joined the match")
+	void AddFeedMessage(const FString& Message);
 protected:
 	virtual void BeginPlay() override;
 
@@ -69,7 +74,7 @@ private:
 	TSubclassOf<class UElimAnnouncement> ElimAnnoucementClass;
 
 	UPROPERTY(EditAnywhere)
-		float ElimAnnouncementTime = 2.5f;
+		float ElimAnnouncementTime = 4.f;
 
 
 	UFUNCTION()

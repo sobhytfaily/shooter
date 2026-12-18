@@ -56,6 +56,19 @@ public:
 
 	int32 DesiredNumPublicConnections{};
 	FString DesiredMatchType{};
+
+	// ---------------- Host migration
+	// While a client is in a match, the subsystem keeps a snapshot of the session (mode, size) and of the other
+	// players. If the host leaves, the first remaining player (same sorted order on every client) hosts a new
+	// lobby and everyone else finds that player's lobby and joins it.
+	void BeginHostMigration();          // host left on purpose (called by the game when it is sent back to the menu)
+	bool IsMigrationPending() const { return bMigrationPending; }
+	bool IsLocalPlayerNewHost() const { return bMigrationPending && !LocalIdString.IsEmpty() && LocalIdString == NewHostId; }
+	const FString& GetMigrationHostId() const { return NewHostId; }
+	const FString& GetMigrationHostName() const { return NewHostName; }
+	const FString& GetMigrationMatchType() const { return SnapshotMatchType; }
+	int32 GetMigrationNumConnections() const { return SnapshotNumConnections; }
+	void ClearMigration();
 protected:
 
 	//
@@ -102,6 +115,21 @@ private:
 
 	// Resolves the first local player's net id; false (and no side effects) if the world/player/id isn't ready (BUG-070)
 	bool GetLocalPlayerNetId(FUniqueNetIdRepl& OutNetId) const;
+
+	// Host migration state
+	bool TickMatchSnapshot(float DeltaTime);
+	void HandleNetworkFailure(UWorld* World, class UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString);
+	FTSTicker::FDelegateHandle SnapshotTickerHandle;
+	FDelegateHandle NetworkFailureHandle;
+	double LastSnapshotTime = -1000.0;
+	FString SnapshotMatchType;
+	int32 SnapshotNumConnections = 4;
+	TArray<FString> SnapshotSuccessors;     // remaining players' ids (host excluded), sorted
+	TMap<FString, FString> SnapshotNames;   // id -> display name
+	FString LocalIdString;
+	bool bMigrationPending = false;
+	FString NewHostId;
+	FString NewHostName;
 
 
 };

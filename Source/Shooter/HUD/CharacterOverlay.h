@@ -63,6 +63,9 @@ public:
 	UPROPERTY(meta = (BindWidget))
 		 UImage* DamageIndicator;
 private:
+	// Code-drawn magazine / weapon / grenades / kills-deaths layer (replaces the old readouts above)
+	UPROPERTY(Transient)
+	TObjectPtr<class UMatchHudWidget> MatchHud;
 
 protected:
 	virtual void NativeConstruct() override;

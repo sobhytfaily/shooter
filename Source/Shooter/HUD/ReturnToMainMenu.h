@@ -124,6 +124,8 @@ protected:
 	// The bound buttons/slider/texts are moved into it, so all existing logic keeps working.
 	void BuildLayout();
 	UFUNCTION() void OnResumeClicked();
+	UFUNCTION() void OnRespawnClicked();
+	UPROPERTY() TObjectPtr<UButton> RespawnButton;
 	UPROPERTY() TObjectPtr<UButton> ResumeButton;
 	bool bLayoutBuilt = false;
 };

@@ -32,6 +32,7 @@
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "OverheadWidget.h"
 #include "Misc/ScopeExit.h"
+#include "Perception/AISense_Hearing.h"
 
 AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer.SetDefaultSubobjectClass<UShooterMovementComponent>(ACharacter::CharacterMovementComponentName))
@@ -84,6 +85,10 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 	GetCharacterMovement()->RotationRate = FRotator(0.f, 0.f, 850.f);
 	GetCharacterMovement()->bUseControllerDesiredRotation = false;
 	GetCharacterMovement()->NavAgentProps.bCanCrouch = true;
+	// Glide over small seams / misaligned meshes instead of catching on them
+	GetCharacterMovement()->bUseFlatBaseForFloorChecks = true;
+	GetCharacterMovement()->MaxStepHeight = 50.f;
+	GetCharacterMovement()->PerchRadiusThreshold = 8.f;
 
 	// Network smoothing settings to prevent jitter
 	GetCharacterMovement()->NetworkSmoothingMode = ENetworkSmoothingMode::Linear;
@@ -194,6 +199,8 @@ void AShooterCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(AShooterCharacter, Health);
 	DOREPLIFETIME(AShooterCharacter, bDisableGameplay);
 	DOREPLIFETIME_CONDITION(AShooterCharacter, bIsSprinting, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(AShooterCharacter, bSlideFx, COND_SkipOwner);
+	DOREPLIFETIME(AShooterCharacter, bLastDamageEnvironmental);
 }
 void AShooterCharacter::PostInitializeComponents()
 {
@@ -227,9 +234,16 @@ void AShooterCharacter::OnRep_ReplicatedMovement()
 void AShooterCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	SpawnedAtTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
 
 	// One-time read (not gated on IsLocallyControlled: the controller may not be possessed yet on clients)
 	RefreshMouseSensitivity();
+	// The server's hit boxes ride the mesh bones. A listen server only refreshes bones for characters on the host's
+	// screen, so boxes of off-screen players were left in an old pose and headshots failed to confirm.
+	if (HasAuthority() && GetMesh())
+	{
+		GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	}
 	// Invalidate change-driven visibility cache (PERF-002)
 	LastCameraVisibilityMode = 255;
 	bExtraSkelCompsCached = false;
@@ -353,6 +367,14 @@ void AShooterCharacter::Tick(float DeltaTime)
 	// Handle sprint
 	UpdateSprint();
 	UpdateSprintFootsteps(DeltaTime);
+	ValidateLadderState(DeltaTime);
+	CheckMovementSanity(DeltaTime);
+	TryStepOverSmallLip(DeltaTime);
+	if (HasAuthority())
+	{
+		const bool bNowSliding = IsSliding();
+		if (bSlideFx != bNowSliding) bSlideFx = bNowSliding;
+	}
 
 	RotateInPlace(DeltaTime);
 	DeltaTimeFov = DeltaTime;
@@ -552,6 +574,18 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 	PlayerInputComponent->BindAction("ChangeFOV", IE_Pressed, this, &AShooterCharacter::ChangeFOV);
 	PlayerInputComponent->BindAction("SwapToPrimary", IE_Pressed, this, &AShooterCharacter::SwapToPrimaryWeapon);
 	PlayerInputComponent->BindAction("SwapToSecondary", IE_Pressed, this, &AShooterCharacter::SwapToSecondaryWeapon);
+	// Mouse wheel cycles weapons (added at runtime so saved custom keybinds get it too)
+	if (UInputSettings* InputSettings = UInputSettings::GetInputSettings())
+	{
+		TArray<FInputActionKeyMapping> Existing;
+		InputSettings->GetActionMappingByName(FName("NextWeapon"), Existing);
+		if (Existing.Num() == 0)
+		{
+			InputSettings->AddActionMapping(FInputActionKeyMapping(FName("NextWeapon"), EKeys::MouseScrollUp), false);
+			InputSettings->AddActionMapping(FInputActionKeyMapping(FName("NextWeapon"), EKeys::MouseScrollDown), true);
+		}
+	}
+	PlayerInputComponent->BindAction("NextWeapon", IE_Pressed, this, &AShooterCharacter::WheelSwapWeapon);
 
 	// Smoke Grenade - hold to aim, release to throw
 	PlayerInputComponent->BindAction("SmokeGernade", IE_Pressed, this, &AShooterCharacter::SmokeGernadeButtonPressed);
@@ -892,6 +926,8 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 	// Debug: Log damage received
 	UE_LOG(LogTemp, Verbose, TEXT("RecieveDamage called: Damage=%f, Health Before=%f"), Damage, Health);
 
+	const bool bEnvironmental = DamageCauser == this && InstigatorController == nullptr;   // fall damage
+	bLastDamageEnvironmental = bEnvironmental;
 	Damage = GameMode->CalculateDamage(InstigatorController, Controller ,Damage);
 
 	// Debug: Log calculated damage
@@ -912,7 +948,7 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 
 	UpdateHudHealth();
 	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
-	if (AnimInstance && !AnimInstance->IsAnyMontagePlaying())
+	if (AnimInstance && !AnimInstance->IsAnyMontagePlaying() && !bEnvironmental)
 	{
 		PlayHitReactMontage();
 	}
@@ -932,7 +968,10 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 			// Pass the generic controllers so kills by or on bots (AI controllers) still score
 			GameMode->PlayerEliminated(this, Controller, InstigatorController);
 	}
-	ServerShowDamageIndicator(DamagedActor, DamageCauser);
+	if (!bEnvironmental)
+	{
+		ServerShowDamageIndicator(DamagedActor, DamageCauser);
+	}
 }
 
 void AShooterCharacter::Landed(const FHitResult& Hit)
@@ -968,6 +1007,12 @@ void AShooterCharacter::Landed(const FHitResult& Hit)
 
 void AShooterCharacter::Jump()
 {
+	if (const UCharacterMovementComponent* M = GetCharacterMovement())
+	{
+		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s Jump pressed onLadder=%d mode=%d grav=%.2f jumpZ=%.0f vel=%s loc=%s"), *GetName(),
+			bIsOnLadder ? 1 : 0, (int32)M->MovementMode.GetValue(), M->GravityScale, M->JumpZVelocity,
+			*M->Velocity.ToCompactString(), *GetActorLocation().ToCompactString());
+	}
 	if (Combat && Combat->bHoldingTheFlag)
 	{
 		return;
@@ -984,6 +1029,15 @@ void AShooterCharacter::Jump()
 	{
 		Super::Jump();
 	}
+}
+bool AShooterCharacter::CanJumpInternal_Implementation() const
+{
+	if (bIsOnLadder)
+	{
+		const UCharacterMovementComponent* Movement = GetCharacterMovement();
+		return !bIsCrouched && !bDisableGameplay && Movement && Movement->IsJumpAllowed() && !(Combat && Combat->bHoldingTheFlag);
+	}
+	return Super::CanJumpInternal_Implementation();
 }
 void AShooterCharacter::PollInit()
 {
@@ -1088,11 +1142,11 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 
 		if (Combat && Combat->EquippedWeapon && Combat->EquippedWeapon->GetWeaponMesh())
 		{
-			Combat->EquippedWeapon->GetWeaponMesh()->bOwnerNoSee = bScopedSniper;
+			Combat->EquippedWeapon->SetWeaponOwnerNoSee(bScopedSniper);
 		}
 		if (Combat && Combat->SecondaryWeapon && Combat->SecondaryWeapon->GetWeaponMesh())
 		{
-			Combat->SecondaryWeapon->GetWeaponMesh()->bOwnerNoSee = true; // Hide secondary in FPS
+			Combat->SecondaryWeapon->SetWeaponOwnerNoSee(true); // Hide secondary in FPS
 		}
 
 		// Hide the character mesh (arms, body) from the owner while scoped.
@@ -1150,11 +1204,11 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 		GetMesh()->SetVisibility(false);
 		if (Combat && Combat->EquippedWeapon && Combat->EquippedWeapon->GetWeaponMesh())
 		{
-			Combat->EquippedWeapon->GetWeaponMesh()->bOwnerNoSee = true;
+			Combat->EquippedWeapon->SetWeaponOwnerNoSee(true);
 		}
 		if (Combat && Combat->SecondaryWeapon && Combat->SecondaryWeapon->GetWeaponMesh())
 		{
-			Combat->SecondaryWeapon->GetWeaponMesh()->bOwnerNoSee = true;
+			Combat->SecondaryWeapon->SetWeaponOwnerNoSee(true);
 		}
 		if (MaskMesh)
 		{
@@ -1166,7 +1220,7 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 		GetMesh()->SetVisibility(true);
 		if (Combat && Combat->EquippedWeapon && Combat->EquippedWeapon->GetWeaponMesh())
 		{
-			Combat->EquippedWeapon->GetWeaponMesh()->bOwnerNoSee = false;
+			Combat->EquippedWeapon->SetWeaponOwnerNoSee(false);
 		}
 		if (MaskMesh)
 		{
@@ -1174,7 +1228,7 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 		}
 		if (Combat && Combat->SecondaryWeapon && Combat->SecondaryWeapon->GetWeaponMesh())
 		{
-			Combat->SecondaryWeapon->GetWeaponMesh()->bOwnerNoSee = false;
+			Combat->SecondaryWeapon->SetWeaponOwnerNoSee(false);
 		}
 	}
 }
@@ -1184,7 +1238,7 @@ void AShooterCharacter::OnRep_Health(float LastHealth)
 	GetHitTarget();
 
 	// Only play hit animation if health DECREASED (taking damage), not if it increased (healing)
-	if (Health < LastHealth)
+	if (Health < LastHealth && !bLastDamageEnvironmental)
 	{
 		UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
 		if (AnimInstance && !AnimInstance->IsAnyMontagePlaying())
@@ -1379,6 +1433,12 @@ void AShooterCharacter::PlayReloadMontage()
 {
 	if (Combat == nullptr || Combat->EquippedWeapon == nullptr) return;
 
+	// Bot hearing (T-0021): reloading is only audible very close by
+	if (HasAuthority())
+	{
+		UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 0.2f, this, 0.f, FName("Reload"));
+	}
+
 	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
 	if (AnimInstance)
 	{
@@ -1502,7 +1562,7 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
 		Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle); // weapon is nulled on the server by DropOrDestroyWeapons
 	if (bHideSniperScope)
 	{
-		ShowSnipeScopeWidget(false);
+		SetSniperScopeVisible(false);
 	}
 	if (MaskMesh)
 	{
@@ -1571,6 +1631,20 @@ void AShooterCharacter::ElimTimerFinished()
 		OnLeftGame.Broadcast();
 	}
 }
+void AShooterCharacter::ServerSelfRespawn_Implementation()
+{
+	if (bElimed || Health <= 0.f || bDisableGameplay) return;
+	GameMode = GameMode == nullptr ? GetWorld()->GetAuthGameMode<AShooterGameMode>() : GameMode;
+	if (GameMode == nullptr || GameMode->GetMatchState() != MatchState::InProgress) return;
+	// Not a free teleport: once per 10 s per life
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now - SpawnedAtTime < 10.f) return;
+	bLastDamageEnvironmental = true; // no hit react / hurt feedback
+	Health = 0.f;
+	UpdateHudHealth();
+	GameMode->PlayerEliminated(this, Controller, nullptr);
+}
+
 void AShooterCharacter::ServerLeaveGame_Implementation()
 {
 	GameMode = GameMode == nullptr ? GetWorld()->GetAuthGameMode<AShooterGameMode>() : GameMode;
@@ -1765,6 +1839,76 @@ bool AShooterCharacter::IsLocallyReloading()
 	if (Combat == nullptr) return false;
 	return Combat->bLocallyReloading;
 }
+void AShooterCharacter::SetSniperScopeVisible(bool bVisible)
+{
+	if (bVisible == bSniperScopeShown) return;
+	bSniperScopeShown = bVisible;
+	ShowSnipeScopeWidget(bVisible);
+}
+
+void AShooterCharacter::SetBotSprint(bool bSprint)
+{
+	if (IsPlayerControlled()) return;
+	bSprintButtonHeld = bSprint;
+}
+bool AShooterCharacter::GetBotWeaponStatus(int32& OutMagAmmo, int32& OutMagCapacity, int32& OutCarried, bool& bOutAutomatic, bool& bOutSecondaryUsable) const
+{
+	if (Combat == nullptr || Combat->EquippedWeapon == nullptr) return false;
+	AWeapon* Weapon = Combat->EquippedWeapon;
+	OutMagAmmo = Weapon->GetAmmo();
+	OutMagCapacity = Weapon->GetMagCapacity();
+	OutCarried = Combat->CarriedAmmo;
+	bOutAutomatic = Weapon->bAutomatic;
+	bOutSecondaryUsable = false;
+	if (AWeapon* Secondary = Combat->SecondaryWeapon)
+	{
+		const int32* Carried = Combat->CarriedAmmoMap.Find(Secondary->GetWeaponType());
+		bOutSecondaryUsable = Secondary->GetAmmo() > 0 || (Carried && *Carried > 0);
+	}
+	return true;
+}
+void AShooterCharacter::BotSwapWeapon()
+{
+	if (IsPlayerControlled() || !HasAuthority()) return;
+	SwapToPrimaryWeapon();
+}
+bool AShooterCharacter::BotEquipOverlappingWeapon(const AWeapon* Expected)
+{
+	if (IsPlayerControlled() || !HasAuthority() || bDisableGameplay || Combat == nullptr) return false;
+	if (Combat->bHoldingTheFlag || Combat->CombatState != ECombatState::ECS_Unoccupied) return false;
+	// Racks hold several guns close together: OverlappingWeapon is only the last one touched. A bot standing at
+	// the gun it walked to takes that gun.
+	AWeapon* ToEquip = OverlappingWeapon;
+	if (Expected != nullptr)
+	{
+		const bool bAtExpected = IsOverlappingActor(Expected) || FVector::Dist(GetActorLocation(), Expected->GetActorLocation()) < 220.f;
+		if (!bAtExpected || Expected->GetOwner() != nullptr) return false;
+		ToEquip = const_cast<AWeapon*>(Expected);
+	}
+	if (ToEquip == nullptr) return false;
+	Combat->EquipWeapon(ToEquip);
+	if (OverlappingWeapon == ToEquip) OverlappingWeapon = nullptr;
+	return true;
+}
+bool AShooterCharacter::GetBotLoadout(EWeaponType& OutPrimary, bool& bOutHasSecondary, EWeaponType& OutSecondary, int32& OutSecondaryRounds, int32& OutFrags, int32& OutSmokes) const
+{
+	if (Combat == nullptr) return false;
+	OutFrags = Combat->Gerandes;
+	OutSmokes = Combat->SmokeGerandes;
+	bOutHasSecondary = false;
+	OutSecondaryRounds = 0;
+	OutSecondary = EWeaponType::EWT_Pistol;
+	if (Combat->EquippedWeapon == nullptr) return false;
+	OutPrimary = Combat->EquippedWeapon->GetWeaponType();
+	if (AWeapon* Secondary = Combat->SecondaryWeapon)
+	{
+		bOutHasSecondary = true;
+		OutSecondary = Secondary->GetWeaponType();
+		const int32* Carried = Combat->CarriedAmmoMap.Find(OutSecondary);
+		OutSecondaryRounds = Secondary->GetAmmo() + (Carried ? *Carried : 0);
+	}
+	return true;
+}
 ETeam AShooterCharacter::GetTeam()
 {
 	ShooterPlayerState = ShooterPlayerState == nullptr ? GetPlayerState<AShooterPlayerState>() : ShooterPlayerState;
@@ -1794,8 +1938,31 @@ void AShooterCharacter::ClientShowDamageIndicator_Implementation(FVector_NetQuan
 	}
 }
 
+static FString LadderRoleName(const AActor* A)
+{
+	switch (A->GetLocalRole())
+	{
+	case ROLE_Authority: return TEXT("Server");
+	case ROLE_AutonomousProxy: return TEXT("OwnerClient");
+	case ROLE_SimulatedProxy: return TEXT("SimProxy");
+	default: return TEXT("None");
+	}
+}
+
 void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 {
+	{
+		const UCharacterMovementComponent* M = GetCharacterMovement();
+		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s %s SetIsOnLadder(%d) cur=%d player=%d loc=%s mode=%d grav=%.2f vel=%s"),
+			*GetName(), *LadderRoleName(this), bOnLadder ? 1 : 0, bIsOnLadder ? 1 : 0, IsPlayerControlled() ? 1 : 0,
+			*GetActorLocation().ToCompactString(), M ? (int32)M->MovementMode.GetValue() : -1, M ? M->GravityScale : -1.f,
+			M ? *M->Velocity.ToCompactString() : TEXT("-"));
+	}
+	if (bOnLadder && !bIsOnLadder && GetWorld() && GetWorld()->GetTimeSeconds() < LadderReentryBlockedUntil)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s re-entry ignored (just left the ladder)"), *GetName());
+		return;
+	}
 	// Overlap events fire on the server and on the owning client; both must apply the same change (NET-007).
 	// Simulated proxies follow the replicated movement mode instead.
 	if (GetLocalRole() == ROLE_SimulatedProxy) return;
@@ -1812,6 +1979,21 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 		CachedMaxFlySpeed = Movement->MaxFlySpeed;
 		CachedGravityScale = Movement->GravityScale;
 		bLadderValuesCached = true;
+		LadderSources.Reset();
+		LadderLostTime = 0.f;
+		LadderEnterLocation = GetActorLocation();
+		if (IsPlayerControlled())
+		{
+			TArray<AActor*> Overlapping;
+			GetOverlappingActors(Overlapping);
+			for (AActor* A : Overlapping)
+			{
+				if (A && !A->IsA<APawn>() && A != this) LadderSources.Add(A);
+			}
+			FString Names;
+			for (const TWeakObjectPtr<AActor>& S : LadderSources) { if (S.IsValid()) Names += S->GetName() + TEXT(" "); }
+			UE_LOG(LogTemp, Log, TEXT("[Ladder] %s sources: %s"), *GetName(), Names.IsEmpty() ? TEXT("(none)") : *Names);
+		}
 
 		// Enable flying movement for climbing
 		Movement->SetMovementMode(MOVE_Flying);
@@ -1824,12 +2006,9 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 	}
 	else
 	{
-		// Return to walking movement, unless something already moved us off the ladder (e.g. a jump -> Falling)
-		if (Movement->MovementMode == MOVE_Flying)
-		{
-			Movement->SetMovementMode(MOVE_Walking);
-		}
-
+		// Restore first: the mode change below moves the capsule (floor snap), which can start an overlap with a
+		// neighbouring ladder and re-enter SetIsOnLadder(true) before this function returns. That re-entry must
+		// cache the normal values, not the zero gravity of the climb (the jump-and-float-away bug).
 		if (bLadderValuesCached)
 		{
 			Movement->BrakingDecelerationFlying = CachedBrakingDecelerationFlying;
@@ -1837,6 +2016,12 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 			Movement->MaxFlySpeed = CachedMaxFlySpeed;
 			Movement->GravityScale = CachedGravityScale;
 			bLadderValuesCached = false;
+		}
+
+		// Return to walking movement, unless something already moved us off the ladder (e.g. a jump -> Falling)
+		if (Movement->MovementMode == MOVE_Flying)
+		{
+			Movement->SetMovementMode(MOVE_Walking);
 		}
 	}
 }
@@ -2050,6 +2235,11 @@ void AShooterCharacter::UpdateSprintFootsteps(float DeltaTime)
 	{
 		SprintStepAccum = FMath::Fmod(SprintStepAccum, SprintStepDistance);
 		PlayCharacterSound(SprintFootstepSound, SprintFootstepVolume);
+		// Bot hearing (T-0021): sprint footsteps are audible at short range
+		if (HasAuthority())
+		{
+			UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 0.5f, this, 0.f, FName("Footstep"));
+		}
 	}
 }
 
@@ -2065,42 +2255,222 @@ void AShooterCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, ui
 
 	// Leaving Flying while on a ladder (jumping off it, landing on the top) must drop the ladder state, or the
 	// zero gravity set for climbing stays on and a jump carries the player upward forever.
+	if (bIsOnLadder || PrevMovementMode == MOVE_Flying)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s %s movement mode %d -> %d onLadder=%d"), *GetName(), *LadderRoleName(this),
+			(int32)PrevMovementMode, GetCharacterMovement() ? (int32)GetCharacterMovement()->MovementMode.GetValue() : -1, bIsOnLadder ? 1 : 0);
+	}
 	if (bIsOnLadder && GetCharacterMovement() && GetCharacterMovement()->MovementMode != MOVE_Flying)
 	{
+		UCharacterMovementComponent* Movement = GetCharacterMovement();
+		const bool bJumpedOff = Movement->MovementMode == MOVE_Falling && Movement->Velocity.Z > 1.f;
 		SetIsOnLadder(false);
+		if (bJumpedOff)
+		{
+			// Jumping off a ladder pushes the player back, away from the rungs (runs in the predicted move on both sides)
+			const FVector Away = -GetActorForwardVector().GetSafeNormal2D();
+			Movement->Velocity.X = Away.X * 300.f;
+			Movement->Velocity.Y = Away.Y * 300.f;
+		}
 	}
 
 	const bool bWasSliding = PrevMovementMode == MOVE_Custom && PreviousCustomMode == UShooterMovementComponent::CMOVE_Slide;
 	const bool bNowSliding = IsSliding();
 	if (bNowSliding && !bWasSliding)
 	{
-		UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
-		if (Anim && SlideAnimation)
-		{
-			Anim->PlaySlotAnimationAsDynamicMontage(SlideAnimation, SlideSlotName, 0.12f, 0.2f, 1.f, 1000);
-		}
-		PlayCharacterSound(SlideStartSound, 1.2f);
-		PlayCharacterSound(SlideImpactSound, 1.f);
-		if (SlideScrapeAudio) { SlideScrapeAudio->Stop(); SlideScrapeAudio = nullptr; }
-		if (SlideScrapeSound)
-		{
-			SlideScrapeAudio = UGameplayStatics::SpawnSoundAttached(SlideScrapeSound, GetRootComponent(), NAME_None,
-				FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, SlideScrapeVolume);
-		}
+		StartSlideEffects();
 	}
 	else if (bWasSliding && !bNowSliding)
 	{
-		if (UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
-		{
-			Anim->StopSlotAnimation(0.2f, SlideSlotName);
-		}
-		if (SlideScrapeAudio)
-		{
-			SlideScrapeAudio->FadeOut(SlideScrapeFadeOut, 0.f);
-			SlideScrapeAudio = nullptr;
-		}
-		PlayCharacterSound(SlideEndSound, 0.8f);
+		StopSlideEffects();
 	}
+}
+
+void AShooterCharacter::OnRep_SlideFx()
+{
+	if (bSlideFx) StartSlideEffects(); else StopSlideEffects();
+}
+
+void AShooterCharacter::StartSlideEffects()
+{
+	if (bSlideFxActive) return;
+	bSlideFxActive = true;
+	UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (Anim && SlideAnimation)
+	{
+		Anim->PlaySlotAnimationAsDynamicMontage(SlideAnimation, SlideSlotName, 0.12f, 0.2f, 1.f, 1000);
+	}
+	PlayCharacterSound(SlideStartSound, 1.2f);
+	PlayCharacterSound(SlideImpactSound, 1.f);
+	if (SlideScrapeAudio) { SlideScrapeAudio->Stop(); SlideScrapeAudio = nullptr; }
+	if (SlideScrapeSound)
+	{
+		SlideScrapeAudio = UGameplayStatics::SpawnSoundAttached(SlideScrapeSound, GetRootComponent(), NAME_None,
+			FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, SlideScrapeVolume);
+	}
+}
+
+void AShooterCharacter::StopSlideEffects()
+{
+	if (!bSlideFxActive) return;
+	bSlideFxActive = false;
+	if (UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
+	{
+		Anim->StopSlotAnimation(0.2f, SlideSlotName);
+	}
+	if (SlideScrapeAudio)
+	{
+		SlideScrapeAudio->FadeOut(SlideScrapeFadeOut, 0.f);
+		SlideScrapeAudio = nullptr;
+	}
+	PlayCharacterSound(SlideEndSound, 0.8f);
+}
+
+
+void AShooterCharacter::ValidateLadderState(float DeltaTime)
+{
+	// Bots are moved over ladders by their nav link (which keeps the state on while gliding over the top)
+	if (!bIsOnLadder || !IsPlayerControlled() || GetLocalRole() == ROLE_SimulatedProxy)
+	{
+		LadderLostTime = 0.f;
+		LadderCheckAccum = 0.f;
+		LadderLogAccum = 0.f;
+		return;
+	}
+	LadderCheckAccum += DeltaTime;
+	LadderLogAccum += DeltaTime;
+	if (LadderCheckAccum < 0.05f) return;
+	const float Step = LadderCheckAccum;
+	LadderCheckAccum = 0.f;
+
+	// Touching the ladder: one of the actors overlapped when the climb started, or (no sources recorded) any non-pawn actor
+	bool bTouchingLadder = false;
+	if (LadderSources.Num() > 0)
+	{
+		for (const TWeakObjectPtr<AActor>& Source : LadderSources)
+		{
+			if (Source.IsValid() && IsOverlappingActor(Source.Get())) { bTouchingLadder = true; break; }
+		}
+	}
+	else
+	{
+		TArray<AActor*> Overlapping;
+		GetOverlappingActors(Overlapping);
+		for (AActor* A : Overlapping) { if (A && A != this && !A->IsA<APawn>()) { bTouchingLadder = true; break; } }
+	}
+	const FString Reason = !bTouchingLadder ? TEXT("not touching") : TEXT("");
+	FString Exit = Reason;
+	// A ladder is climbed straight up: once the player has moved well away sideways (stepped onto the tower
+	// platform, strafed off the side) they are no longer on it, even if the tower actor still overlaps them
+	const float Drift = FVector::Dist2D(GetActorLocation(), LadderEnterLocation);
+	if (Drift > 130.f) Exit = FString::Printf(TEXT("drifted %.0f sideways"), Drift);
+	const float Rise = GetActorLocation().Z - LadderEnterLocation.Z;
+
+	if (LadderLogAccum >= 0.5f)
+	{
+		LadderLogAccum = 0.f;
+		const UCharacterMovementComponent* M = GetCharacterMovement();
+		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s %s climbing loc=%s drift=%.0f rise=%.0f touching=%d sources=%d mode=%d grav=%.2f vel=%s"),
+			*GetName(), *LadderRoleName(this), *GetActorLocation().ToCompactString(), Drift, Rise, bTouchingLadder ? 1 : 0,
+			LadderSources.Num(), M ? (int32)M->MovementMode.GetValue() : -1, M ? M->GravityScale : -1.f, M ? *M->Velocity.ToCompactString() : TEXT("-"));
+	}
+
+	if (Exit.IsEmpty())
+	{
+		LadderLostTime = 0.f;
+		return;
+	}
+	LadderLostTime += Step;
+	if (LadderLostTime > 0.15f || Exit != Reason)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s %s forced off the ladder: %s"), *GetName(), *LadderRoleName(this), *Exit);
+		LadderLostTime = 0.f;
+		if (UWorld* World = GetWorld()) LadderReentryBlockedUntil = World->GetTimeSeconds() + 0.6f;
+		SetIsOnLadder(false);
+	}
+}
+
+void AShooterCharacter::TryStepOverSmallLip(float DeltaTime)
+{
+	// Walking, pushing forward, but stopped dead by something only a few cm tall (two meshes not quite level):
+	// lift the capsule over it. Real walls / cover fail the "clear when raised" test and still block.
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	if (Move == nullptr || !Move->IsMovingOnGround() || bIsOnLadder || (!IsLocallyControlled() && !HasAuthority()))
+	{
+		LipStuckTime = 0.f;
+		return;
+	}
+	FVector Wish = Move->GetCurrentAcceleration();
+	Wish.Z = 0.f;
+	const float Speed2D = Move->Velocity.Size2D();
+	if (Wish.SizeSquared() < 1.f || Speed2D > Move->GetMaxSpeed() * 0.25f)
+	{
+		LipStuckTime = 0.f;
+		return;
+	}
+	LipStuckTime += DeltaTime;
+	if (LipStuckTime < 0.08f) return;
+	LipStuckTime = 0.f;
+
+	UWorld* World = GetWorld();
+	const UCapsuleComponent* Cap = GetCapsuleComponent();
+	if (World == nullptr || Cap == nullptr) return;
+	const FVector Dir = Wish.GetSafeNormal();
+	const FVector Start = GetActorLocation();
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(Cap->GetScaledCapsuleRadius(), Cap->GetScaledCapsuleHalfHeight());
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(StepOverLip), false, this);
+	const ECollisionChannel Channel = Cap->GetCollisionObjectType();
+	const float Probe = 12.f;
+
+	// Only act when something really blocks straight ahead
+	FHitResult Hit;
+	if (!World->SweepSingleByChannel(Hit, Start, Start + Dir * Probe, FQuat::Identity, Channel, Shape, Params)) return;
+	if (Hit.ImpactPoint.Z > Start.Z - Cap->GetScaledCapsuleHalfHeight() + 32.f) return;   // hit above shin height: a wall, not a lip
+
+	for (const float Lift : { 8.f, 16.f, 26.f })
+	{
+		const FVector Up = Start + FVector(0.f, 0.f, Lift);
+		if (World->SweepTestByChannel(Start, Up, FQuat::Identity, Channel, Shape, Params)) break;          // no headroom
+		if (World->SweepTestByChannel(Up, Up + Dir * Probe, FQuat::Identity, Channel, Shape, Params)) continue;
+		SetActorLocation(Up + Dir * 4.f, true);
+		return;
+	}
+}
+
+void AShooterCharacter::CheckMovementSanity(float DeltaTime)
+{
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	if (M == nullptr || bIsOnLadder || GetLocalRole() == ROLE_SimulatedProxy) { RisingTime = 0.f; return; }
+	const AShooterCharacter* Defaults = GetClass()->GetDefaultObject<AShooterCharacter>();
+	const UCharacterMovementComponent* DM = Defaults ? Defaults->GetCharacterMovement() : nullptr;
+	if (DM == nullptr) return;
+	if (!FMath::IsNearlyEqual(M->GravityScale, DM->GravityScale) || M->MovementMode == MOVE_Flying)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[Ladder] %s off the ladder but grav=%.2f (default %.2f) mode=%d: restoring"),
+			*GetName(), M->GravityScale, DM->GravityScale, (int32)M->MovementMode.GetValue());
+		M->GravityScale = DM->GravityScale;
+		M->MaxFlySpeed = DM->MaxFlySpeed;
+		M->BrakingDecelerationFlying = DM->BrakingDecelerationFlying;
+		M->MaxAcceleration = DM->MaxAcceleration;
+		bLadderValuesCached = false;
+		if (M->MovementMode == MOVE_Flying) M->SetMovementMode(MOVE_Falling);
+	}
+	// Rising for seconds without a ladder is never right: log it once per second
+	RisingTime = (M->IsFalling() && M->Velocity.Z > 50.f) ? RisingTime + DeltaTime : 0.f;
+	if (RisingTime > 1.5f)
+	{
+		RisingTime = 0.5f;
+		UE_LOG(LogTemp, Warning, TEXT("[Ladder] %s still rising: grav=%.2f gravZ=%.0f vel=%s loc=%s"), *GetName(),
+			M->GravityScale, M->GetGravityZ(), *M->Velocity.ToCompactString(), *GetActorLocation().ToCompactString());
+	}
+}
+
+void AShooterCharacter::WheelSwapWeapon()
+{
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	if (Now - LastWheelSwapTime < 0.25f) return;   // one swap per wheel flick
+	LastWheelSwapTime = Now;
+	SwapToPrimaryWeapon();
 }
 
 void AShooterCharacter::SprintOutFire()

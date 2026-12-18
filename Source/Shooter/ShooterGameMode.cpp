@@ -9,6 +9,7 @@
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/GameState/ShooterGameState.h"
+#include "Shooter/AI/BotManagerComponent.h"
 namespace MatchState
 {
 	const FName Cooldown = FName("Cooldown");
@@ -16,6 +17,7 @@ namespace MatchState
 AShooterGameMode::AShooterGameMode()
 {
 	bDelayedStart = true;
+	BotManager = CreateDefaultSubobject<UBotManagerComponent>(TEXT("BotManager"));
 }
 
 void AShooterGameMode::BeginPlay()
@@ -65,6 +67,10 @@ void AShooterGameMode::OnMatchStateSet()
 		{
 			ShooterPlayer->OnMatchStateSet(MatchState, bTeamMatch);
 		}
+	}
+	if (BotManager)
+	{
+		BotManager->OnMatchStateChanged(MatchState);
 	}
 }
 float AShooterGameMode::CalculateDamage(AController* Attacker, AController* Victim, float BaseDamage)
@@ -125,8 +131,34 @@ void AShooterGameMode::RequestRespawn(ACharacter* ElimmedCharacter, AController*
 	}
 }
 
+void AShooterGameMode::BroadcastFeedMessage(const FString& Message, AController* Skip)
+{
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		AShooterPlayerController* PC = Cast<AShooterPlayerController>(It->Get());
+		if (PC && PC != Skip) PC->ClientFeedMessage(Message);
+	}
+}
+
+void AShooterGameMode::PostLogin(APlayerController* NewPlayer)
+{
+	Super::PostLogin(NewPlayer);
+	// Players arriving with the map load (match start) are not "joining"; only announce later arrivals
+	if (NewPlayer && NewPlayer->PlayerState && GetWorld() && GetWorld()->GetTimeSeconds() > 5.f)
+	{
+		BroadcastFeedMessage(FString::Printf(TEXT("%s joined the match"), *NewPlayer->PlayerState->GetPlayerName()), NewPlayer);
+	}
+}
+
 void AShooterGameMode::Logout(AController* Exiting)
 {
+	if (APlayerController* LeavingPC = Cast<APlayerController>(Exiting))
+	{
+		if (LeavingPC->PlayerState)
+		{
+			BroadcastFeedMessage(FString::Printf(TEXT("%s left the match"), *LeavingPC->PlayerState->GetPlayerName()), LeavingPC);
+		}
+	}
 	// Recompute the winners without the leaving player (covers disconnects that skip the leave menu)
 	AShooterPlayerState* LeavingState = Exiting ? Exiting->GetPlayerState<AShooterPlayerState>() : nullptr;
 	AShooterGameState* ShooterGameState = GetGameState<AShooterGameState>();

@@ -1,7 +1,8 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Menu.h"
+#include "Misc/CommandLine.h"
 #include "Components/Button.h"
 #include "MultiplayerSessionsSubsystem.h"
 #include "OnlineSessionSettings.h"
@@ -19,6 +20,8 @@
 #include "Components/ButtonSlot.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "TimerManager.h"
+#include "Engine/World.h"
 
 FOnMenuPlayVsBots UMenu::OnPlayVsBotsRequested;
 FOnMenuSettings UMenu::OnSettingsRequested;
@@ -67,7 +70,44 @@ void UMenu::MenuSetup(int32 NumberOfPublicConnections, FString TypeOfMatch, FStr
 		MultiplayerSessionsSubsystem->MultiplayerOnJoinSessionComplete.AddUObject(this, &ThisClass::OnJoinSession);
 		MultiplayerSessionsSubsystem->MultiplayerOnDestroySessionComplete.AddDynamic(this, &ThisClass::OnDestroySession);
 		MultiplayerSessionsSubsystem->MultiplayerOnStartSessionComplete.AddDynamic(this, &ThisClass::OnStartSession);
+
+		if (MultiplayerSessionsSubsystem->IsMigrationPending())
+		{
+			StartHostMigration();
+		}
 	}
+}
+
+void UMenu::StartHostMigration()
+{
+	if (!MultiplayerSessionsSubsystem) return;
+	MatchType = MultiplayerSessionsSubsystem->GetMigrationMatchType().IsEmpty() ? MatchType : MultiplayerSessionsSubsystem->GetMigrationMatchType();
+	NumPublicConnections = MultiplayerSessionsSubsystem->GetMigrationNumConnections();
+	OpenMultiplayerPanel();
+	if (MultiplayerSessionsSubsystem->IsLocalPlayerNewHost())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[HostMigration] Hosting the new lobby"));
+		if (MultiplayerPanel) MultiplayerPanel->SetBusy(true, TEXT("HOST LEFT. YOU ARE THE NEW HOST..."));
+		MultiplayerSessionsSubsystem->ClearMigration();
+		MultiplayerSessionsSubsystem->CreateSession(NumPublicConnections, MatchType);
+		return;
+	}
+	const FString HostName = MultiplayerSessionsSubsystem->GetMigrationHostName();
+	if (MultiplayerPanel) MultiplayerPanel->SetBusy(true, FString::Printf(TEXT("HOST LEFT. REJOINING %s..."), *HostName.ToUpper()));
+	MigrationAttempts = 0;
+	// Give the new host a head start to create the lobby
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(MigrationTimer, this, &UMenu::MigrationFindTick, 6.f, false);
+	}
+}
+
+void UMenu::MigrationFindTick()
+{
+	if (!MultiplayerSessionsSubsystem || !MultiplayerSessionsSubsystem->IsMigrationPending()) return;
+	++MigrationAttempts;
+	UE_LOG(LogTemp, Warning, TEXT("[HostMigration] Searching for new host's lobby (attempt %d)"), MigrationAttempts);
+	MultiplayerSessionsSubsystem->FindSessions(10000);
 }
 
 bool UMenu::Initialize()
@@ -126,17 +166,7 @@ bool UMenu::Initialize()
 	// Settings button: placed next to the Blueprint's EXIT button (same anchors), or under Host if there is none
 	if (!SettingsButton && WidgetTree)
 	{
-		UButton* ExitButton = nullptr;
-		WidgetTree->ForEachWidget([&ExitButton](UWidget* W)
-		{
-			if (UButton* B = Cast<UButton>(W))
-			{
-				if (const UTextBlock* L = Cast<UTextBlock>(B->GetContent()))
-				{
-					if (L->GetText().ToString().TrimStartAndEnd().Equals(TEXT("EXIT"), ESearchCase::IgnoreCase)) ExitButton = B;
-				}
-			}
-		});
+		UButton* ExitButton = FindExitButton();
 		UButton* Anchor = ExitButton ? ExitButton : HostButton;
 		UCanvasPanelSlot* AnchorSlot = Anchor ? Cast<UCanvasPanelSlot>(Anchor->Slot) : nullptr;
 		UCanvasPanel* Canvas = AnchorSlot ? Cast<UCanvasPanel>(AnchorSlot->Parent) : nullptr;
@@ -211,6 +241,32 @@ void UMenu::OnFindSessions(const TArray<FOnlineSessionSearchResult>& SessionResu
 	}
 
 	UE_LOG(LogTemp, Warning, TEXT("[MPMenu] OnFindSessions bWasSuccessful=%d NumResults=%d LookingForMatchType=%s"), bWasSuccessful, SessionResults.Num(), *MatchType);
+
+	// Host migration: only the new host's lobby will do; retry for about a minute
+	if (MultiplayerSessionsSubsystem->IsMigrationPending())
+	{
+		const FString& WantId = MultiplayerSessionsSubsystem->GetMigrationHostId();
+		for (const FOnlineSessionSearchResult& Result : SessionResults)
+		{
+			if (Result.Session.OwningUserId.IsValid() && Result.Session.OwningUserId->ToString() == WantId)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[HostMigration] Found the new host's lobby, joining"));
+				MultiplayerSessionsSubsystem->ClearMigration();
+				MultiplayerSessionsSubsystem->JoinSession(Result);
+				return;
+			}
+		}
+		if (MigrationAttempts < 12 && GetWorld())
+		{
+			GetWorld()->GetTimerManager().SetTimer(MigrationTimer, this, &UMenu::MigrationFindTick, 5.f, false);
+		}
+		else
+		{
+			MultiplayerSessionsSubsystem->ClearMigration();
+			PanelError(TEXT("COULD NOT REACH THE NEW HOST. FIND OR HOST A MATCH"));
+		}
+		return;
+	}
 
 	// Among all lobbies matching our MatchType, prefer the lowest ping (closest). Steam tends to
 	// return worldwide results proximity-ordered, so when pings are equal/unknown (9999) the first
@@ -421,6 +477,7 @@ void UMenu::MenuTearDown()
 
 void UMenu::NativeDestruct()
 {
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(MigrationTimer);
 	if (MultiplayerSessionsSubsystem)
 	{
 		MultiplayerSessionsSubsystem->MultiplayerOnCreateSessionComplete.RemoveDynamic(this, &ThisClass::OnCreateSession);
@@ -467,7 +524,8 @@ void UMenu::NativeConstruct()
 	{
 		JoinButton->SetVisibility(ESlateVisibility::Collapsed);
 	}
-	if (bBotsComingSoon)
+	// -EnableBots on the command line unlocks the button for internal bot testing (shipped builds keep COMING SOON)
+	if (bBotsComingSoon && !FParse::Param(FCommandLine::Get(), TEXT("EnableBots")))
 	{
 		ApplyBotsComingSoon();
 	}
@@ -475,7 +533,7 @@ void UMenu::NativeConstruct()
 
 	// Glass plate behind the play buttons
 	TArray<UWidget*> PlayButtons;
-	for (UWidget* W : TArray<UWidget*>{ PlayVsBotsButton, HostButton }) { if (W) PlayButtons.Add(W); }
+	for (UWidget* W : TArray<UWidget*>{ PlayVsBotsButton, HostButton, SettingsButton, FindExitButton() }) { if (W) PlayButtons.Add(W); }
 	FShooterUITheme::AddFadeBehind(this, PlayButtons, FMargin(160.f, 26.f, 60.f, 26.f), EUIFade::FromRight, true);
 
 	// Game title + version, bottom-left
@@ -555,6 +613,88 @@ void UMenu::HideLegacyMatchControls()
 	}
 }
 
+UButton* UMenu::FindExitButton() const
+{
+	UButton* ExitButton = nullptr;
+	if (!WidgetTree) return nullptr;
+	WidgetTree->ForEachWidget([&ExitButton](UWidget* W)
+	{
+		if (UButton* B = Cast<UButton>(W))
+		{
+			if (const UTextBlock* L = Cast<UTextBlock>(B->GetContent()))
+			{
+				if (L->GetText().ToString().TrimStartAndEnd().Equals(TEXT("EXIT"), ESearchCase::IgnoreCase)) ExitButton = B;
+			}
+		}
+	});
+	return ExitButton;
+}
+
+void UMenu::LayoutSecondaryButtons(const FVector2D& StackSize, float Gap)
+{
+	// SETTINGS | EXIT side by side under MULTIPLAYER: half the stack width each, a bit shorter, quieter style.
+	// They used to sit as two mismatched tabs in the top-left corner, far from everything else.
+	UCanvasPanelSlot* HostSlot = HostButton ? Cast<UCanvasPanelSlot>(HostButton->Slot) : nullptr;
+	UCanvasPanel* Canvas = HostSlot ? Cast<UCanvasPanel>(HostSlot->Parent) : nullptr;
+	UButton* ExitButton = FindExitButton();
+	if (!Canvas) return;
+
+	TArray<UButton*> Pair;
+	if (SettingsButton) Pair.Add(SettingsButton);
+	if (ExitButton) Pair.Add(ExitButton);
+	if (Pair.Num() == 0) return;
+
+	const float W = (StackSize.X - Gap * (Pair.Num() - 1)) / Pair.Num();
+	const float H = FMath::RoundToFloat(StackSize.Y * 0.78f);
+	const FVector2D Align = HostSlot->GetAlignment();
+	const FVector2D HostPos = HostSlot->GetPosition();
+	const float Left = HostPos.X - Align.X * StackSize.X;
+	const float Top = HostPos.Y - Align.Y * StackSize.Y + StackSize.Y + Gap;
+
+	FSlateFontInfo Font;
+	if (const UTextBlock* HostLabel = Cast<UTextBlock>(HostButton->GetContent())) Font = HostLabel->GetFont();
+
+	for (int32 i = 0; i < Pair.Num(); ++i)
+	{
+		UButton* B = Pair[i];
+		if (B->GetParent() != Canvas)
+		{
+			B->RemoveFromParent();
+			Canvas->AddChildToCanvas(B);
+		}
+		UCanvasPanelSlot* S = Cast<UCanvasPanelSlot>(B->Slot);
+		if (!S) continue;
+		S->SetAnchors(HostSlot->GetAnchors());
+		S->SetAlignment(Align);
+		S->SetAutoSize(false);
+		S->SetSize(FVector2D(W, H));
+		S->SetZOrder(HostSlot->GetZOrder());
+		S->SetPosition(FVector2D(Left + i * (W + Gap) + Align.X * W, Top + Align.Y * H));
+
+		FShooterUITheme::StyleButton(B, false);
+		B->SetClipping(EWidgetClipping::ClipToBounds);
+		B->SetVisibility(ESlateVisibility::Visible);
+		if (UButtonSlot* LabelSlot = Cast<UButtonSlot>(B->GetContent() ? B->GetContent()->Slot : nullptr))
+		{
+			LabelSlot->SetHorizontalAlignment(HAlign_Center);
+			LabelSlot->SetVerticalAlignment(VAlign_Center);
+			LabelSlot->SetPadding(FMargin(0.f));
+		}
+		if (UTextBlock* Label = Cast<UTextBlock>(B->GetContent()))
+		{
+			if (Font.HasValidFont())
+			{
+				FSlateFontInfo Small = Font;
+				Small.Size = FMath::Max(12, FMath::RoundToInt(Font.Size * 0.74f));
+				Label->SetFont(Small);
+			}
+			Label->SetJustification(ETextJustify::Center);
+			Label->SetColorAndOpacity(FSlateColor(FShooterUITheme::Text));
+			FShooterUITheme::StyleText(Label, 1);
+		}
+	}
+}
+
 void UMenu::LayoutPlayButtons()
 {
 	// PLAY VS BOTS and MULTIPLAYER as one stack: same size (fits the longer label), same edge, even gap.
@@ -598,6 +738,8 @@ void UMenu::LayoutPlayButtons()
 			Label->SetJustification(ETextJustify::Center);
 		}
 	}
+
+	LayoutSecondaryButtons(Size, Gap);
 }
 
 void UMenu::ApplyBotsComingSoon()

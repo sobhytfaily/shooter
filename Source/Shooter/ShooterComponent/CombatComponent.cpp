@@ -66,7 +66,7 @@ void UCombatComponent::BeginPlay()
 		SetComponentTickEnabled(IsHumanControlled());
 		if (Character->GetFollowCamera())
 		{
-			DefualtFov  = 120.f;
+			DefualtFov = GetSavedFov();
 			CurrentFov = DefualtFov;
 		}
 
@@ -110,6 +110,7 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		FHitResult HitResult;
 		TraceUnderCrosshairs(HitResult);
 		HitTarget = HitResult.ImpactPoint;
+		UpdateShotBlocked();
 		SetHudCrosshairs(DeltaTime);
 		InterpFov(DeltaTime);
 
@@ -207,6 +208,18 @@ void UCombatComponent::InterpFov(float DeltaTime)
 		Character->GetFollowCamera()->SetFieldOfView(CurrentFov);
 	}
 }
+float UCombatComponent::GetSavedFov()
+{
+	float Fov = 120.f;
+	if (GConfig) GConfig->GetFloat(TEXT("Shooter.Settings"), TEXT("FieldOfView"), Fov, GGameUserSettingsIni);
+	return FMath::Clamp(Fov, 80.f, 120.f);
+}
+
+void UCombatComponent::RefreshFovSetting()
+{
+	DefualtFov = GetSavedFov();
+}
+
 void UCombatComponent::FireTimerFinished()
 {
 	// Always restore bCanFire first — a null weapon or any early-return below
@@ -242,7 +255,7 @@ void UCombatComponent::OnRep_EuippedWeapon()
 		if (EquippedWeapon->GetWeaponMesh())
 		{
 			EquippedWeapon->GetWeaponMesh()->SetVisibility(true, true);
-			EquippedWeapon->GetWeaponMesh()->SetOwnerNoSee(false);
+			EquippedWeapon->SetWeaponOwnerNoSee(false);
 			EquippedWeapon->GetWeaponMesh()->MarkRenderStateDirty();
 		}
 
@@ -386,6 +399,25 @@ bool UCombatComponent::PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount)
 	}
 	return true;
 }
+void UCombatComponent::UpdateShotBlocked()
+{
+	HUDPackage.bShotBlocked = false;
+	if (EquippedWeapon == nullptr || Character == nullptr || GetWorld() == nullptr || Character->IsSprinting()) return;
+	const FVector Origin = EquippedWeapon->GetShotOrigin();
+	const FVector ToTarget = FVector(HitTarget) - Origin;
+	if (ToTarget.SizeSquared() < 1.f) return;
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShotBlocked), false, Character);
+	Params.AddIgnoredActor(EquippedWeapon);
+	FHitResult Hit;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, FVector(HitTarget), ECC_Visibility, Params)
+		&& FVector::DistSquared(Hit.ImpactPoint, FVector(HitTarget)) > FMath::Square(ShotBlockedMinGap))
+	{
+		HUDPackage.bShotBlocked = true;
+		HUDPackage.BlockedLocation = Hit.ImpactPoint;
+	}
+}
+
 void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 {
 	FVector2D ViewportSize(0.f, 0.f);
@@ -533,15 +565,20 @@ void UCombatComponent::SetAiming(bool bisAiming)
 {
 	// Releasing aim must always work (even with no weapon) so the aim state can't stick
 	if (Character == nullptr || (EquippedWeapon == nullptr && bisAiming)) return;
+	if (bisAiming && (Character->IsElimed() || Character->getDisabledGameplay())) return;   // no scope / ADS while dead
 	bAiming = bisAiming;
 	SeverSetAiming(bisAiming);
 	if (Character->IsLocallyControlled())
 	{
 		Character->SetAimMoveFlag(bisAiming); // predicted by the CMC (NET-012)
 	}
-	if (IsHumanControlled() && (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle))
+	if (IsHumanControlled() && !bisAiming)
 	{
-		Character->ShowSnipeScopeWidget(bisAiming);
+		Character->SetSniperScopeVisible(false);
+	}
+	else if (IsHumanControlled() && (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle))
+	{
+		Character->SetSniperScopeVisible(bisAiming && EquippedWeapon != nullptr && !Character->IsElimed());
 	}
 	if (Character->IsLocallyControlled())
 	{
@@ -633,7 +670,7 @@ void UCombatComponent::EquipPrimaryWeapon(AWeapon* WeaponToEquip)
 	if (EquippedWeapon->GetWeaponMesh())
 	{
 		EquippedWeapon->GetWeaponMesh()->SetVisibility(true, true);
-		EquippedWeapon->GetWeaponMesh()->SetOwnerNoSee(false);
+		EquippedWeapon->SetWeaponOwnerNoSee(false);
 		EquippedWeapon->GetWeaponMesh()->MarkRenderStateDirty();
 	}
 
@@ -1022,7 +1059,7 @@ void UCombatComponent::FinishSwapWeapons()
 		if (EquippedWeapon->GetWeaponMesh())
 		{
 			EquippedWeapon->GetWeaponMesh()->SetVisibility(true, true);
-			EquippedWeapon->GetWeaponMesh()->SetOwnerNoSee(false);
+			EquippedWeapon->SetWeaponOwnerNoSee(false);
 			EquippedWeapon->GetWeaponMesh()->MarkRenderStateDirty();
 		}
 
@@ -1594,5 +1631,11 @@ float UCombatComponent::GetCurrentSpreadDeg() const
 		if (Move->IsFalling()) Penalty += EquippedWeapon->AirSpreadDeg;
 	}
 	if (bAiming) Penalty *= EquippedWeapon->AimedPenaltyScale;
-	return EquippedWeapon->GetBaseSpreadDeg(bAiming) + Penalty;
+	float Spread = EquippedWeapon->GetBaseSpreadDeg(bAiming) + Penalty;
+	const UCharacterMovementComponent* CrouchMove = Character->GetCharacterMovement();
+	if (Character->bIsCrouched && CrouchMove && CrouchMove->IsMovingOnGround() && !Character->IsSliding())
+	{
+		Spread *= CrouchSpreadScale;
+	}
+	return Spread;
 }

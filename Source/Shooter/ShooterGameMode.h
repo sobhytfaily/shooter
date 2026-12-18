@@ -32,6 +32,9 @@ public:
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	void PlayerLeftGame(class AShooterPlayerState* PlayerLeaving);
 	virtual void Logout(AController* Exiting) override;
+	virtual void PostLogin(APlayerController* NewPlayer) override;
+	// Sends a kill-feed line to every player except Skip
+	void BroadcastFeedMessage(const FString& Message, AController* Skip = nullptr);
 	UPROPERTY(EditDefaultsOnly)
 	float WarmUpTime = 10.f;
 
@@ -44,7 +47,11 @@ public:
 
 	virtual float CalculateDamage(AController* Attacker, AController* Victim, float BaseDamage);
 
-	bool bTeamMatch = false;	
+	bool bTeamMatch = false;
+
+	// Spawns bots in offline Play-vs-Bots matches (T-0021); inert in online matches
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Bots")
+	class UBotManagerComponent* BotManager;
 protected:
 	virtual void BeginPlay() override;
 	virtual void OnMatchStateSet() override;

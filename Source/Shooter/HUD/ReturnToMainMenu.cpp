@@ -610,6 +610,18 @@ void UReturnToMainMenu::OnResumeClicked()
 	MenuTearDown();
 }
 
+void UReturnToMainMenu::OnRespawnClicked()
+{
+	APlayerController* PC = GetOwningPlayer();
+	if (!PC && GetWorld()) PC = GetWorld()->GetFirstPlayerController();
+	AShooterCharacter* Character = PC ? Cast<AShooterCharacter>(PC->GetPawn()) : nullptr;
+	if (Character && !Character->IsElimed())
+	{
+		Character->ServerSelfRespawn();
+	}
+	MenuTearDown();
+}
+
 void UReturnToMainMenu::BuildLayout()
 {
 	if (bLayoutBuilt || !WidgetTree || !ReturnButton) return;
@@ -621,8 +633,12 @@ void UReturnToMainMenu::BuildLayout()
 	if (!Settings) return;
 	if (CurrentResolutionText) Settings->SetDisplayFont(CurrentResolutionText->GetFont());
 	Settings->SetKicker(TEXT("PAUSED"));
+	// LEAVE MATCH on the left, away from the everyday actions; RESPAWN and RESUME (primary, far right) on the right
+	Settings->AddExistingFooterButton(ReturnButton, TEXT("LEAVE MATCH"), false);
+	Settings->AddFooterSpacer();
+	RespawnButton = Settings->AddFooterButton(TEXT("RESPAWN"), false);
+	RespawnButton->OnClicked.AddDynamic(this, &UReturnToMainMenu::OnRespawnClicked);
 	ResumeButton = Settings->AddFooterButton(TEXT("RESUME"), true);
 	ResumeButton->OnClicked.AddDynamic(this, &UReturnToMainMenu::OnResumeClicked);
-	Settings->AddExistingFooterButton(ReturnButton, TEXT("LEAVE MATCH"), false);
 	WidgetTree->RootWidget = Settings;
 }

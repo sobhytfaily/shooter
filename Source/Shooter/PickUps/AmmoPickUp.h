@@ -15,6 +15,10 @@ class SHOOTER_API AAmmoPickUp : public APickUp
 {
 	GENERATED_BODY()
 
+public:
+	// Read by bot item scoring (T-0025)
+	EWeaponType GetAmmoWeaponType() const { return weaponType; }
+	int32 GetAmmoAmount() const { return AmmoAmount; }
 protected:
 	virtual void OnSphereOverlap(
 			UPrimitiveComponent* OverlappedComponent,

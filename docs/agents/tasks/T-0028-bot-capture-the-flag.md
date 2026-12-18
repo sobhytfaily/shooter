@@ -1,8 +1,8 @@
-# T-0028: Capture the Flag bots
+﻿# T-0028: Capture the Flag bots
 
 | Field | Value |
 |---|---|
-| Status | todo (needs T-0027) |
+| Status | review |
 | Assignee | ue-worker (sonnet) |
 | Reviewer | ue-reviewer (opus) |
 | Build | orchestrator, on PC |
@@ -18,3 +18,10 @@
 
 ## Acceptance criteria
 - [ ] Bot-only CTF match produces captures for both teams; dropped flags get returned or recaptured.
+
+## Worker report (T-0028)
+Files: AI/BotBrainTeam.cpp, AI/BotBrainComponent.h/.cpp (carrier never leaves Roam).
+Roles (re-evaluated every 1.2 s from the flag state, so they rebalance automatically): defenders = max(1, bots/3) lowest-rank bots (none when a team has a single bot); attackers fetch the enemy flag (or the dropped one) and equip it via BotEquipOverlappingWeapon; carrier runs to its team AFlagZone, shoots back while running, never fights/chases/fetches; escorts (attackers while a teammate carries) trail the carrier at 300 uu spread by rank; defenders hold a FlagDefense hint (or a random point within 700 uu) near the own flag, chase the enemy carrier (with every even-rank attacker) and touch a dropped own flag to return it. Carrier positions are public knowledge (no perception needed).
+Not done: safest-path planning around recently seen enemies. Needs two AFlag (one per team) and AFlagZone per team on the map.
+Build: succeeded. Unverified in editor.
+

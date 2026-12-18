@@ -12,13 +12,13 @@ struct FBoxInformation
 	GENERATED_BODY()
 
 	UPROPERTY()
-		FVector Location;
+		FVector Location = FVector::ZeroVector;
 
 	UPROPERTY()
-		FRotator Rotation;
+		FRotator Rotation = FRotator::ZeroRotator;
 
 	UPROPERTY()
-		FVector BoxExtent;
+		FVector BoxExtent = FVector::ZeroVector;
 };
 
 USTRUCT(BlueprintType)
@@ -52,13 +52,13 @@ struct FServerSideRewindResult
 	GENERATED_BODY()
 
 	UPROPERTY()
-		bool bHitConfirmed;
+		bool bHitConfirmed = false;
 
 	UPROPERTY()
-		bool bHeadShot;
+		bool bHeadShot = false;
 
 	UPROPERTY()
-		float HitDistance;
+		float HitDistance = 0.f;
 };
 
 USTRUCT(BlueprintType)
@@ -97,7 +97,8 @@ public:
 		class AShooterCharacter* HitCharacter,
 		const FVector_NetQuantize& TraceStart,
 		const FVector_NetQuantize& HitLocation,
-		float HitTime
+		float HitTime,
+		bool bHeadShotClaim = false
 	);
 	UFUNCTION(Server, Reliable)
 
@@ -105,7 +106,8 @@ public:
 		AShooterCharacter* HitCharacter,
 		const FVector_NetQuantize& TraceStart,
 		const FVector_NetQuantize& HitLocation,
-		float HitTime
+		float HitTime,
+		bool bHeadShotClaim
 	);
 
 	//Projectiles
@@ -165,7 +167,13 @@ protected:
 		const FFramePackage& Package,
 		AShooterCharacter* HitCharacter,
 		const FVector_NetQuantize& TraceStart,
-		const FVector_NetQuantize& HitLocation);
+		const FVector_NetQuantize& HitLocation,
+		bool bHeadShotClaim = false);
+
+	// A body hit the shooter saw as a headshot still counts as one if it landed this close to the head box
+	// (rewound pose). Covers small pose differences between the shooter's screen and the server.
+	UPROPERTY(EditAnywhere, Category = "Lag Compensation")
+		float HeadShotClaimTolerance = 14.f;
 
 	//Projectle
 	
@@ -243,6 +251,11 @@ private:
 	// Max |claimed velocity - stored velocity| as a fraction of the stored speed
 	UPROPERTY(EditAnywhere, Category = "Validation")
 	float ProjectileCreditVelocityTolerance = 0.25f;
+
+	// Extra distance (on top of the weapon's MaxShotOriginShift) a client's bullet start may differ from the
+	// server's muzzle and still be rewound along the client's own path (animation / net quantization differences)
+	UPROPERTY(EditAnywhere, Category = "Lag Compensation")
+	float ClaimedOriginSlack = 60.f;
 	// Occlusion trace stops this many uu short of the impact point so the hit box surface is not counted
 	UPROPERTY(EditAnywhere, Category = "Validation")
 	float OcclusionEndTolerance = 15.f;

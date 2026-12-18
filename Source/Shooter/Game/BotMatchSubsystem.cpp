@@ -52,16 +52,16 @@ void UBotMatchSubsystem::SetSettings(const FBotMatchSettings& NewSettings)
 
 TArray<FName> UBotMatchSubsystem::GetMapsForMode(EBotMatchMode Mode) const
 {
-	// Assumption (check on PC): Teams and CaptureTheFlag maps have ATeamPlayerStarts; only CaptureTheFlag has flags.
+	// One map per mode for now, the same pairing as online matches (LobbyGameMode)
 	switch (Mode)
 	{
 	case EBotMatchMode::CaptureTheFlag:
 		return { FName(TEXT("CaptureTheFlag")) };
 	case EBotMatchMode::Teams:
-		return { FName(TEXT("Teams")), FName(TEXT("CaptureTheFlag")) };
+		return { FName(TEXT("Teams")) };
 	case EBotMatchMode::FreeForAll:
 	default:
-		return { FName(TEXT("ShooterMap")), FName(TEXT("Teams")), FName(TEXT("CaptureTheFlag")) };
+		return { FName(TEXT("ShooterMap")) };
 	}
 }
 

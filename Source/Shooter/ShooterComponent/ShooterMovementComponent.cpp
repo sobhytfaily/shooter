@@ -196,6 +196,16 @@ void UShooterMovementComponent::ExitSlide()
 	SetMovementMode(MOVE_Walking);   // stays crouched (bWantsToCrouch) unless the player cancelled
 }
 
+float UShooterMovementComponent::GetGravityZ() const
+{
+	const float Base = Super::GetGravityZ();
+	const AShooterCharacter* Shooter = Cast<AShooterCharacter>(CharacterOwner);
+	if (Shooter == nullptr || !IsFalling() || Velocity.Z >= 0.f || Shooter->IsOnLadderState()) return Base;
+	const float FullSpeed = FMath::Max(1.f, Shooter->GetFallGravityFullSpeed());
+	const float Alpha = FMath::Clamp(-Velocity.Z / FullSpeed, 0.f, 1.f);
+	return Base * FMath::Lerp(1.f, Shooter->GetFallGravityMultiplier(), Alpha);
+}
+
 void UShooterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
 {
 	if (PreviousMovementMode == MOVE_Custom && PreviousCustomMode == CMOVE_Slide)

@@ -64,6 +64,17 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 		}
 	}
 
+	// Hit marker for the shooter's own screen (projectile weapons had none)
+	if (OwnerCharacter && OwnerCharacter->IsLocallyControlled() && OwnerCharacter->IsPlayerControlled())
+	{
+		AShooterCharacter* Victim = Cast<AShooterCharacter>(OtherActor);
+		if (Victim && Victim != OwnerCharacter && !Victim->IsElimed())
+		{
+			const bool bHeadMarker = Hit.BoneName == FName("head") || Hit.BoneName == FName("neck_01");
+			bHeadMarker ? OwnerCharacter->ShowHeadShotHitMarker() : OwnerCharacter->ShowHitMarker();
+		}
+	}
+
 	if (OwnerCharacter)
 	{
 		// Generic controller: a bot's AI controller must still deal damage and get kill credit (T-0018)

@@ -161,7 +161,9 @@ void UBotMatchSettingsWidget::BuildTree()
 
 	UTextBlock* V = nullptr; UButton* P = nullptr; UButton* N = nullptr;
 	AddRow(Column, TEXT("MODE"), V, P, N); ModeValue = V; ModePrev = P; ModeNext = N;
-	AddRow(Column, TEXT("MAP"), V, P, N); MapValue = V; MapPrev = P; MapNext = N;
+	// The map follows the mode (one map per mode for now): the row stays built but hidden
+	if (UHorizontalBox* MapRow = AddRow(Column, TEXT("MAP"), V, P, N)) { MapRow->SetVisibility(ESlateVisibility::Collapsed); }
+	MapValue = V; MapPrev = P; MapNext = N;
 	AddRow(Column, TEXT("BOTS"), V, P, N); BotsValue = V; BotsPrev = P; BotsNext = N;
 	AddRow(Column, TEXT("DIFFICULTY"), V, P, N); DifficultyValue = V; DiffPrev = P; DiffNext = N;
 	TeamRow = AddRow(Column, TEXT("YOUR TEAM"), V, P, N); TeamValue = V; TeamPrev = P; TeamNext = N;

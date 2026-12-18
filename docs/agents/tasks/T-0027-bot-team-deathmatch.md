@@ -1,8 +1,8 @@
-# T-0027: Team Deathmatch bots (allies and enemies)
+﻿# T-0027: Team Deathmatch bots (allies and enemies)
 
 | Field | Value |
 |---|---|
-| Status | todo (needs T-0024) |
+| Status | review |
 | Assignee | ue-worker (sonnet) |
 | Reviewer | ue-reviewer (sonnet) |
 | Build | orchestrator, on PC |
@@ -18,3 +18,10 @@
 
 ## Acceptance criteria
 - [ ] 4 vs 4 (player + 3 allies) plays a full match; allies are useful and never team-kill.
+
+## Worker report (T-0027)
+Files: AI/BotBrainTeam.cpp (new), AI/BotBrainComponent.h/.cpp.
+Behaviour: Team targeting already uses AShooterAIController::IsEnemy (no allies targeted). No friendly fire: UpdateFiring holds fire when a living ally is within 90 uu of the line to the target; frags are never thrown with an ally within 700 uu of the landing. Every other bot (by rank among team bots) trails the nearest living human teammate within ~700 uu; the rest roam/hold areas. Squad spread: roam hints are skipped when an ally is within 350 uu. Callout: a roaming bot chases an enemy a teammate currently sees within 3500 uu (6 s cooldown). Mode choice: already exists (EBotMatchMode / UBotMatchSubsystem::StartBotMatch); bots spawn through the base game mode so Teams/CTF work. No new UI hook needed if the existing bot-match panel exposes Mode and PlayerTeam.
+Not done: HUD/minimap pings (optional item).
+Build: succeeded. Unverified in editor.
+

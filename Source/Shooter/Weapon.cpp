@@ -14,6 +14,7 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"	
 #include "Shooter/PlayerController/ShooterPlayerController.h"
+#include "Perception/AISense_Hearing.h"
 
 // Sets default values
 AWeapon::AWeapon()
@@ -59,6 +60,20 @@ void AWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 void AWeapon::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Attachments are part of the gun: ride on the gun mesh (so they drop, hide and highlight with it)
+	// and never collide (they must not block shots or push the player)
+	TArray<UMeshComponent*> Attachments;
+	GetAttachmentMeshes(Attachments);
+	for (UMeshComponent* Mesh : Attachments)
+	{
+		if (WeaponMesh && Mesh->GetAttachParent() != WeaponMesh && !Mesh->IsAttachedTo(WeaponMesh))
+		{
+			Mesh->AttachToComponent(WeaponMesh, FAttachmentTransformRules::KeepWorldTransform);
+		}
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	EnableCustomDepth(WeaponMesh && WeaponMesh->bRenderCustomDepth);
 
 	if(AreaSphere)
 	{
@@ -377,6 +392,35 @@ void AWeapon::EnableCustomDepth(bool bEnable)
 	if (WeaponMesh)
 	{
 		WeaponMesh->SetRenderCustomDepth(bEnable);
+		// Highlight the attachments with the gun
+		TArray<UMeshComponent*> Attachments;
+		GetAttachmentMeshes(Attachments);
+		for (UMeshComponent* Mesh : Attachments)
+		{
+			Mesh->SetCustomDepthStencilValue(WeaponMesh->CustomDepthStencilValue);
+			Mesh->SetRenderCustomDepth(bEnable);
+		}
+	}
+}
+
+void AWeapon::GetAttachmentMeshes(TArray<UMeshComponent*>& Out) const
+{
+	Out.Reset();
+	TInlineComponentArray<UMeshComponent*> Meshes(this);
+	for (UMeshComponent* Mesh : Meshes)
+	{
+		if (Mesh && Mesh != WeaponMesh) Out.Add(Mesh);
+	}
+}
+
+void AWeapon::SetWeaponOwnerNoSee(bool bNoSee)
+{
+	if (WeaponMesh) WeaponMesh->SetOwnerNoSee(bNoSee);
+	TArray<UMeshComponent*> Attachments;
+	GetAttachmentMeshes(Attachments);
+	for (UMeshComponent* Mesh : Attachments)
+	{
+		Mesh->SetOwnerNoSee(bNoSee);
 	}
 }
 
@@ -510,8 +554,8 @@ void AWeapon::OnWeaponEquipped()
 	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	// Ensure weapon mesh is visible when equipped
-	WeaponMesh->SetVisibility(true);
-	WeaponMesh->bOwnerNoSee = false;
+	WeaponMesh->SetVisibility(true, true);
+	SetWeaponOwnerNoSee(false);
 
 	// Explicitly hide pickup widget after mesh visibility changes
 	if (PickupWidget)
@@ -641,7 +685,11 @@ void AWeapon::Fire(const FVector& HitTarget)
 		}
 	}
 	SpendRound();
-	
+	// Bot hearing (T-0021): gunshots are loud and carry far. Server only; AI runs on the server.
+	if (HasAuthority())
+	{
+		UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 2.f, GetOwner(), 0.f, FName("Gunshot"));
+	}
 }
 
 void AWeapon::Dropped()
@@ -719,9 +767,36 @@ FVector AWeapon::GetMuzzleLocation() const
 	return MuzzleFlashSocket ? MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh()).GetLocation() : GetActorLocation();
 }
 
+FVector AWeapon::GetShotOrigin() const
+{
+	const FVector Muzzle = GetMuzzleLocation();
+	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
+	const APlayerController* PC = OwnerPawn ? Cast<APlayerController>(OwnerPawn->GetController()) : nullptr;
+	if (PC == nullptr || !PC->IsLocalController() || MaxShotOriginShift <= 0.f || GetWorld() == nullptr) return Muzzle;
+	// Without server-side rewind the server traces from its own muzzle; a shifted client start would show hits
+	// the server then drops at cover edges. Only the host's own shots are traced where they're fired.
+	if (!bUseServerSideRewind && !OwnerPawn->HasAuthority()) return Muzzle;
+
+	FVector CamLoc;
+	FRotator CamRot;
+	PC->GetPlayerViewPoint(CamLoc, CamRot);
+	const FVector OnAimLine = FMath::ClosestPointOnInfiniteLine(CamLoc, CamLoc + CamRot.Vector(), Muzzle);
+	const FVector Shift = (OnAimLine - Muzzle).GetClampedToMaxSize(MaxShotOriginShift);
+	if (Shift.SizeSquared() < 1.f) return Muzzle;
+	const FVector Candidate = Muzzle + Shift;
+
+	// Never start a shot through a wall: the gun and the player's eyes (what the server checks) must reach it
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShotOrigin), false, this);
+	Params.AddIgnoredActor(OwnerPawn);
+	FHitResult Hit;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Muzzle, Candidate, ECC_Visibility, Params)) return Muzzle;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, OwnerPawn->GetPawnViewLocation(), Candidate, ECC_Visibility, Params)) return Muzzle;
+	return Candidate;
+}
+
 FVector AWeapon::TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg) const
 {
-	const FVector TraceStart = GetMuzzleLocation();
+	const FVector TraceStart = GetShotOrigin();
 	const FVector Dir = (HitTarget - TraceStart).GetSafeNormal();
 	if (HalfAngleDeg <= KINDA_SMALL_NUMBER || Dir.IsNearlyZero()) return HitTarget;
 	return TraceStart + RandomDirInCone(Dir, HalfAngleDeg) * TRACE_LENGHT;

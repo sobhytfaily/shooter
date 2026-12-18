@@ -9,6 +9,7 @@
 #include "Components/TimelineComponent.h"
 #include "Shooter/CombatState.h"
 #include "Shooter/Team.h"
+#include "Shooter/Weapon/WeaponTypes.h"
 #include "ShooterCharacter.generated.h"
 
 
@@ -56,6 +57,12 @@ public:
 	bool bDisableGameplay = false;
 	UFUNCTION(BlueprintImplementableEvent)
 	void ShowSnipeScopeWidget(bool bShowScope);
+
+	// Only way C++ should show/hide the scope: calls the Blueprint event only when the state really changes.
+	// Telling the Blueprint to hide a scope that was never shown played its zoom animation in reverse, which flashed
+	// the sniper scope when aiming after death with any weapon.
+	void SetSniperScopeVisible(bool bVisible);
+	bool bSniperScopeShown = false;
 
 	UFUNCTION(BlueprintImplementableEvent)
 		void ShowHitMarker();
@@ -130,6 +137,9 @@ public:
 	// Called by UCombatComponent::SetAiming (local player) to feed the predicted aim move flag
 	void SetAimMoveFlag(bool bAim);
 	class UShooterMovementComponent* GetShooterMovement() const;
+	float GetFallGravityMultiplier() const { return FallGravityMultiplier; }
+	float GetFallGravityFullSpeed() const { return FallGravityFullSpeed; }
+	bool IsOnLadderState() const { return bIsOnLadder; }
 
 	// Sliding (UShooterMovementComponent::CMOVE_Slide). True on every machine (the mode replicates to other clients).
 	UFUNCTION(BlueprintPure, Category = "Movement")
@@ -158,6 +168,10 @@ public:
 
 	UFUNCTION(Server, Reliable)
 		void ServerLeaveGame();
+
+	// Pause menu RESPAWN: kill yourself (counts as a death, no kill credit) and respawn normally
+	UFUNCTION(Server, Reliable)
+		void ServerSelfRespawn();
 
 	FOnLeftGame OnLeftGame;
 
@@ -208,6 +222,8 @@ protected:
 	UFUNCTION()
 	void RecieveDamage(AActor*  DamagedActor, float Damage, const UDamageType* DamageType, class AController* InstigatorController, AActor* DamageCauser);
 	virtual void Jump() override;
+	/** Jumping is allowed while climbing: it lets go of the ladder (movement mode change drops the ladder state) */
+	virtual bool CanJumpInternal_Implementation() const override;
 	UPROPERTY(EditAnywhere, Category = "Combat")
 	class UAnimMontage* FireMontage;
 	UPROPERTY(EditAnywhere, Category = "Combat")
@@ -230,7 +246,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
 		float SprintStepDistance = 175.f;
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
-		float SprintFootstepVolume = 1.f;
+		float SprintFootstepVolume = 0.3f;   // the jog footstep cues play at 0.2-0.3
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
 		USoundBase* SlideStartSound;
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
@@ -248,6 +264,53 @@ protected:
 	UPROPERTY(Transient)
 		class UAudioComponent* SlideScrapeAudio;
 	float SprintStepAccum = 0.f;
+
+	// Slide effects (animation + sounds) run once per slide on every machine. Remote copies get them from the
+	// replicated movement mode and, as a backup, from this flag the server keeps in sync.
+	UPROPERTY(ReplicatedUsing = OnRep_SlideFx)
+		bool bSlideFx = false;
+	UFUNCTION()
+		void OnRep_SlideFx();
+	bool bSlideFxActive = false;
+	void StartSlideEffects();
+	void StopSlideEffects();
+
+	// Falling gets heavier the longer you drop (extra gravity while moving down), like real free fall
+	UPROPERTY(EditAnywhere, Category = "Movement")
+		float FallGravityMultiplier = 1.6f;
+	UPROPERTY(EditAnywhere, Category = "Movement")
+		float FallGravityRampTime = 0.5f;   // seconds of falling to reach the full multiplier
+	// Downward speed at which the full multiplier applies (UShooterMovementComponent::GetGravityZ)
+	UPROPERTY(EditAnywhere, Category = "Movement")
+		float FallGravityFullSpeed = 700.f;
+
+	// Ladder state is set by overlap events on the server and on the owning client separately. If either misses
+	// the exit, the player kept zero gravity and W flew them upward: drop the state when no ladder is overlapped.
+	void ValidateLadderState(float DeltaTime);
+	float LadderLostTime = 0.f;
+	float LadderCheckAccum = 0.f;
+	float SpawnedAtTime = 0.f;   // world time this pawn began play (self-respawn cooldown)
+	// Actors overlapping us when the climb started (a ladder or the watchtower's ladder volume). Empty when a bot's
+	// nav link started it, which skips the check.
+	TArray<TWeakObjectPtr<AActor>> LadderSources;
+	// Where the climb started: drifting away sideways (onto the tower platform, strafing off) ends the climb
+	FVector LadderEnterLocation = FVector::ZeroVector;
+	// Playtest diagnostics for the ladder float bug (LogLadder lines in the game log)
+	float LadderLogAccum = 0.f;
+	float LadderReentryBlockedUntil = 0.f;
+	float RisingTime = 0.f;
+	/** Off the ladder, movement must use the class defaults again (gravity, flying values); logs and repairs if not */
+	void CheckMovementSanity(float DeltaTime);
+	void TryStepOverSmallLip(float DeltaTime);
+	float LipStuckTime = 0.f;
+
+	// Mouse wheel cycles weapons
+	void WheelSwapWeapon();
+	float LastWheelSwapTime = -10.f;
+
+	// Set on the server just before Health changes from environmental damage (falls), so no hurt feedback plays
+	UPROPERTY(Replicated)
+		bool bLastDamageEnvironmental = false;
 	void UpdateSprintFootsteps(float DeltaTime);
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		UAnimMontage* ThrowGrenadeMontage;
@@ -507,4 +570,17 @@ public:
 	bool IsHoldingTheFlag() const;
 	ETeam GetTeam();
 	bool IsLocallyReloading();
+
+	// ---- Bot brain hooks (T-0023). Server only, bots only; players use the input handlers. ----
+	// Holds / releases the sprint button (UpdateSprint still applies the normal rules)
+	void SetBotSprint(bool bSprint);
+	// Equipped weapon state for decisions. False when no weapon is equipped.
+	bool GetBotWeaponStatus(int32& OutMagAmmo, int32& OutMagCapacity, int32& OutCarried, bool& bOutAutomatic, bool& bOutSecondaryUsable) const;
+	// Swaps primary and secondary through the normal swap path (no-op when not allowed)
+	void BotSwapWeapon();
+	// Picks up the weapon the bot's pickup sphere overlaps through the same CombatComponent::EquipWeapon path players use.
+	// Expected (optional) must be that weapon. Server only, bots only. False when nothing was equipped.
+	bool BotEquipOverlappingWeapon(const class AWeapon* Expected);
+	// Loadout summary for pickup / weapon-choice decisions (T-0025)
+	bool GetBotLoadout(EWeaponType& OutPrimary, bool& bOutHasSecondary, EWeaponType& OutSecondary, int32& OutSecondaryRounds, int32& OutFrags, int32& OutSmokes) const;
 };

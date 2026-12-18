@@ -58,6 +58,17 @@ void AShooterHud::AddAnnouncement()
 		}
 	}
 }
+void AShooterHud::AddFeedMessage(const FString& Message)
+{
+	// Same feed as kills: reuse the elim path with the text swapped in afterwards
+	const int32 Before = ElimMessages.Num();
+	AddElimAnnouncement(TEXT(""), TEXT(""), false);
+	if (ElimMessages.Num() > Before && ElimMessages.Last())
+	{
+		ElimMessages.Last()->SetMessageText(Message);
+	}
+}
+
 void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, bool bLocalKill)
 {
 	OwningPlayer = OwningPlayer == nullptr ? GetOwningPlayerController() : OwningPlayer;
@@ -67,6 +78,7 @@ void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, 
 		if (ElimAnnouncementWidget)
 		{
 			ElimAnnouncementWidget->SetElimAnnouncementText(AttackerName, VictimName);
+			ElimAnnouncementWidget->SetLifetime(ElimAnnouncementTime);
 			ElimAnnouncementWidget->AddToViewport();
 			AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(OwningPlayer->GetPawn());
 			if (ShooterCharacter && bLocalKill)
@@ -80,11 +92,9 @@ void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, 
 					UCanvasPanelSlot* CanvasSlot = UWidgetLayoutLibrary::SlotAsCanvasSlot(msg->AnnouncementBox);
 					if (CanvasSlot)
 					{
-						FVector2D Position = CanvasSlot->GetPosition();
-						FVector2D NewPosition(CanvasSlot->GetPosition().X,
-							Position.Y - CanvasSlot->GetSize().Y
-						);
-						CanvasSlot->SetPosition(NewPosition);
+						// Newest message takes the top row; older ones step down
+						const FVector2D Position = CanvasSlot->GetPosition();
+						CanvasSlot->SetPosition(FVector2D(Position.X, Position.Y + UElimAnnouncement::FeedRowStep));
 
 					}
 					
@@ -176,6 +186,21 @@ void AShooterHud::DrawHUD()
 		{
 			FVector2D Spread(0.f, SpreadScaled);
 			DrawCrosshair(HUDPackage.CrosshairsBottom, ViewportCenter, Spread, HUDPackage.CrosshairColor);
+		}
+
+		// Shot blocked by something in front of the gun: mark where the bullet will actually land
+		if (HUDPackage.bShotBlocked && HUDPackage.CrosshairsCenter && OwningPlayer)
+		{
+			FVector2D Screen;
+			if (OwningPlayer->ProjectWorldLocationToScreen(HUDPackage.BlockedLocation, Screen, true))
+			{
+				const float S = FMath::Max(6.f, ViewportSize.Y * 0.009f);
+				const FLinearColor Mark(1.f, 0.25f, 0.2f, 0.95f);
+				DrawLine(Screen.X - S, Screen.Y - S, Screen.X + S, Screen.Y + S, Mark, 2.f);
+				DrawLine(Screen.X - S, Screen.Y + S, Screen.X + S, Screen.Y - S, Mark, 2.f);
+				// Faint line from the crosshair to the mark so it reads as "your shot goes here"
+				DrawLine(ViewportCenter.X, ViewportCenter.Y, Screen.X, Screen.Y, FLinearColor(1.f, 0.25f, 0.2f, 0.35f), 1.f);
+			}
 		}
 	}
 }

@@ -23,6 +23,9 @@ public:
 	bool bWantsToAim = false;
 
 	virtual float GetMaxSpeed() const override;
+	// Falling gets heavier the faster you drop. Uses only the simulated velocity, so client prediction and the
+	// server's replay of the same move get the same gravity (a per-Tick GravityScale ramp caused corrections).
+	virtual float GetGravityZ() const override;
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
 	virtual class FNetworkPredictionData_Client* GetPredictionData_Client() const override;
 

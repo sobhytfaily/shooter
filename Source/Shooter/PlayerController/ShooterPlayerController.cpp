@@ -21,6 +21,7 @@
 #include "Shooter/HUD/ScoreboardWidget.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Misc/ConfigCacheIni.h"
+#include "MultiplayerSessionsSubsystem.h"
 #include "TimerManager.h"
 
 void AShooterPlayerController::BeginPlay()
@@ -323,6 +324,30 @@ void AShooterPlayerController::ClientElimAnnoucement_Implementation(AShooterPlay
 
 			ShooterHUD->AddElimAnnouncement(Attacker->GetPlayerName(), Victim->GetPlayerName());
 		}
+	}
+}
+
+void AShooterPlayerController::ClientReturnToMainMenuWithTextReason_Implementation(const FText& ReturnReason)
+{
+	if (!HasAuthority())
+	{
+		if (UGameInstance* GI = GetGameInstance())
+		{
+			if (UMultiplayerSessionsSubsystem* Sessions = GI->GetSubsystem<UMultiplayerSessionsSubsystem>())
+			{
+				Sessions->BeginHostMigration();
+			}
+		}
+	}
+	Super::ClientReturnToMainMenuWithTextReason_Implementation(ReturnReason);
+}
+
+void AShooterPlayerController::ClientFeedMessage_Implementation(const FString& Message)
+{
+	ShooterHUD = ShooterHUD == nullptr ? Cast<AShooterHud>(GetHUD()) : ShooterHUD;
+	if (ShooterHUD)
+	{
+		ShooterHUD->AddFeedMessage(Message);
 	}
 }
 

@@ -8,6 +8,10 @@
 #include "Engine/World.h"
 #include "Engine/LocalPlayer.h"
 #include "UObject/UObjectGlobals.h"
+#include "Engine/Engine.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
+#include "Containers/Ticker.h"
 
 #if MPSESSIONS_WITH_STEAM
 THIRD_PARTY_INCLUDES_START
@@ -43,12 +47,84 @@ void UMultiplayerSessionsSubsystem::Initialize(FSubsystemCollectionBase& Collect
 	}
 
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
+	SnapshotTickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &ThisClass::TickMatchSnapshot), 2.f);
+	if (GEngine)
+	{
+		NetworkFailureHandle = GEngine->OnNetworkFailure().AddUObject(this, &ThisClass::HandleNetworkFailure);
+	}
+}
+
+bool UMultiplayerSessionsSubsystem::TickMatchSnapshot(float DeltaTime)
+{
+	UGameInstance* GI = GetGameInstance();
+	UWorld* World = GI ? GI->GetWorld() : nullptr;
+	if (World == nullptr || World->GetNetMode() != NM_Client || !SessionInterface.IsValid()) return true;
+	const FNamedOnlineSession* Session = SessionInterface->GetNamedSession(NAME_GameSession);
+	AGameStateBase* GameState = World->GetGameState();
+	if (Session == nullptr || GameState == nullptr || !Session->OwningUserId.IsValid()) return true;
+
+	const FString HostId = Session->OwningUserId->ToString();
+	FString Type;
+	if (Session->SessionSettings.Get(FName("MatchType"), Type) && !Type.IsEmpty()) SnapshotMatchType = Type;
+	if (Session->SessionSettings.NumPublicConnections > 0) SnapshotNumConnections = Session->SessionSettings.NumPublicConnections;
+
+	FUniqueNetIdRepl LocalId;
+	if (GetLocalPlayerNetId(LocalId) && LocalId.IsValid()) LocalIdString = LocalId->ToString();
+
+	SnapshotSuccessors.Reset();
+	SnapshotNames.Reset();
+	for (APlayerState* PS : GameState->PlayerArray)
+	{
+		if (PS == nullptr || PS->IsABot() || !PS->GetUniqueId().IsValid()) continue;
+		const FString Id = PS->GetUniqueId()->ToString();
+		if (Id == HostId) continue;
+		SnapshotSuccessors.AddUnique(Id);
+		SnapshotNames.Add(Id, PS->GetPlayerName());
+	}
+	SnapshotSuccessors.Sort();
+	LastSnapshotTime = FPlatformTime::Seconds();
+	return true;
+}
+
+void UMultiplayerSessionsSubsystem::HandleNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString)
+{
+	// Only a client losing its connection to the host mid-match
+	if (World == nullptr || World->GetNetMode() != NM_Client) return;
+	if (FailureType != ENetworkFailure::ConnectionLost && FailureType != ENetworkFailure::ConnectionTimeout && FailureType != ENetworkFailure::FailureReceived) return;
+	UE_LOG(LogTemp, Warning, TEXT("[HostMigration] Network failure %d: %s"), (int32)FailureType, *ErrorString);
+	BeginHostMigration();
+}
+
+void UMultiplayerSessionsSubsystem::BeginHostMigration()
+{
+	if (bMigrationPending) return;
+	// Need a fresh snapshot and at least one other player besides us
+	if (FPlatformTime::Seconds() - LastSnapshotTime > 15.0 || SnapshotSuccessors.Num() < 2 || LocalIdString.IsEmpty() || !SnapshotSuccessors.Contains(LocalIdString))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[HostMigration] Not migrating (players=%d)"), SnapshotSuccessors.Num());
+		return;
+	}
+	bMigrationPending = true;
+	NewHostId = SnapshotSuccessors[0];
+	NewHostName = SnapshotNames.FindRef(NewHostId);
+	UE_LOG(LogTemp, Warning, TEXT("[HostMigration] New host %s (%s), mode %s, %d players. Local is host: %d"),
+		*NewHostName, *NewHostId, *SnapshotMatchType, SnapshotNumConnections, IsLocalPlayerNewHost() ? 1 : 0);
+}
+
+void UMultiplayerSessionsSubsystem::ClearMigration()
+{
+	bMigrationPending = false;
+	NewHostId.Reset();
+	NewHostName.Reset();
+	LastSnapshotTime = -1000.0;
 }
 
 void UMultiplayerSessionsSubsystem::Deinitialize()
 {
 	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
 	PostLoadMapHandle.Reset();
+	FTSTicker::GetCoreTicker().RemoveTicker(SnapshotTickerHandle);
+	if (GEngine) GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
 
 	Super::Deinitialize();
 }

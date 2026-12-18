@@ -24,7 +24,9 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 	if (MuzzleFlashSocket && world)
 	{
 		FTransform SocketTransform = MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh());
-		FVector ToTarget = HitTarget - SocketTransform.GetLocation();
+		// The local shooter's bullets start on the aim line (see GetShotOrigin); server copies use the muzzle
+		const FVector SpawnLocation = InstigatorPawn->IsLocallyControlled() ? GetShotOrigin() : SocketTransform.GetLocation();
+		FVector ToTarget = HitTarget - SpawnLocation;
 		FRotator TargetRotation = ToTarget.Rotation();
 		FActorSpawnParameters SpawnParams;
 		SpawnParams.Owner = GetOwner();
@@ -39,14 +41,14 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 				{
 					if (ProjectileClass)
 					{
-						SpawnedProjectile = world->SpawnActor<AProjectile>(ProjectileClass, SocketTransform.GetLocation(), TargetRotation, SpawnParams);
+						SpawnedProjectile = world->SpawnActor<AProjectile>(ProjectileClass, SpawnLocation, TargetRotation, SpawnParams);
 						if (SpawnedProjectile)
 						{
 							SpawnedProjectile->bUseServerSideRewind = false;
 							SpawnedProjectile->damage = Damage;
 							SpawnedProjectile->headShotDamage = HeadShotDamage;
 							SpawnedProjectile->SourceWeapon = this;
-							SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
+							SpawnedProjectile->TraceStart = SpawnLocation;
 							SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
 						}
 					}
@@ -55,12 +57,12 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 				{
 					if (ServerSideRewindProjectileClass)
 					{
-						SpawnedProjectile = world->SpawnActor<AProjectile>(ServerSideRewindProjectileClass, SocketTransform.GetLocation(), TargetRotation, SpawnParams);
+						SpawnedProjectile = world->SpawnActor<AProjectile>(ServerSideRewindProjectileClass, SpawnLocation, TargetRotation, SpawnParams);
 						if (SpawnedProjectile)
 						{
 							SpawnedProjectile->bUseServerSideRewind = true;
 							SpawnedProjectile->SourceWeapon = this;
-							SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
+							SpawnedProjectile->TraceStart = SpawnLocation;
 							SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
 
 							// This server bullet deals no damage; the remote shooter will claim its hit via
@@ -83,12 +85,12 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 					// The server will spawn the real replicated projectile via ServerFire → MulticastFire.
 					if (ServerSideRewindProjectileClass)
 					{
-						SpawnedProjectile = world->SpawnActor<AProjectile>(ServerSideRewindProjectileClass, SocketTransform.GetLocation(), TargetRotation, SpawnParams);
+						SpawnedProjectile = world->SpawnActor<AProjectile>(ServerSideRewindProjectileClass, SpawnLocation, TargetRotation, SpawnParams);
 						if (SpawnedProjectile)
 						{
 							SpawnedProjectile->bUseServerSideRewind = true;
 							SpawnedProjectile->SourceWeapon = this;
-							SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
+							SpawnedProjectile->TraceStart = SpawnLocation;
 							SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
 						}
 					}
@@ -103,7 +105,7 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 			{
 				if (ProjectileClass)
 				{
-					SpawnedProjectile = world->SpawnActor<AProjectile>(ProjectileClass, SocketTransform.GetLocation(), TargetRotation, SpawnParams);
+					SpawnedProjectile = world->SpawnActor<AProjectile>(ProjectileClass, SpawnLocation, TargetRotation, SpawnParams);
 					if (SpawnedProjectile)
 					{
 						SpawnedProjectile->bUseServerSideRewind = false;
@@ -112,7 +114,7 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 						SpawnedProjectile->Owner = InstigatorPawn;
 						SpawnedProjectile->SourceWeapon = this;
 						// Set TraceStart so damage falloff calculation in OnHit uses correct distance
-						SpawnedProjectile->TraceStart = SocketTransform.GetLocation();
+						SpawnedProjectile->TraceStart = SpawnLocation;
 						SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
 					}
 				}

@@ -85,6 +85,10 @@ private:
 	// Built in code under Host/Join
 	UPROPERTY()
 	UButton* SettingsButton = nullptr;
+	// The Blueprint's EXIT button (found by its label)
+	UButton* FindExitButton() const;
+	// SETTINGS and EXIT as a matching pair under the play stack
+	void LayoutSecondaryButtons(const FVector2D& StackSize, float Gap);
 
 	UFUNCTION()
 	void SettingsButtonClicked();
@@ -96,6 +100,12 @@ private:
 	TObjectPtr<class UMultiplayerPanel> MultiplayerPanel;
 	void OpenMultiplayerPanel();
 	void PanelError(const FString& Message);
+
+	// Host migration: host a new lobby, or keep searching for the new host's lobby
+	void StartHostMigration();
+	void MigrationFindTick();
+	FTimerHandle MigrationTimer;
+	int32 MigrationAttempts = 0;
 	// Hides the legacy mode checkboxes, their labels and the player-count text box from the Blueprint layout
 	void HideLegacyMatchControls();
 	// Same size / edge for PLAY VS BOTS and MULTIPLAYER

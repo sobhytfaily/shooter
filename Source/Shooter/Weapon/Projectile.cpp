@@ -1,6 +1,7 @@
 
 
 #include "Projectile.h"
+#include "Perception/AISense_Hearing.h"
 #include "Components/BoxComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Particles/ParticleSystemComponent.h"
@@ -115,6 +116,8 @@ void AProjectile::ExplodeDamage()
 {
 	if (HasAuthority())
 	{
+		// Bots hear explosions from far away (T-0021)
+		UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 3.f, GetInstigator(), 0.f, FName("Explosion"));
 		AController* FiringController = GetFiringController();
 		if (FiringController)
 		{

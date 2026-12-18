@@ -23,7 +23,7 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 	if (MuzzleFlashSocket)
 	{
 		FTransform SocketTransform = MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh());
-		FVector Start = SocketTransform.GetLocation();
+		FVector Start = GetShotOrigin();
 
 		FHitResult FireHit;
 		WeaponTraceHit(Start, HitTarget, FireHit);
@@ -65,7 +65,8 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 						ShooterCharacter,
 						Start,
 						HitTarget,
-						PlayerController->GetServerTime() - PlayerController->SingleTripTime
+						PlayerController->GetServerTime() - PlayerController->SingleTripTime,
+						FireHit.BoneName == FName("head") || FireHit.BoneName == FName("neck_01")
 					);
 				}
 			}
