@@ -22,4 +22,10 @@ private:
 
 	UPROPERTY(EditAnywhere)
 	TSubclassOf<AProjectile> ServerSideRewindProjectileClass;
+	/** Direction that lands an arcing projectile on the aim point */
+	FRotator GetLaunchRotation(const FVector& From, const FVector& Target) const;
+
+	// Arcing projectiles are lofted to land on the aim point up to this far away (cm); beyond it they fall short. 0 = fired straight.
+	UPROPERTY(EditAnywhere, Category = "Projectile")
+	float LoftRange = 0.f;
 };

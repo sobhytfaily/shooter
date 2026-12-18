@@ -95,16 +95,12 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 			UGameplayStatics::SpawnEmitterAtLocation(
 				GetWorld(),
 				MuzzleFlash,
-				SocketTransform
+				GetEffectTransform(SocketTransform)
 			);
 		}
 		if (FireSound)
 		{
-			UGameplayStatics::PlaySoundAtLocation(
-				this,
-				FireSound,
-				GetActorLocation()
-			);
+			PlayShotSound(FireSound);
 		}
 	}
 }
@@ -142,7 +138,8 @@ void AHitScanWeapon::WeaponTraceHit(const FVector& TraceStart, const FVector& Hi
 			UParticleSystemComponent* Beam = UGameplayStatics::SpawnEmitterAtLocation(
 				World,
 				BeamParticle,
-				TraceStart,
+				// The shot starts on the aim line; its smoke has to leave the barrel the shooter sees
+				GetEffectTransform(FTransform(GetMuzzleLocation())).GetLocation(),
 				FRotator::ZeroRotator,
 				true
 			);

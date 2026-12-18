@@ -40,6 +40,8 @@ public:
 	void JumpToShotgunEnd();
 	/** Server: adds carried ammo. Returns false (nothing added) for an untracked type or when already at MaxCarriedAmmo. */
 	bool PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount);
+	/** Server: add frags / smokes up to the carry limit. False when already full. */
+	bool PickUpGrenades(bool bSmoke, int32 Amount);
 
 	bool bLocallyReloading = false;
 
@@ -283,7 +285,7 @@ public:
 	float GetCurrentSpreadDeg() const;
 	// Crouching on the ground tightens the whole spread (base + bloom + movement)
 	UPROPERTY(EditAnywhere, Category = "Combat|Spread")
-		float CrouchSpreadScale = 0.65f;
+		float CrouchSpreadScale = 0.78f;
 protected:
 
 
@@ -390,6 +392,8 @@ public:
 	UFUNCTION()
 	void OnRep_HoldingTheFlag();
 public:
+	/** Local player: the throw is wound up and waiting for the button to be released */
+	FORCEINLINE bool IsHoldingGrenade() const { return bGrenadeHeld; }
 	FORCEINLINE int32 GetGernades() const { return Gerandes; }
 	FORCEINLINE int32 GetSmokeGernades() const { return SmokeGerandes; }
 	// Read-only access for the match HUD (UMatchHudWidget)

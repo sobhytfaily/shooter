@@ -224,7 +224,9 @@ void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	// Cancelled (uncrouch / jump) or lost the floor
 	FFindFloorResult Floor;
 	FindFloor(UpdatedComponent->GetComponentLocation(), Floor, false);
-	if (!bWantsToCrouch || !Floor.IsWalkableFloor())
+	// Seen on other machines, a slide starts and ends when the server says so
+	const bool bWatched = CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
+	if ((!bWantsToCrouch && !bWatched) || !Floor.IsWalkableFloor())
 	{
 		if (Floor.IsWalkableFloor()) ExitSlide(); else SetMovementMode(MOVE_Falling);
 		StartNewPhysics(DeltaTime, Iterations);
@@ -281,7 +283,7 @@ void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	{
 		CurrentFloor = NewFloor;
 		AdjustFloorHeight();
-		if (Velocity.SizeSquared2D() < FMath::Square(SlideExitSpeed)) ExitSlide();
+		if (!bWatched && Velocity.SizeSquared2D() < FMath::Square(SlideExitSpeed)) ExitSlide();
 	}
 	else
 	{

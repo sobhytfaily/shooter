@@ -28,9 +28,9 @@ public:
 	static FOnMenuPlayVsBots OnPlayVsBotsRequested;
 	static FOnMenuSettings OnSettingsRequested;
 
-	// Bot mode isn't finished yet: show the Play vs Bots button disabled with a COMING SOON tag
+	// Locks the Play vs Bots button with a COMING SOON tag
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Menu")
-	bool bBotsComingSoon = true;
+	bool bBotsComingSoon = false;
 
 	// Font of the Host button's label, so panels opened from the menu can match its look
 	FSlateFontInfo GetMenuFont() const;
@@ -110,7 +110,7 @@ private:
 	void HideLegacyMatchControls();
 	// Same size / edge for PLAY VS BOTS and MULTIPLAYER
 	void LayoutPlayButtons();
-	// Play vs Bots shown greyed out with a COMING SOON tag until bot mode ships
+	// Play vs Bots greyed out with a COMING SOON tag (see bBotsComingSoon)
 	void ApplyBotsComingSoon();
 
 	// The subsystem designed to handle all online session functionality

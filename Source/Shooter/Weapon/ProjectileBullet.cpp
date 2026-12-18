@@ -140,6 +140,8 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 void AProjectileBullet::BeginPlay()
 {
 	Super::BeginPlay();
+	// Bullets fly straight to the aim point; with drop they landed over a metre low at 100 m. The rewind check assumes the same.
+	if (ProjectileMovementComponent) ProjectileMovementComponent->ProjectileGravityScale = 0.f;
 
 	//FPredictProjectilePathParams PathParams;
 	//PathParams.bTraceWithChannel = true;

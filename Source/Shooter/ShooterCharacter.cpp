@@ -31,6 +31,7 @@
 #include "Particles/ParticleSystemComponent.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "OverheadWidget.h"
+#include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 #include "Misc/ScopeExit.h"
 #include "Perception/AISense_Hearing.h"
 
@@ -69,6 +70,7 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 	Buff->SetIsReplicated(true);
 
 	LagCompensation = CreateDefaultSubobject<ULagCompensationComponent>(TEXT("LagCompensation"));
+	FirstPersonRig = CreateDefaultSubobject<UFirstPersonRigComponent>(TEXT("FirstPersonRig"));
 
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECollisionChannel::ECC_Camera, ECollisionResponse::ECR_Ignore);
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_SkeletalMesh, ECollisionResponse::ECR_Ignore);
@@ -90,16 +92,20 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 	GetCharacterMovement()->MaxStepHeight = 50.f;
 	GetCharacterMovement()->PerchRadiusThreshold = 8.f;
 
-	// Network smoothing settings to prevent jitter
-	GetCharacterMovement()->NetworkSmoothingMode = ENetworkSmoothingMode::Linear;
+	// How other players glide between network updates. Measured with 45 ms lag, 15 ms jitter and 2% loss: Linear makes
+	// them jump in about 20% of the frames, Exponential in 1-2%.
+	GetCharacterMovement()->NetworkSmoothingMode = ENetworkSmoothingMode::Exponential;
+	GetCharacterMovement()->NetworkSimulatedSmoothLocationTime = 0.1f;
+	GetCharacterMovement()->NetworkSimulatedSmoothRotationTime = 0.05f;
 	GetCharacterMovement()->NetworkMaxSmoothUpdateDistance = 256.f;  // Increased from default 64
 	GetCharacterMovement()->NetworkNoSmoothUpdateDistance = 512.f;   // Increased from default 128
-	GetCharacterMovement()->ListenServerNetworkSimulatedSmoothLocationTime = 0.04f; // Faster smoothing
-	GetCharacterMovement()->ListenServerNetworkSimulatedSmoothRotationTime = 0.04f; // Faster smoothing
+	GetCharacterMovement()->ListenServerNetworkSimulatedSmoothLocationTime = 0.1f;   // only what the host sees; hits use the true position
+	GetCharacterMovement()->ListenServerNetworkSimulatedSmoothRotationTime = 0.05f;
 
 	TurningInPlace = ETurningInPlace::ETIP_NotTurning;
 	SetNetUpdateFrequency(66.f);
 	SetMinNetUpdateFrequency(33.f);
+	bAlwaysRelevant = true;   // the maps are longer than the default 150 m, beyond which players would vanish
 	
 	DesolveTimeline = CreateDefaultSubobject<UTimelineComponent>(TEXT("DesolveTimelineComponent"));
 	AttachedGernade = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("GernadeMesh"));
@@ -222,13 +228,6 @@ void AShooterCharacter::PostInitializeComponents()
 		}
 	}
 	
-}
-
-void AShooterCharacter::OnRep_ReplicatedMovement()
-{
-	Super::OnRep_ReplicatedMovement();
-	SimProxiesTurn();
-	TimeSinceLastMovementReplication = 0.f;
 }
 
 void AShooterCharacter::BeginPlay()
@@ -367,9 +366,11 @@ void AShooterCharacter::Tick(float DeltaTime)
 	// Handle sprint
 	UpdateSprint();
 	UpdateSprintFootsteps(DeltaTime);
+	UpdateGearSounds(DeltaTime);
 	ValidateLadderState(DeltaTime);
 	CheckMovementSanity(DeltaTime);
 	TryStepOverSmallLip(DeltaTime);
+	UpdateLyraGrip(DeltaTime);
 	if (HasAuthority())
 	{
 		const bool bNowSliding = IsSliding();
@@ -518,11 +519,8 @@ void AShooterCharacter::RotateInPlace(float DeltaTime)
 	}
 	else
 	{
-		TimeSinceLastMovementReplication += DeltaTime;
-		if (TimeSinceLastMovementReplication > 0.25f)
-		{
-			OnRep_ReplicatedMovement();
-		}
+		UpdateSeenAim(DeltaTime);
+		SimProxiesTurn(DeltaTime);
 		CalculateYO_Ptich();
 	}
 }
@@ -742,9 +740,23 @@ void AShooterCharacter::CrouchHoldReleased()
 		UnCrouch();
 	}
 }
+void AShooterCharacter::UpdateSeenAim(float DeltaTime)
+{
+	// Another player's aim arrives in steps, once per network update: glide between them so the gun and spine don't tick
+	const FRotator Aim = GetBaseAimRotation().GetNormalized();
+	const bool bFar = FMath::Abs(FMath::FindDeltaAngleDegrees(SeenAim.Yaw, Aim.Yaw)) > 120.f;   // respawn or teleport
+	SeenAim = bSeenAimValid && !bFar ? FMath::RInterpTo(SeenAim, Aim, DeltaTime, 25.f) : Aim;
+	bSeenAimValid = true;
+}
+
+FRotator AShooterCharacter::GetSeenAimRotation() const
+{
+	return bSeenAimValid && !IsLocallyControlled() ? SeenAim : GetBaseAimRotation();
+}
+
 void AShooterCharacter::CalculateYO_Ptich()
 {
-	AO_Pitch = GetBaseAimRotation().Pitch;
+	AO_Pitch = GetSeenAimRotation().Pitch;
 	if (AO_Pitch > 90.f && !IsLocallyControlled())
 	{
 		// map pitch from range {270, 360} to { -90, 0} 
@@ -846,35 +858,32 @@ float AShooterCharacter::CalculateSpeed() const
 	Velocity.Z = 0.f;
 	return Velocity.Size();
 }
-void AShooterCharacter::SimProxiesTurn()
+void AShooterCharacter::SimProxiesTurn(float DeltaTime)
 {
 	if (Combat == nullptr || Combat->EquippedWeapon == nullptr) return;
-	float speed = CalculateSpeed();
 	bRotateRootBone = false;
-	if (speed > 0.f)
+	const float Yaw = GetActorRotation().Yaw;
+	const float Turned = FMath::FindDeltaAngleDegrees(ProxyYaw, Yaw);   // positive = to the right
+	ProxyYaw = Yaw;
+	if (CalculateSpeed() > 0.f || DeltaTime <= KINDA_SMALL_NUMBER)
 	{
+		ProxyTurnRate = 0.f;
+		ProxyTurnHold = 0.f;
 		TurningInPlace = ETurningInPlace::ETIP_NotTurning;
 		return;
 	}
-	ProxyRotatorLastFrame = ProxyRotation;
-	ProxyRotation = GetActorRotation();
-	ProxyYaw = UKismetMathLibrary::NormalizedDeltaRotator(ProxyRotatorLastFrame, ProxyRotation).Yaw;
-	if (FMath::Abs(ProxyYaw) > TurnThreshold)
+	// The rotation arrives in steps: judge the average turning speed, and let a started turn finish
+	ProxyTurnRate = FMath::FInterpTo(ProxyTurnRate, Turned / DeltaTime, DeltaTime, 10.f);
+	ProxyTurnHold -= DeltaTime;
+	if (FMath::Abs(ProxyTurnRate) > ProxyTurnThreshold)
 	{
-		if (ProxyYaw > TurnThreshold)
-		{
-			TurningInPlace = ETurningInPlace::ETIP_Right;
-		}else if (ProxyYaw < -TurnThreshold)
-		{
-			TurningInPlace = ETurningInPlace::ETIP_Left;
-		}
-		else
-		{
-			TurningInPlace = ETurningInPlace::ETIP_NotTurning;
-		}
-		return;
+		TurningInPlace = ProxyTurnRate > 0.f ? ETurningInPlace::ETIP_Right : ETurningInPlace::ETIP_Left;
+		ProxyTurnHold = 0.25f;
 	}
-	TurningInPlace = ETurningInPlace::ETIP_NotTurning;
+	else if (ProxyTurnHold <= 0.f)
+	{
+		TurningInPlace = ETurningInPlace::ETIP_NotTurning;
+	}
 }
 void AShooterCharacter::GernadeButtonPressed()
 {
@@ -1009,7 +1018,7 @@ void AShooterCharacter::Jump()
 {
 	if (const UCharacterMovementComponent* M = GetCharacterMovement())
 	{
-		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s Jump pressed onLadder=%d mode=%d grav=%.2f jumpZ=%.0f vel=%s loc=%s"), *GetName(),
+		UE_LOG(LogTemp, Verbose, TEXT("[Ladder] %s Jump pressed onLadder=%d mode=%d grav=%.2f jumpZ=%.0f vel=%s loc=%s"), *GetName(),
 			bIsOnLadder ? 1 : 0, (int32)M->MovementMode.GetValue(), M->GravityScale, M->JumpZVelocity,
 			*M->Velocity.ToCompactString(), *GetActorLocation().ToCompactString());
 	}
@@ -1111,9 +1120,7 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 	// Hide weapon + arms/body from the owner so nothing pokes into the lens
 	// when pitching down. Other players still see them normally (bOwnerNoSee
 	// only hides from the local owner).
-	const bool bScopedSniper =
-		Combat && Combat->bAiming && Combat->EquippedWeapon
-		&& Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle;
+	const bool bScopedSniper = IsScoped();
 	const bool bTPClose = !bExitingFirstPerson && !inFirst && FollowCamera
 		&& (FollowCamera->GetComponentLocation() - GetActorLocation()).Size() < CameraThreshold;
 	// 0 = FPS, 1 = FPS scoped sniper, 2 = exiting FPS, 3 = TPS close, 4 = TPS far
@@ -1139,10 +1146,13 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 	// In first-person mode, always show weapon, hide mask
 	if (inFirst && !bExitingFirstPerson)
 	{
+		// The first-person rig draws its own arms and gun; the real ones only cast the shadow then
+		const bool bHideBody = bScopedSniper || (FirstPersonRig && FirstPersonRig->IsAvailable());
 
 		if (Combat && Combat->EquippedWeapon && Combat->EquippedWeapon->GetWeaponMesh())
 		{
-			Combat->EquippedWeapon->SetWeaponOwnerNoSee(bScopedSniper);
+			Combat->EquippedWeapon->SetWeaponOwnerNoSee(bHideBody);
+			Combat->EquippedWeapon->GetWeaponMesh()->SetCastHiddenShadow(true);
 		}
 		if (Combat && Combat->SecondaryWeapon && Combat->SecondaryWeapon->GetWeaponMesh())
 		{
@@ -1153,12 +1163,12 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 		// Keep shadow casting so the player still casts a local shadow.
 		if (GetMesh())
 		{
-			GetMesh()->SetOwnerNoSee(bScopedSniper);
+			GetMesh()->SetOwnerNoSee(bHideBody);
 			GetMesh()->bCastHiddenShadow = true;
 
 			// When NOT fully hidden via OwnerNoSee, hide head/neck bones explicitly
 			// so they never clip through the camera in first person.
-			if (!bScopedSniper)
+			if (!bHideBody)
 			{
 				SetFirstPersonBodyVisibility(true);
 			}
@@ -1504,7 +1514,7 @@ void AShooterCharacter::PlaySwapMontage()
 	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
 	if (AnimInstance && SwapMontage)
 	{
-		AnimInstance->Montage_Play(SwapMontage);
+		AnimInstance->Montage_Play(SwapMontage, SwapPlayRate);
 	}
 }
 void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
@@ -1953,14 +1963,14 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 {
 	{
 		const UCharacterMovementComponent* M = GetCharacterMovement();
-		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s %s SetIsOnLadder(%d) cur=%d player=%d loc=%s mode=%d grav=%.2f vel=%s"),
+		UE_LOG(LogTemp, Verbose, TEXT("[Ladder] %s %s SetIsOnLadder(%d) cur=%d player=%d loc=%s mode=%d grav=%.2f vel=%s"),
 			*GetName(), *LadderRoleName(this), bOnLadder ? 1 : 0, bIsOnLadder ? 1 : 0, IsPlayerControlled() ? 1 : 0,
 			*GetActorLocation().ToCompactString(), M ? (int32)M->MovementMode.GetValue() : -1, M ? M->GravityScale : -1.f,
 			M ? *M->Velocity.ToCompactString() : TEXT("-"));
 	}
 	if (bOnLadder && !bIsOnLadder && GetWorld() && GetWorld()->GetTimeSeconds() < LadderReentryBlockedUntil)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s re-entry ignored (just left the ladder)"), *GetName());
+		UE_LOG(LogTemp, Verbose, TEXT("[Ladder] %s re-entry ignored (just left the ladder)"), *GetName());
 		return;
 	}
 	// Overlap events fire on the server and on the owning client; both must apply the same change (NET-007).
@@ -1992,7 +2002,7 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 			}
 			FString Names;
 			for (const TWeakObjectPtr<AActor>& S : LadderSources) { if (S.IsValid()) Names += S->GetName() + TEXT(" "); }
-			UE_LOG(LogTemp, Log, TEXT("[Ladder] %s sources: %s"), *GetName(), Names.IsEmpty() ? TEXT("(none)") : *Names);
+			UE_LOG(LogTemp, Verbose, TEXT("[Ladder] %s sources: %s"), *GetName(), Names.IsEmpty() ? TEXT("(none)") : *Names);
 		}
 
 		// Enable flying movement for climbing
@@ -2208,6 +2218,27 @@ void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultip
 	}
 }
 
+void AShooterCharacter::UpdateGearSounds(float DeltaTime)
+{
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	const float Speed = GetVelocity().Size2D();
+	const bool bRun = IsSprinting();
+	const TArray<TObjectPtr<USoundBase>>& Sounds = bRun ? GearRunSounds : GearWalkSounds;
+	if (Sounds.Num() == 0 || !Move || !Move->IsMovingOnGround() || IsSliding() || Speed < 120.f)
+	{
+		GearStepAccum = 0.5f;   // the first hit comes with the first step
+		return;
+	}
+	GearStepAccum += Speed * DeltaTime / (bRun ? SprintStepDistance : 210.f);
+	if (GearStepAccum < 1.f) return;
+	GearStepAccum = FMath::Fmod(GearStepAccum, 1.f);
+	int32 Pick = FMath::RandRange(0, Sounds.Num() - 1);
+	if (Pick == LastGearSound) Pick = (Pick + 1) % Sounds.Num();
+	LastGearSound = Pick;
+	// Aiming and crouching move slowly and carefully, and sound like it
+	PlayCharacterSound(Sounds[Pick], GearVolume * FMath::GetMappedRangeValueClamped(FVector2D(200.f, 450.f), FVector2D(0.35f, 1.f), Speed) * FMath::FRandRange(0.85f, 1.f));
+}
+
 void AShooterCharacter::UpdateSprintFootsteps(float DeltaTime)
 {
 	const UCharacterMovementComponent* Move = GetCharacterMovement();
@@ -2257,7 +2288,7 @@ void AShooterCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, ui
 	// zero gravity set for climbing stays on and a jump carries the player upward forever.
 	if (bIsOnLadder || PrevMovementMode == MOVE_Flying)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s %s movement mode %d -> %d onLadder=%d"), *GetName(), *LadderRoleName(this),
+		UE_LOG(LogTemp, Verbose, TEXT("[Ladder] %s %s movement mode %d -> %d onLadder=%d"), *GetName(), *LadderRoleName(this),
 			(int32)PrevMovementMode, GetCharacterMovement() ? (int32)GetCharacterMovement()->MovementMode.GetValue() : -1, bIsOnLadder ? 1 : 0);
 	}
 	if (bIsOnLadder && GetCharacterMovement() && GetCharacterMovement()->MovementMode != MOVE_Flying)
@@ -2307,6 +2338,7 @@ void AShooterCharacter::StartSlideEffects()
 	{
 		SlideScrapeAudio = UGameplayStatics::SpawnSoundAttached(SlideScrapeSound, GetRootComponent(), NAME_None,
 			FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, SlideScrapeVolume);
+		if (SlideScrapeAudio && IsLocallyControlled() && IsPlayerControlled()) SlideScrapeAudio->bAllowSpatialization = false;   // centred for its own player
 	}
 }
 
@@ -2370,7 +2402,7 @@ void AShooterCharacter::ValidateLadderState(float DeltaTime)
 	{
 		LadderLogAccum = 0.f;
 		const UCharacterMovementComponent* M = GetCharacterMovement();
-		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s %s climbing loc=%s drift=%.0f rise=%.0f touching=%d sources=%d mode=%d grav=%.2f vel=%s"),
+		UE_LOG(LogTemp, Verbose, TEXT("[Ladder] %s %s climbing loc=%s drift=%.0f rise=%.0f touching=%d sources=%d mode=%d grav=%.2f vel=%s"),
 			*GetName(), *LadderRoleName(this), *GetActorLocation().ToCompactString(), Drift, Rise, bTouchingLadder ? 1 : 0,
 			LadderSources.Num(), M ? (int32)M->MovementMode.GetValue() : -1, M ? M->GravityScale : -1.f, M ? *M->Velocity.ToCompactString() : TEXT("-"));
 	}
@@ -2383,11 +2415,56 @@ void AShooterCharacter::ValidateLadderState(float DeltaTime)
 	LadderLostTime += Step;
 	if (LadderLostTime > 0.15f || Exit != Reason)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[Ladder] %s %s forced off the ladder: %s"), *GetName(), *LadderRoleName(this), *Exit);
+		UE_LOG(LogTemp, Verbose, TEXT("[Ladder] %s %s forced off the ladder: %s"), *GetName(), *LadderRoleName(this), *Exit);
 		LadderLostTime = 0.f;
 		if (UWorld* World = GetWorld()) LadderReentryBlockedUntil = World->GetTimeSeconds() + 0.6f;
 		SetIsOnLadder(false);
 	}
+}
+
+bool AShooterCharacter::IsScoped() const
+{
+	return Combat && Combat->bAiming && Combat->EquippedWeapon && Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle;
+}
+
+bool AShooterCharacter::IsPlayingHandsAction() const
+{
+	const UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (Anim == nullptr) return false;
+	for (const UAnimMontage* Montage : { ReloadMontage, ThrowGrenadeMontage, SwapMontage, ElimMontage })
+	{
+		// Active, not playing: a held grenade is a paused montage
+		if (Montage && Anim->Montage_IsActive(Montage)) return true;
+	}
+	return false;
+}
+
+bool AShooterCharacter::IsPlayingSwap() const
+{
+	const UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	return Anim && SwapMontage && Anim->Montage_IsActive(SwapMontage);
+}
+
+void AShooterCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	if (FirstPersonRig) FirstPersonRig->ModifyView(OutResult);
+}
+
+void AShooterCharacter::UpdateLyraGrip(float DeltaTime)
+{
+	if (!bUseLyraGrip || Combat == nullptr) return;
+	AWeapon* Weapon = Combat->GetHudEquippedWeapon();
+	if (Weapon == nullptr || Weapon->GetAttachParentSocketName() != FName("RightHandSocket")) return;
+
+	// Old (pre-Lyra) montages still hold the gun the old way: fade the correction out while they play
+	float Target = IsPlayingHandsAction() ? 0.f : 1.f;
+	if (IsSliding()) Target = 0.f;   // slide still uses the old (Mixamo) animation
+	LyraGripAlpha = FMath::FInterpTo(LyraGripAlpha, Target, DeltaTime, 12.f);
+
+	FTransform Rel;
+	Rel.Blend(FTransform::Identity, Weapon->GripOffset * LyraGripCorrection, LyraGripAlpha);
+	Weapon->SetActorRelativeTransform(Rel);
 }
 
 void AShooterCharacter::TryStepOverSmallLip(float DeltaTime)

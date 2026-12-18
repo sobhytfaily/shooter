@@ -8,11 +8,17 @@ public class Shooter : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "Niagara", "MultiplayerSessions", "OnlineSubsystem", "OnlineSubsystemSteam",
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "AnimationCore", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "Niagara", "MultiplayerSessions", "OnlineSubsystem", "OnlineSubsystemSteam",
 			// Bot mode (T-0018). StateTree / GameplayStateTree plugins must also be enabled in Shooter.uproject.
 			"AIModule", "NavigationSystem", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule"});
 
-		PrivateDependencyModuleNames.AddRange(new string[] {  });
+		PrivateDependencyModuleNames.AddRange(new string[] { "RHI" });
+
+		// Editor-only helpers (UShooterEditorUtils): anim blueprint asset retargeting
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "AnimGraph", "BlueprintGraph", "Kismet", "MeshDescription", "SkeletalMeshDescription" });
+		}
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });

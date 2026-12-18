@@ -31,10 +31,10 @@ public:
 
 	// Fall damage tunables
 	UPROPERTY(EditDefaultsOnly, Category = "FallDamage")
-	float FallDamageMinHeight = 300.f;   // Falls shorter than this deal no damage
+	float FallDamageMinHeight = 350.f;   // Falls shorter than this deal no damage
 
 	UPROPERTY(EditDefaultsOnly, Category = "FallDamage")
-	float FallDamageLethalHeight = 700.f; // Falls of this height (or more) are lethal
+	float FallDamageLethalHeight = 1000.f; // Falls of this height (or more) are lethal
 	void PlayFireMontage(bool bAiming);
 	void PlayReloadMontage();
 	void PlayHitReactMontage();
@@ -48,9 +48,24 @@ public:
 
 	void SetTeamColor(ETeam Team);
 	virtual void Destroyed() override;
+	virtual void CalcCamera(float DeltaTime, struct FMinimalViewInfo& OutResult) override;
+
+	/** Arms-only version of the character mesh (same skeleton), shown in first person. Empty = show the whole body like before. */
+	UPROPERTY(EditAnywhere, Category = "First Person")
+	TObjectPtr<class USkeletalMesh> FirstPersonArmsMesh;
+	UPROPERTY(VisibleAnywhere, Category = "First Person")
+	TObjectPtr<class UFirstPersonRigComponent> FirstPersonRig;
+	/** In first person and not on the way back to third person */
+	bool IsInFirstPersonView() const { return inFirst && !Changefov; }
+	bool IsScoped() const;
+	/** Reload, grenade throw, weapon swap or elimination is playing on the arms */
+	bool IsPlayingHandsAction() const;
+	bool IsPlayingSwap() const;
+	/** Speed of the weapon swap: the montage alone takes 1.7 s */
+	UPROPERTY(EditDefaultsOnly, Category = "Combat")
+	float SwapPlayRate = 1.5f;
 	UFUNCTION(Netmulticast, Reliable)
 	void MulticaseElim(bool bPlayerLeftGame);
-	virtual void OnRep_ReplicatedMovement() override;
 	UPROPERTY()
 	class AShooterPlayerState* ShooterPlayerState;
 	UPROPERTY(Replicated)
@@ -210,7 +225,12 @@ protected:
 	// First-person body visibility
 	void SetFirstPersonBodyVisibility(bool bFirstPerson);
 
-	void SimProxiesTurn();
+	void SimProxiesTurn(float DeltaTime);
+	void UpdateSeenAim(float DeltaTime);
+public:
+	/** Where this character aims: the exact view for its own player, a smoothed one for everybody who watches it. */
+	FRotator GetSeenAimRotation() const;
+protected:
 	void GernadeButtonPressed();
 	void GernadeButtonReleased();
 	void SmokeGernadeButtonPressed();
@@ -247,6 +267,13 @@ protected:
 		float SprintStepDistance = 175.f;
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
 		float SprintFootstepVolume = 0.3f;   // the jog footstep cues play at 0.2-0.3
+	// Gear moving on the body, one hit per step: soft while walking, fuller while sprinting. Empty = silent.
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		TArray<TObjectPtr<USoundBase>> GearWalkSounds;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		TArray<TObjectPtr<USoundBase>> GearRunSounds;
+	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
+		float GearVolume = 0.45f;
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
 		USoundBase* SlideStartSound;
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
@@ -302,6 +329,18 @@ protected:
 	/** Off the ladder, movement must use the class defaults again (gravity, flying values); logs and repairs if not */
 	void CheckMovementSanity(float DeltaTime);
 	void TryStepOverSmallLip(float DeltaTime);
+	void UpdateLyraGrip(float DeltaTime);
+	float LyraGripAlpha = 0.f;
+public:
+	// Lyra animation set: the rifle grip in Lyra poses is rotated vs the old anims, so the weapon gets this extra
+	// offset on top of RightHandSocket while a Lyra pose is playing (faded out during the old montages)
+	UPROPERTY(EditAnywhere, Category = "Animation|Lyra")
+	bool bUseLyraGrip = false;
+	UPROPERTY(EditAnywhere, Category = "Animation|Lyra")
+	FTransform LyraGripCorrection = FTransform(FRotator(-6.2f, -7.2f, 15.6f));
+	bool UsesLyraGrip() const { return bUseLyraGrip; }
+	float GetLyraGripAlpha() const { return bUseLyraGrip ? LyraGripAlpha : 0.f; }
+private:
 	float LipStuckTime = 0.f;
 
 	// Mouse wheel cycles weapons
@@ -312,6 +351,10 @@ protected:
 	UPROPERTY(Replicated)
 		bool bLastDamageEnvironmental = false;
 	void UpdateSprintFootsteps(float DeltaTime);
+	/** Clothes, webbing and a little metal, one hit per step */
+	void UpdateGearSounds(float DeltaTime);
+	float GearStepAccum = 0.f;
+	int32 LastGearSound = -1;
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		UAnimMontage* ThrowGrenadeMontage;
 	UPROPERTY(EditAnywhere, Category = "Combat")
@@ -428,11 +471,14 @@ private:
 	UPROPERTY(EditAnywhere)
 	float CameraThreshold = 150.f;
 	bool bRotateRootBone;
-	float TurnThreshold = 0.5f;
-	FRotator ProxyRotatorLastFrame;
-	FRotator ProxyRotation;
-	float ProxyYaw;
-	float TimeSinceLastMovementReplication;
+	/** Degrees per second from which another player standing still plays the turning steps. */
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float ProxyTurnThreshold = 35.f;
+	float ProxyYaw = 0.f;
+	float ProxyTurnRate = 0.f;
+	float ProxyTurnHold = 0.f;
+	FRotator SeenAim = FRotator::ZeroRotator;
+	bool bSeenAimValid = false;
 
 	float CalculateSpeed() const;
 
@@ -539,6 +585,7 @@ public:
 	void RefreshMouseSensitivity();
 	void SpawnDefaultWeapon();
 	void SetOverlappingWeapon(AWeapon* Weapon);
+	FORCEINLINE AWeapon* GetOverlappingWeapon() const { return OverlappingWeapon; }
 	bool IsWeaponEquipped();
 	bool IsAiming();
 	void PlayGernadeMontage();
@@ -551,6 +598,7 @@ public:
 	FVector GetHitTarget() const;
 	FORCEINLINE bool ShouldRotateRootBone() const { return bRotateRootBone; }
 	FORCEINLINE bool IsElimed() const { return bElimed; }
+	FORCEINLINE class UCombatComponent* GetCombat() const { return Combat; }
 	FORCEINLINE float getHealth() const { return Health; }
 	FORCEINLINE float getMaxHealth() const { return MaxHealth; }
 	ECombatState GetCombatState() const;

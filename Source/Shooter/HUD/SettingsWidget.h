@@ -120,6 +120,7 @@ protected:
 private:
 	void BuildLayout();
 	void BuildSettings(UVerticalBox* Body);
+	void BuildUpscalingRows();
 	void BuildControls(UVerticalBox* Column);
 	void AddSection(UVerticalBox* Body, const FString& Title);
 	USettingsSelectorRow* AddSelectorRow(UVerticalBox* Body, const FString& Label, const TArray<FString>& Options, int32 Index, TFunction<void(int32)> OnChanged);
@@ -150,4 +151,5 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> FovValue;
 	UPROPERTY() TArray<TObjectPtr<USettingsSelectorRow>> ScalabilityRows;   // per-feature quality rows, refreshed when Overall changes
 	UPROPERTY() TObjectPtr<USettingsSelectorRow> OverallRow;
+	UPROPERTY() TObjectPtr<UVerticalBox> UpscalingBox;
 };

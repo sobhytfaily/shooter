@@ -2,6 +2,7 @@
 
 
 #include "CombatComponent.h"
+#include "FirstPersonRigComponent.h"
 #include "Shooter/Weapon.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Engine/SkeletalMeshSocket.h"
@@ -145,6 +146,12 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 				HUDPackage.CrosshairsBottom = nullptr;
 				HUDPackage.CrosshairsTop = nullptr;
 			}
+			// Aiming: in first person the gun's own sights do the job, and the sniper has its scope. Over the shoulder keeps only the dot.
+			const bool bOwnSights = bAiming && (Character->IsInFirstPersonView() || Character->IsScoped());
+			HUDPackage.bShowCrosshair = EquippedWeapon && !Character->IsSprinting() && !Character->IsElimed() && !bOwnSights;
+			HUDPackage.bDotOnly = bAiming;
+			HUDPackage.OpticAlpha = EquippedWeapon && EquippedWeapon->bOpticReticle && Character->FirstPersonRig ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
+			HUDPackage.WeaponType = EquippedWeapon ? (uint8)EquippedWeapon->GetWeaponType() : 0;
 			//Calculate Crosshair Spread
 			FVector2D WalkSpeedRange(0.f, FMath::Max(Character->GetCharacterMovement()->GetMaxSpeed(), 1.f)); // predicted sprint/aim speed (T-0012)
 			FVector2D VelocityMultiplierRange(0.f, 1.f);
@@ -301,6 +308,13 @@ void UCombatComponent::Fire()
 	{
 		bCanFire = false;
 		UpdateBotHitTarget();
+		if (IsHumanControlled())
+		{
+			// Input runs before this component's tick: take the aim point of the view the player is looking at right now
+			FHitResult AimHit;
+			TraceUnderCrosshairs(AimHit);
+			HitTarget = AimHit.ImpactPoint;
+		}
 		if (EquippedWeapon)
 		{
 			// This shot uses the cone as it is now; then the spray blooms for the next one
@@ -330,9 +344,14 @@ void UCombatComponent::FireProjectileWeapon()
 	if (EquippedWeapon)
 	{
 		// Check if scatter should be applied based on aiming state
-		HitTarget = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
-		if(Character && !Character->HasAuthority())	LocalFire(HitTarget);
-		ServerFire(HitTarget, EquippedWeapon->FireDelay);
+		// Spread turns the shot but keeps its distance: lofted grenades need to know how far the target is
+		const FVector Origin = EquippedWeapon->GetShotOrigin();
+		const double Range = FVector::Dist(Origin, FVector(HitTarget));
+		const FVector Spread = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
+		// HitTarget itself stays on the crosshair: the body aims the gun at it, and must not jerk toward each shot's spread
+		const FVector ShotTarget = Origin + (Spread - Origin).GetSafeNormal() * Range;
+		if(Character && !Character->HasAuthority())	LocalFire(ShotTarget);
+		ServerFire(ShotTarget, EquippedWeapon->FireDelay);
 	}
 
 }
@@ -341,9 +360,9 @@ void UCombatComponent::FireHitScanWeapon()
 	if (EquippedWeapon)
 	{
 		// Check if scatter should be applied based on aiming state
-		HitTarget = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
-		if (Character && !Character->HasAuthority())	LocalFire(HitTarget);
-		ServerFire(HitTarget, EquippedWeapon->FireDelay);
+		const FVector ShotTarget = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
+		if (Character && !Character->HasAuthority())	LocalFire(ShotTarget);
+		ServerFire(ShotTarget, EquippedWeapon->FireDelay);
 	}
 }
 void UCombatComponent::FireShotgun()
@@ -442,9 +461,15 @@ void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 
 		if (Character)
 		{
-			float DistanceToCharacter = (Character->GetActorLocation() - Start).Size();
-			Start += CrosshairWorldDirection * (DistanceToCharacter + 100.f);
+			// Over the shoulder: skip whatever stands between the camera and the player. First person sees everything in front of the eye.
+			if (!Character->IsInFirstPersonView())
+			{
+				float DistanceToCharacter = (Character->GetActorLocation() - Start).Size();
+				Start += CrosshairWorldDirection * (DistanceToCharacter + 100.f);
+			}
 		}
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(CrosshairTrace), false, Character);
+		if (EquippedWeapon) Params.AddIgnoredActor(EquippedWeapon);
 
 		FVector End = Start + CrosshairWorldDirection * TRACE_LENGHT;
 
@@ -452,7 +477,8 @@ void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 			TraceHitResult,
 			Start,
 			End,
-			ECollisionChannel::ECC_Visibility
+			ECollisionChannel::ECC_Visibility,
+			Params
 		);
 		if (TraceHitResult.GetActor() && TraceHitResult.GetActor()->Implements<UInteractWithCrosshairInterface>())
 		{
@@ -536,7 +562,8 @@ void UCombatComponent::MulticastShotgunFire_Implementation(const TArray<FVector_
 void UCombatComponent::LocalFire(const FVector_NetQuantize& TraceHitTarget)
 {	
 	if (EquippedWeapon == nullptr) return;
-	if (Character && CombatState == ECombatState::ECS_Unoccupied)
+	// The server already accepted other players' shots; their combat state can arrive later than the shot itself
+	if (Character && (CombatState == ECombatState::ECS_Unoccupied || Character->GetLocalRole() == ROLE_SimulatedProxy))
 	{
 		Character->PlayFireMontage(bAiming);
 		EquippedWeapon->Fire(TraceHitTarget);
@@ -547,7 +574,7 @@ void UCombatComponent::LocalShotgunFire(const TArray<FVector_NetQuantize>& Trace
 {
 	Ashotgun* Shotgun = Cast<Ashotgun>(EquippedWeapon);
 	if (Shotgun == nullptr || Character == nullptr) return;
-	if (CombatState == ECombatState::ECS_Reloading || CombatState == ECombatState::ECS_Unoccupied)
+	if (CombatState == ECombatState::ECS_Reloading || CombatState == ECombatState::ECS_Unoccupied || Character->GetLocalRole() == ROLE_SimulatedProxy)
 	{
 		bLocallyReloading = false;
 		Character->PlayFireMontage(bAiming);
@@ -588,6 +615,8 @@ void UCombatComponent::SetAiming(bool bisAiming)
 void UCombatComponent::EquipWeapon(AWeapon* WeaponToEquip)
 {
 	if (Character == nullptr || WeaponToEquip == nullptr) return;
+	// Already carried: equipping it again would put one gun in the hand and on the back at once
+	if (WeaponToEquip == EquippedWeapon || WeaponToEquip == SecondaryWeapon) return;
 	if (CombatState != ECombatState::ECS_Unoccupied) return;
 	
 	if (WeaponToEquip->GetWeaponType() == EWeaponType::EWT_Flag)
@@ -621,7 +650,7 @@ void UCombatComponent::EquipWeapon(AWeapon* WeaponToEquip)
 }
 void UCombatComponent::SwapWeapon()
 {
-	if (CombatState != ECombatState::ECS_Unoccupied || Character == nullptr) return;
+	if (CombatState != ECombatState::ECS_Unoccupied || Character == nullptr || EquippedWeapon == nullptr || SecondaryWeapon == nullptr) return;
 
 	Character->PlaySwapMontage();
 	Character->bFinishedSwaping = false;
@@ -726,7 +755,7 @@ void UCombatComponent::PlayEquipedWeaponSound(AWeapon* WeaponToEquip)
 	
 	if (Character && WeaponToEquip && WeaponToEquip->EquipeSound)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, WeaponToEquip->EquipeSound, Character->GetActorLocation());
+		Character->PlayCharacterSound(WeaponToEquip->EquipeSound);
 	}
 }
 void UCombatComponent::UpdateCarriedAmmo()
@@ -987,6 +1016,16 @@ void UCombatComponent::ShowAttachedGernade(bool bShowGerande)
 		Character->GetAttachedGernade()->SetVisibility(bShowGerande);
 	}
 }
+bool UCombatComponent::PickUpGrenades(bool bSmoke, int32 Amount)
+{
+	int32& Count = bSmoke ? SmokeGerandes : Gerandes;
+	const int32 Max = bSmoke ? MaxSmokeGerandes : MaxGerandes;
+	if (Count >= Max || Amount <= 0) return false;
+	Count = FMath::Min(Count + Amount, Max);
+	if (bSmoke) UpdateHudSmokeGerandes(); else UpdateHudGerandes();
+	return true;
+}
+
 void UCombatComponent::OnRep_Gernades()
 {
 	UpdateHudGerandes();
@@ -1585,36 +1624,21 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 	FVector AxisX, AxisY;
 	Normal.FindBestAxisVectors(AxisX, AxisY);
 
-	auto Ring = [&](float Radius, const FLinearColor& Color, float Thickness, int32 Sides, float DashFraction = 1.f, float Spin = 0.f)
-	{
-		const float Step = 2.f * PI / Sides;
-		for (int32 k = 0; k < Sides; ++k)
-		{
-			const float A0 = Spin + k * Step;
-			const float A1 = A0 + Step * DashFraction;
-			const FVector P0 = Center + (AxisX * FMath::Cos(A0) + AxisY * FMath::Sin(A0)) * Radius;
-			const FVector P1 = Center + (AxisX * FMath::Cos(A1) + AxisY * FMath::Sin(A1)) * Radius;
-			LineBatcher->DrawLine(P0, P1, Color, SDPG_World, Thickness, 0.f);
-		}
-	};
-
 	TSubclassOf<AProjectile> ThrownClass = bSmoke ? SmokeGernadeClass : GernadeClass;
 	const AProjectile* ThrownCDO = ThrownClass ? ThrownClass->GetDefaultObject<AProjectile>() : nullptr;
 	const float BlastRadius = (ThrownCDO && ThrownCDO->GetDamageOuterRadius() > 0.f) ? ThrownCDO->GetDamageOuterRadius() : (bSmoke ? 350.f : 500.f);
-	const float Pulse = 0.5f + 0.5f * FMath::Sin(Now * 5.f);
 
-	// Centre: hot dot + small solid ring
-	LineBatcher->DrawPoint(Center, Hot, 10.f, SDPG_World, 0.f);
-	Ring(22.f, Bright, 3.f, 24);
-	// Blast radius: slowly turning dashed ring that breathes in and out
-	Ring(BlastRadius * (0.96f + 0.04f * Pulse), FLinearColor::LerpUsingHSV(Dim, Bright, 0.4f + 0.4f * Pulse), 2.f, 36, 0.55f, Now * 0.4f);
-	// Four ticks on the blast ring pointing in, like a tactical marker
-	for (int32 k = 0; k < 4; ++k)
+	// One thin circle for the blast and a dot where it lands
+	constexpr int32 Sides = 64;
+	FVector Last = Center + AxisX * BlastRadius;
+	for (int32 k = 1; k <= Sides; ++k)
 	{
-		const float Ang = Now * 0.4f + k * HALF_PI;
-		const FVector Dir = AxisX * FMath::Cos(Ang) + AxisY * FMath::Sin(Ang);
-		LineBatcher->DrawLine(Center + Dir * BlastRadius * 0.82f, Center + Dir * BlastRadius * 1.04f, Bright, SDPG_World, 3.f, 0.f);
+		const float Angle = k * UE_TWO_PI / Sides;
+		const FVector Next = Center + (AxisX * FMath::Cos(Angle) + AxisY * FMath::Sin(Angle)) * BlastRadius;
+		LineBatcher->DrawLine(Last, Next, Bright, SDPG_World, 1.5f, 0.f);
+		Last = Next;
 	}
+	LineBatcher->DrawPoint(Center, Hot, 8.f, SDPG_World, 0.f);
 }
 
 float UCombatComponent::GetCurrentSpreadDeg() const
@@ -1632,6 +1656,7 @@ float UCombatComponent::GetCurrentSpreadDeg() const
 	}
 	if (bAiming) Penalty *= EquippedWeapon->AimedPenaltyScale;
 	float Spread = EquippedWeapon->GetBaseSpreadDeg(bAiming) + Penalty;
+	if (bAiming && !IsHumanControlled()) Spread += EquippedWeapon->BotAimedSpreadDeg;
 	const UCharacterMovementComponent* CrouchMove = Character->GetCharacterMovement();
 	if (Character->bIsCrouched && CrouchMove && CrouchMove->IsMovingOnGround() && !Character->IsSliding())
 	{

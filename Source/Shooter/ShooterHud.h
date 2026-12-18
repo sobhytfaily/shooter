@@ -25,6 +25,10 @@ public:
 	 FLinearColor CrosshairColor;
 	 // The shot from the gun would hit something before the crosshair target: where it lands (world space)
 	 bool bShotBlocked = false;
+	 bool bShowCrosshair = false;
+	 bool bDotOnly = false;   // third-person aiming: just the aim point
+	 uint8 WeaponType = 0;
+	 float OpticAlpha = 0.f;   // glowing reticle inside a first-person optic
 	 FVector BlockedLocation = FVector::ZeroVector;
 };
 /**
@@ -64,7 +68,6 @@ private:
 	class APlayerController* OwningPlayer;
 
 	FHUDPackage HUDPackage;
-	void DrawCrosshair(UTexture2D* Texture, FVector2D viewportCenter, FVector2D Spread, FLinearColor CrosshairColor);
 	UPROPERTY(EditAnywhere)
 	float CrosshairGapMaxPx = 260.f;   // pixel cap for the crosshair gap
 	UPROPERTY(EditAnywhere)
@@ -84,5 +87,8 @@ private:
 	TArray<UElimAnnouncement*> ElimMessages;
 public:
 	float Deltatime = 0.f;
+	const FHUDPackage& GetHUDPackage() const { return HUDPackage; }
+	float GetCrosshairMinGap() const { return CrosshairMinGap; }
+	float GetCrosshairMaxGap() const { return CrosshairGapMaxPx; }
 	FORCEINLINE void setHUDPackage(const FHUDPackage& Package) { HUDPackage = Package; }
 };

@@ -1,0 +1,62 @@
+	// TEMP-KEYART
+	if (FParse::Param(FCommandLine::Get(), TEXT("KeyArt")) && IsLocallyControlled() && IsPlayerControlled() && GetWorld()->GetTimeSeconds() > 8.f)
+	{
+		static int32 Step = 0, Fr = 0; static bool bInit = false; static USceneCaptureComponent2D* Cap = nullptr; static TArray<USpotLightComponent*> Ls; static TWeakObjectPtr<ACameraActor> Cam; static TArray<FVector> CP; static TArray<FRotator> CR; static FVector SunD; static TWeakObjectPtr<UDirectionalLightComponent> SunC; static float SunI = 0.f; static FVector Home; static int32 Pose = 0;
+		UWorld* W = GetWorld(); APlayerController* PC = Cast<APlayerController>(Controller); const FString Dir = FPaths::ProjectSavedDir() / TEXT("KeyArt"); Health = MaxHealth;
+		auto Give = [&](const TCHAR* G) { UClass* Cl = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), G, G)); FActorSpawnParameters SP; SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn; AWeapon* Old = Combat->EquippedWeapon; if (AWeapon* NW = W->SpawnActor<AWeapon>(Cl, GetActorTransform(), SP)) { Combat->EquipPrimaryWeapon(NW); if (Old && Old != NW) Old->Destroy(); } };
+		if (!bInit)
+		{
+			bInit = true; { TArray<UWidgetComponent*> WC; GetComponents(WC); for (UWidgetComponent* X : WC) X->SetHiddenInGame(true); } Give(TEXT("BP_AssualtRifle")); if (inFirst) Changefov = true;
+			for (TActorIterator<ADirectionalLight> It(W); It; ++It) { SunC = Cast<UDirectionalLightComponent>(It->GetLightComponent()); SunD = -It->GetActorForwardVector(); SunI = SunC->Intensity; break; }
+			FBox MB(ForceInit); for (TActorIterator<AStaticMeshActor> It(W); It; ++It) { UStaticMesh* M = It->GetStaticMeshComponent()->GetStaticMesh(); if (M && (M->GetName().Contains(TEXT("Mosque")) || M->GetName().Contains(TEXT("Dome")) || M->GetName().Contains(TEXT("Minaret")))) { MB += It->GetComponentsBoundingBox(); } }
+			UE_LOG(LogTemp, Display, TEXT("[PoseProbe] DIRECTOR sun=%s i=%.2f mosque=%s"), *SunD.ToCompactString(), SunI, *MB.ToString());
+			const FVector MC = MB.IsValid ? MB.GetCenter() : FVector::ZeroVector; const FVector S2 = SunD.GetSafeNormal2D();
+			for (float H : { 250.f, 700.f, 1400.f }) for (float D : { 3500.f, 5500.f }) for (float A : { 0.f, -22.f, 22.f }) { const FVector P = FVector(MC.X, MC.Y, MB.IsValid ? MB.Min.Z : 0.f) - S2.RotateAngleAxis(A, FVector::UpVector) * D + FVector(0, 0, H); CP.Add(P); const FVector Tg(MC.X, MC.Y, (MB.IsValid ? MB.Min.Z : 0.f) + 1500.f); CR.Add((Tg - P).Rotation()); }
+			Home = GetActorLocation(); Step = 0; Fr = 0;
+		}
+		if (OverlappingWeapon) SetOverlappingWeapon(nullptr);
+		++Fr;
+		if (Step < 12)   // 6 poses: 0 hip, 1 aim, 2 aim up, 3 crouch aim, 4 hip look aside, 5 pistol
+		{
+			Pose = Step; if (Pose >= 7) { Step = 12; Fr = 0; return; }
+			if (Fr == 1) { if (Pose == 5) Give(TEXT("BP_RocketLuncher")); if (Pose == 6) Give(TEXT("BP_Pistol")); Combat->SetAiming(Pose == 1 || Pose == 2 || Pose == 3 || Pose == 6); if (Pose == 3) Crouch(); else UnCrouch(); }
+			PC->SetControlRotation(FRotator(Pose == 2 ? 18.f : (Pose == 0 ? -4.f : 2.f), 0.f + (Pose == 4 ? 35.f : 0.f), 0.f));
+			if (Fr == 70)
+			{
+				const FVector Fw = GetActorForwardVector(), Rt = GetActorRightVector(), O = GetActorLocation();
+				if (!Cap)
+				{
+					Cap = NewObject<USceneCaptureComponent2D>(this); Cap->RegisterComponent(); Cap->bCaptureEveryFrame = false; Cap->bCaptureOnMovement = false; Cap->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList; Cap->ShowFlags.SetFog(false); Cap->ShowFlags.SetAtmosphere(false); Cap->ShowFlags.SetBloom(false); Cap->ShowFlags.SetEyeAdaptation(false); Cap->ShowFlags.SetMotionBlur(false); Cap->ShowFlags.SetVignette(false); Cap->ShowFlags.SetSkyLighting(true);
+					FPostProcessSettings& PP = Cap->PostProcessSettings; PP.bOverride_AutoExposureMethod = true; PP.AutoExposureMethod = AEM_Manual; PP.bOverride_AutoExposureBias = true; PP.AutoExposureBias = 0.f; PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true; PP.AutoExposureApplyPhysicalCameraExposure = false;
+					for (int32 i = 0; i < 4; ++i) { USpotLightComponent* L = NewObject<USpotLightComponent>(this); L->SetMobility(EComponentMobility::Movable); L->SetupAttachment(GetRootComponent()); L->RegisterComponent(); L->SetUsingAbsoluteLocation(true); L->SetUsingAbsoluteRotation(true); L->SetIntensityUnits(ELightUnits::Candelas); L->SetAttenuationRadius(2000.f); L->SetOuterConeAngle(40.f); L->SetInnerConeAngle(20.f); L->SetCastShadows(true); L->SetSourceRadius(12.f); Ls.Add(L); }
+				}
+				if (SunC.IsValid()) SunC->SetIntensity(0.f);
+				const FString PN = FString::Printf(TEXT("p%d"), Pose); struct FV { FVector D; float Dist, F, LookZ; const TCHAR* N; };
+				const FV Vs[6] = { { (Fw + Rt * 0.55f - FVector(0, 0, 0.12f)), 300, 30, 30, TEXT("fr") }, { (Fw - Rt * 0.55f - FVector(0, 0, 0.12f)), 300, 30, 30, TEXT("fl") }, { (Fw * 0.5f + Rt - FVector(0, 0, 0.15f)), 300, 32, 25, TEXT("sr") }, { (Fw * 0.5f - Rt - FVector(0, 0, 0.15f)), 300, 32, 25, TEXT("sl") }, { (Fw + Rt * 0.18f - FVector(0, 0, 0.25f)), 260, 32, 30, TEXT("ff") }, { (Fw - Rt * 0.8f - FVector(0, 0, 0.45f)), 330, 36, 5, TEXT("low") } };
+				for (int32 v = 0; v < 6; ++v)
+				{
+					const FVector Look = O + FVector(0, 0, Vs[v].LookZ - (Pose == 3 ? 25.f : 0.f)), D = Vs[v].D.GetSafeNormal(), C = Look + D * Vs[v].Dist; const FVector CRt = FVector::CrossProduct(FVector::UpVector, -D).GetSafeNormal();
+					auto Lit = [&](int32 i, const FVector& P, const FLinearColor& Col, float I) { Ls[i]->SetWorldLocationAndRotation(P, (Look - P).Rotation()); Ls[i]->SetLightColor(Col); Ls[i]->SetIntensity(I); };
+					Lit(0, Look + D * 220.f - CRt * 260.f + FVector(0, 0, 210), FLinearColor(1.f, 0.8f, 0.6f), 190.f);      // warm key, front left high
+					Lit(1, Look - D * 260.f + CRt * 230.f + FVector(0, 0, 160), FLinearColor(1.f, 0.36f, 0.08f), 4200.f);     // fire rim right
+					Lit(2, Look - D * 260.f - CRt * 230.f + FVector(0, 0, 190), FLinearColor(0.55f, 0.6f, 1.f), 4500.f);     // blue rim left
+					Lit(3, Look + D * 260.f + CRt * 200.f + FVector(0, 0, -60), FLinearColor(0.62f, 0.4f, 1.0f), 60.f);        // soft purple fill
+					Cap->ShowOnlyActors = { this, Combat->EquippedWeapon }; Cap->FOVAngle = Vs[v].F; Cap->SetWorldLocationAndRotation(C, (Look - C).Rotation());
+					for (int32 k = 0; k < 2; ++k)
+					{
+						UTextureRenderTarget2D* RT = UKismetRenderingLibrary::CreateRenderTarget2D(this, 3072, 3072, RTF_RGBA8_SRGB, FLinearColor(0, 0, 0, 1)); Cap->CaptureSource = k ? ESceneCaptureSource::SCS_SceneColorHDR : ESceneCaptureSource::SCS_FinalColorLDR; Cap->TextureTarget = RT; Cap->CaptureScene(); Cap->CaptureScene();
+						UKismetRenderingLibrary::ExportRenderTarget(this, RT, Dir, FString::Printf(TEXT("%s_%s_%s.png"), *PN, Vs[v].N, k ? TEXT("mask") : TEXT("lit")));
+					}
+				}
+				for (USpotLightComponent* L : Ls) L->SetIntensity(0.f); if (SunC.IsValid()) SunC->SetIntensity(SunI);
+			}
+			if (Fr > 74) { Fr = 0; ++Step; }
+		}
+		else
+		{
+			const int32 i = Step - 12; if (i >= 0) { UE_LOG(LogTemp, Display, TEXT("[PoseProbe] DIRECTOR done")); FPlatformMisc::RequestExit(false); return; }
+			if (Fr == 1) { if (!Cam.IsValid()) { Cam = W->SpawnActor<ACameraActor>(); Cam->GetCameraComponent()->bConstrainAspectRatio = false; } SetActorHiddenInGame(true); if (Combat->EquippedWeapon) Combat->EquippedWeapon->SetActorHiddenInGame(true); Cam->SetActorLocationAndRotation(CP[i], CR[i]); Cam->GetCameraComponent()->SetFieldOfView(62.f); PC->SetViewTarget(Cam.Get()); }
+			if (Fr == 60) FScreenshotRequest::RequestScreenshot(Dir / FString::Printf(TEXT("bg%02d.png"), i), false, false);
+			if (Fr > 64) { Fr = 0; ++Step; }
+		}
+	}

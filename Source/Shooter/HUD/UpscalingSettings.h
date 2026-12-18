@@ -1,6 +1,6 @@
-// Upscaling / DLSS / Frame Generation / Reflex settings.
-// No compile-time dependency on the NVIDIA plugins: features are detected through their console variables, so the
-// Settings rows simply don't appear when the DLSS / Streamline plugins are missing (or on builds without them).
+// Upscaling / DLSS / FSR / Frame Generation / Reflex settings.
+// No compile-time dependency on the NVIDIA and AMD plugins: features are detected through their console variables, so the
+// Settings rows simply don't appear when the DLSS / Streamline / FSR plugins are missing (or on builds without them).
 
 #pragma once
 
@@ -14,12 +14,16 @@ namespace ShooterUpscaling
 	struct FMode
 	{
 		FString Key;      // saved value
-		FString Label;    // shown in Settings
+		FString Family;   // upscaler name shown in Settings, empty = off
+		FString Label;    // quality level shown in Settings
 		float ScreenPercentage;
 		bool bDLSS;
+		int32 FSRQuality = -1;   // r.FidelityFX.FSR.QualityMode; -1 = not an FSR mode
 	};
 
 	bool IsDLSSAvailable();
+	bool IsFSRAvailable();
+	bool IsFSRFrameGenAvailable();   // AMD's, works on every brand of card
 	bool IsFrameGenAvailable();
 	bool IsReflexAvailable();
 
@@ -28,10 +32,12 @@ namespace ShooterUpscaling
 	FString GetSavedMode();
 	bool GetSavedFrameGen();
 	bool GetSavedReflex();
+	int32 GetSavedSharpness();   // FSR only: 0 off to 3 high
 
 	void SetMode(const FString& Key);
 	void SetFrameGen(bool bOn);
 	void SetReflex(bool bOn);
+	void SetSharpness(int32 Level);
 
 	// Push the saved values to the renderer (startup + after every change)
 	void ApplySaved();

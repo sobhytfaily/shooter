@@ -14,6 +14,10 @@ class SHOOTER_API AProjectile : public AActor
 public:	
 
 	AProjectile();
+	virtual void Tick(float DeltaTime) override;
+	/** Cosmetic: everything visible starts here (the barrel on screen) and slides onto the real path within a moment */
+	void StartVisualsAt(const FVector& From);
+	const class UProjectileMovementComponent* GetProjectileMovement() const { return ProjectileMovementComponent; }
 	virtual void Destroyed() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	// The server's rewind bullet for a remote shooter is hidden from that shooter, who already sees their own
@@ -79,6 +83,11 @@ protected:
 	float DestroyTime = 3.f;
 
 private:
+
+	struct FVisual { TWeakObjectPtr<USceneComponent> Component; FVector Home; };
+	TArray<FVisual> Visuals;
+	FVector VisualOffset = FVector::ZeroVector;
+	float VisualAge = 0.f;
 
 	FTimerHandle DestroyTimerHandle;
 	FTimerHandle InstigatorIgnoreTimerHandle;

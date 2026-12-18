@@ -2,6 +2,7 @@
 
 
 #include "ElimAnnouncement.h"
+#include "CharacterOverlay.h"
 #include "ShooterUITheme.h"
 #include "Components/TextBlock.h"
 #include "Components/CanvasPanelSlot.h"
@@ -68,7 +69,8 @@ void UElimAnnouncement::NativeConstruct()
 		BoxSlot->SetAnchors(FAnchors(1.f, 0.f));
 		BoxSlot->SetAlignment(FVector2D(1.f, 0.f));
 		BoxSlot->SetAutoSize(true);
-		BoxSlot->SetPosition(FVector2D(-FeedRightMargin, FeedTop));
+		const FVector2D Screen = UWidgetLayoutLibrary::GetViewportSize(this) / FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), 0.01f);
+		BoxSlot->SetPosition(FVector2D(-FeedRightMargin - UCharacterOverlay::SideInset(Screen), FeedTop));
 	}
 	if (AnnouncementText)
 	{

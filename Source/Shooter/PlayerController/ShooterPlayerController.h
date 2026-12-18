@@ -49,18 +49,32 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
+
+	/** The war beyond the map: now and then one faint shot or boom, with long silences between. Plain stereo, not placed in the level. */
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	TArray<TObjectPtr<class USoundBase>> FarWarSounds;
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	float FarWarVolume = 0.16f;
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	FVector2D FarWarSilence = FVector2D(22.f, 60.f);   // seconds
+	float FarWarWait = 12.f;
+	int32 LastFarWar = INDEX_NONE;
+	void UpdateFarWar(float DeltaTime);
 	virtual void SetupInputComponent() override;
 	void SetHudTime();
 	void PollInit();
 	//Sync Time Between Server and Client
-	UFUNCTION(Server, Reliable)
+	// Unreliable: a resent packet would report far too long a trip
+	UFUNCTION(Server, Unreliable)
 	void ServerRequestServerTime(float TimeOfClientRequest);
-	UFUNCTION(Client, Reliable)
+	UFUNCTION(Client, Unreliable)
 	void ClientReportServerTime(float TimeOfClientRequest, float TimeServerRecieveClientRequest);
 	//Deference Between client and server time
 	float ServerClientDelta = 0;
+	/** Last answers as (round trip, clock difference): the quickest one tells the clock best. */
+	TArray<FVector2D> ClockSamples;
 	UPROPERTY(EditAnywhere, Category = "Time")
-	float TimeSyncFreq = 5.f;
+	float TimeSyncFreq = 2.f;
 	float TimeSyncRunningTime = 0.f;
 	virtual void ReceivedPlayer() override; // Synced with server world Clock as soon as possible
 	void HandleMatchHasStarted(bool bTeamMatch = false);

@@ -2,6 +2,7 @@
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
+#include "RHI.h"
 
 namespace ShooterUpscaling
 {
@@ -12,6 +13,12 @@ namespace ShooterUpscaling
 	static const TCHAR* CVarFrameGen = TEXT("r.Streamline.DLSSG.Enable");
 	static const TCHAR* CVarReflex = TEXT("t.Streamline.Reflex.Enable");
 
+	// AMD FSR Upscaling plugin (same names for FSR 3.1 and FSR 4)
+	static const TCHAR* CVarFSREnable = TEXT("r.FidelityFX.FSR.Enabled");
+	static const TCHAR* CVarFSRQuality = TEXT("r.FidelityFX.FSR.QualityMode");
+	static const TCHAR* CVarFSRSharpness = TEXT("r.FidelityFX.FSR.Sharpness");
+	static const TCHAR* CVarFSRFrameGen = TEXT("r.FidelityFX.FI.Enabled");
+
 	static IConsoleVariable* Find(const TCHAR* Name)
 	{
 		return IConsoleManager::Get().FindConsoleVariable(Name);
@@ -21,25 +28,36 @@ namespace ShooterUpscaling
 		if (IConsoleVariable* V = Find(Name)) V->Set(Value, ECVF_SetByGameSetting);
 	}
 
-	bool IsDLSSAvailable() { return Find(CVarDLSSEnable) != nullptr; }
-	bool IsFrameGenAvailable() { return Find(CVarFrameGen) != nullptr; }
-	bool IsReflexAvailable() { return Find(CVarReflex) != nullptr; }
+	// The NVIDIA plugins load on every card, but only do something on theirs
+	bool IsDLSSAvailable() { return IsRHIDeviceNVIDIA() && Find(CVarDLSSEnable) != nullptr; }
+	bool IsFSRAvailable() { return Find(CVarFSREnable) != nullptr; }
+	bool IsFSRFrameGenAvailable() { return Find(CVarFSRFrameGen) != nullptr; }
+	bool IsFrameGenAvailable() { return IsRHIDeviceNVIDIA() && Find(CVarFrameGen) != nullptr; }
+	bool IsReflexAvailable() { return IsRHIDeviceNVIDIA() && Find(CVarReflex) != nullptr; }
 
 	TArray<FMode> GetModes()
 	{
 		TArray<FMode> Modes;
-		Modes.Add({ TEXT("Native"), TEXT("OFF (NATIVE)"), 100.f, false });
+		Modes.Add({ TEXT("Native"), FString(), TEXT("OFF"), 100.f, false });
 		if (IsDLSSAvailable())
 		{
-			Modes.Add({ TEXT("DLAA"), TEXT("DLAA"), 100.f, true });
-			Modes.Add({ TEXT("DLSSQuality"), TEXT("DLSS QUALITY"), 66.7f, true });
-			Modes.Add({ TEXT("DLSSBalanced"), TEXT("DLSS BALANCED"), 58.f, true });
-			Modes.Add({ TEXT("DLSSPerformance"), TEXT("DLSS PERFORMANCE"), 50.f, true });
-			Modes.Add({ TEXT("DLSSUltra"), TEXT("DLSS ULTRA PERF"), 33.3f, true });
+			Modes.Add({ TEXT("DLAA"), TEXT("NVIDIA DLSS"), TEXT("DLAA (NATIVE)"), 100.f, true });
+			Modes.Add({ TEXT("DLSSQuality"), TEXT("NVIDIA DLSS"), TEXT("QUALITY"), 66.7f, true });
+			Modes.Add({ TEXT("DLSSBalanced"), TEXT("NVIDIA DLSS"), TEXT("BALANCED"), 58.f, true });
+			Modes.Add({ TEXT("DLSSPerformance"), TEXT("NVIDIA DLSS"), TEXT("PERFORMANCE"), 50.f, true });
+			Modes.Add({ TEXT("DLSSUltra"), TEXT("NVIDIA DLSS"), TEXT("ULTRA PERFORMANCE"), 33.3f, true });
+		}
+		if (IsFSRAvailable())
+		{
+			Modes.Add({ TEXT("FSRNative"), TEXT("AMD FSR"), TEXT("NATIVE AA"), 100.f, false, 0 });
+			Modes.Add({ TEXT("FSRQuality"), TEXT("AMD FSR"), TEXT("QUALITY"), 66.7f, false, 1 });
+			Modes.Add({ TEXT("FSRBalanced"), TEXT("AMD FSR"), TEXT("BALANCED"), 58.8f, false, 2 });
+			Modes.Add({ TEXT("FSRPerformance"), TEXT("AMD FSR"), TEXT("PERFORMANCE"), 50.f, false, 3 });
+			Modes.Add({ TEXT("FSRUltra"), TEXT("AMD FSR"), TEXT("ULTRA PERFORMANCE"), 33.3f, false, 4 });
 		}
 		// Engine TSR works on every GPU (AMD / Intel players too)
-		Modes.Add({ TEXT("TSRQuality"), TEXT("TSR QUALITY"), 66.7f, false });
-		Modes.Add({ TEXT("TSRPerformance"), TEXT("TSR PERFORMANCE"), 50.f, false });
+		Modes.Add({ TEXT("TSRQuality"), TEXT("TSR"), TEXT("QUALITY"), 66.7f, false });
+		Modes.Add({ TEXT("TSRPerformance"), TEXT("TSR"), TEXT("PERFORMANCE"), 50.f, false });
 		return Modes;
 	}
 
@@ -62,6 +80,13 @@ namespace ShooterUpscaling
 		return b;
 	}
 
+	int32 GetSavedSharpness()
+	{
+		int32 Level = 1;
+		if (GConfig) GConfig->GetInt(Section, TEXT("FSRSharpness"), Level, GGameUserSettingsIni);
+		return FMath::Clamp(Level, 0, 3);
+	}
+
 	static void Save(const TCHAR* Key, const FString& Value)
 	{
 		if (!GConfig) return;
@@ -73,6 +98,8 @@ namespace ShooterUpscaling
 	void SetFrameGen(bool bOn) { Save(TEXT("FrameGeneration"), bOn ? TEXT("True") : TEXT("False")); ApplySaved(); }
 	void SetReflex(bool bOn) { Save(TEXT("Reflex"), bOn ? TEXT("True") : TEXT("False")); ApplySaved(); }
 
+	void SetSharpness(int32 Level) { Save(TEXT("FSRSharpness"), FString::FromInt(Level)); ApplySaved(); }
+
 	void ApplySaved()
 	{
 		const TArray<FMode> Modes = GetModes();
@@ -80,7 +107,16 @@ namespace ShooterUpscaling
 		const FMode* Mode = Modes.FindByPredicate([&](const FMode& M) { return M.Key == Saved; });
 		if (Mode == nullptr) Mode = &Modes[0];   // saved DLSS mode but plugin/GPU gone -> native
 
+		// Only one upscaler at a time: whichever is not chosen goes off first
+		const bool bFSR = Mode->FSRQuality >= 0;
+		if (!bFSR) SetInt(CVarFSREnable, 0);
 		SetInt(CVarDLSSEnable, Mode->bDLSS ? 1 : 0);
+		if (bFSR)
+		{
+			SetInt(CVarFSRQuality, Mode->FSRQuality);
+			if (IConsoleVariable* V = Find(CVarFSRSharpness)) V->Set(GetSavedSharpness() * 0.3f, ECVF_SetByGameSetting);
+			SetInt(CVarFSREnable, 1);
+		}
 		if (UGameUserSettings* S = UGameUserSettings::GetGameUserSettings())
 		{
 			// Resolution scale drives r.ScreenPercentage, which DLSS / TSR upscale from
@@ -90,7 +126,9 @@ namespace ShooterUpscaling
 		}
 
 		// Frame generation needs DLSS-capable hardware and Reflex to keep input latency down
-		const bool bFrameGen = IsFrameGenAvailable() && GetSavedFrameGen();
+		// With an FSR mode it is AMD's frame generation instead; never both
+		SetInt(CVarFSRFrameGen, bFSR && GetSavedFrameGen() ? 1 : 0);
+		const bool bFrameGen = !bFSR && IsFrameGenAvailable() && GetSavedFrameGen();
 		const bool bReflex = bFrameGen || GetSavedReflex();
 		SetInt(CVarReflex, bReflex ? 1 : 0);
 		SetInt(CVarFrameGen, bFrameGen ? 1 : 0);

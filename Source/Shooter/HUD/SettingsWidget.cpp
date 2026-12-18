@@ -461,6 +461,57 @@ USettingsDropdownRow* USettingsWidget::AddDropdownRow(UVerticalBox* BodyBox, con
 	return Row;
 }
 
+void USettingsWidget::BuildUpscalingRows()
+{
+	// Built again whenever the upscaler changes: its quality levels and extra options differ
+	using namespace ShooterUpscaling;
+	if (!UpscalingBox) return;
+	UpscalingBox->ClearChildren();
+
+	const TArray<FMode> Modes = GetModes();
+	const FString Saved = GetSavedMode();
+	const FMode* Mode = Modes.FindByPredicate([&](const FMode& M) { return M.Key == Saved; });
+	const FString Family = Mode ? Mode->Family : FString();
+
+	TArray<FString> Families;
+	for (const FMode& M : Modes) Families.AddUnique(M.Family);
+	TArray<FString> FamilyNames;
+	for (const FString& F : Families) FamilyNames.Add(F.IsEmpty() ? TEXT("OFF") : F);
+	AddSelectorRow(UpscalingBox, TEXT("Upscaler"), FamilyNames, FMath::Max(0, Families.IndexOfByKey(Family)),
+		[this, Modes, Families](int32 I)
+		{
+			// Starts on that upscaler's "quality" level
+			const FMode* First = Modes.FindByPredicate([&](const FMode& M) { return M.Family == Families[I] && (M.Label == TEXT("QUALITY") || M.Family.IsEmpty()); });
+			if (First) SetMode(First->Key);
+			BuildUpscalingRows();
+		});
+
+	if (!Family.IsEmpty())
+	{
+		TArray<FString> Keys, Labels;
+		for (const FMode& M : Modes)
+		{
+			if (M.Family != Family) continue;
+			Keys.Add(M.Key);
+			Labels.Add(M.Label);
+		}
+		AddSelectorRow(UpscalingBox, TEXT("Upscaler Quality"), Labels, FMath::Max(0, Keys.IndexOfByKey(Saved)), [Keys](int32 I) { SetMode(Keys[I]); });
+	}
+	const bool bFSR = Mode && Mode->FSRQuality >= 0;
+	if (bFSR)
+	{
+		AddSelectorRow(UpscalingBox, TEXT("FSR Sharpness"), { TEXT("OFF"), TEXT("LOW"), TEXT("MEDIUM"), TEXT("HIGH") }, GetSavedSharpness(), [](int32 I) { SetSharpness(I); });
+	}
+	if (bFSR ? IsFSRFrameGenAvailable() : IsFrameGenAvailable())
+	{
+		AddSelectorRow(UpscalingBox, bFSR ? TEXT("Frame Generation (AMD FSR)") : TEXT("Frame Generation (NVIDIA DLSS)"), SettingsUI::OffOn, GetSavedFrameGen() ? 1 : 0, [](int32 I) { SetFrameGen(I == 1); });
+	}
+	if (IsReflexAvailable())
+	{
+		AddSelectorRow(UpscalingBox, TEXT("NVIDIA Reflex"), SettingsUI::OffOn, GetSavedReflex() ? 1 : 0, [](int32 I) { SetReflex(I == 1); });
+	}
+}
+
 void USettingsWidget::BuildSettings(UVerticalBox* BodyBox)
 {
 	UGameUserSettings* S = SettingsUI::GUS();
@@ -499,27 +550,11 @@ void USettingsWidget::BuildSettings(UVerticalBox* BodyBox)
 	}
 
 
-	// ---------------- UPSCALING (DLSS rows appear only when the NVIDIA plugins are loaded)
+	// ---------------- UPSCALING
 	AddSection(BodyBox, TEXT("UPSCALING"));
-	{
-		const TArray<ShooterUpscaling::FMode> Modes = ShooterUpscaling::GetModes();
-		TArray<FString> Labels;
-		for (const ShooterUpscaling::FMode& M : Modes) Labels.Add(M.Label);
-		const FString Saved = ShooterUpscaling::GetSavedMode();
-		const int32 Current = FMath::Max(0, Modes.IndexOfByPredicate([&](const ShooterUpscaling::FMode& M) { return M.Key == Saved; }));
-		AddSelectorRow(BodyBox, ShooterUpscaling::IsDLSSAvailable() ? TEXT("Upscaling (DLSS)") : TEXT("Upscaling"), Labels, Current,
-			[Modes](int32 I) { ShooterUpscaling::SetMode(Modes[I].Key); });
-		if (ShooterUpscaling::IsFrameGenAvailable())
-		{
-			AddSelectorRow(BodyBox, TEXT("Frame Generation"), SettingsUI::OffOn, ShooterUpscaling::GetSavedFrameGen() ? 1 : 0,
-				[](int32 I) { ShooterUpscaling::SetFrameGen(I == 1); });
-		}
-		if (ShooterUpscaling::IsReflexAvailable())
-		{
-			AddSelectorRow(BodyBox, TEXT("NVIDIA Reflex"), SettingsUI::OffOn, ShooterUpscaling::GetSavedReflex() ? 1 : 0,
-				[](int32 I) { ShooterUpscaling::SetReflex(I == 1); });
-		}
-	}
+	UpscalingBox = WidgetTree->ConstructWidget<UVerticalBox>();
+	BodyBox->AddChildToVerticalBox(UpscalingBox);
+	BuildUpscalingRows();
 
 	// ---------------- GRAPHICS
 	AddSection(BodyBox, TEXT("GRAPHICS"));

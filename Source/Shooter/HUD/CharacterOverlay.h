@@ -67,6 +67,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UMatchHudWidget> MatchHud;
 
+public:
+	// On screens wider than 21:9 the corner readouts move in by this much, so they stay in sight
+	static float SideInset(const FVector2D& Size) { return FMath::Max(0.f, float(Size.X - Size.Y * 2.4) * 0.5f); }
+
 protected:
 	virtual void NativeConstruct() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
+		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 };

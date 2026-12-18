@@ -67,7 +67,7 @@ void AShooterPlayerController::Tick(float DeltaTime)
 	if (!IsLocalController()) return;
 
 	TimeSyncRunningTime += DeltaTime;
-	if (TimeSyncRunningTime > TimeSyncFreq)
+	if (TimeSyncRunningTime > (ClockSamples.Num() < 4 ? FMath::Min(0.5f, TimeSyncFreq) : TimeSyncFreq))
 	{
 		ServerRequestServerTime(GetWorld()->GetTimeSeconds());
 		TimeSyncRunningTime = 0.f;
@@ -79,6 +79,19 @@ void AShooterPlayerController::Tick(float DeltaTime)
 	SetHudTime();
 	PollInit();
 	CheckPing(DeltaTime);
+	UpdateFarWar(DeltaTime);
+}
+
+void AShooterPlayerController::UpdateFarWar(float DeltaTime)
+{
+	if (FarWarSounds.Num() == 0) return;
+	FarWarWait -= DeltaTime;
+	if (FarWarWait > 0.f) return;
+	FarWarWait = FMath::FRandRange(FarWarSilence.X, FarWarSilence.Y);
+	int32 Pick = FMath::RandHelper(FarWarSounds.Num());
+	if (Pick == LastFarWar) Pick = (Pick + 1) % FarWarSounds.Num();
+	LastFarWar = Pick;
+	UGameplayStatics::PlaySound2D(this, FarWarSounds[Pick], FarWarVolume * FMath::FRandRange(0.5f, 1.f), FMath::FRandRange(0.92f, 1.04f));
 }
 
 void AShooterPlayerController::ServerCheckHighPing()
@@ -915,14 +928,24 @@ void AShooterPlayerController::ServerCheckMatchState_Implementation()
 
 void AShooterPlayerController::ServerRequestServerTime_Implementation(float TimeOfClientRequest)
 {
-	float ServerTime = GetWorld()->GetTimeSeconds();
+	// Packets are handled before the world clock moves on to this frame
+	float ServerTime = GetWorld()->GetTimeSeconds() + GetWorld()->GetDeltaSeconds();
 	ClientReportServerTime(TimeOfClientRequest, ServerTime);
 }
 
 void AShooterPlayerController::ClientReportServerTime_Implementation(float TimeOfClientRequest, float TimeServerRecieveClientRequest)
 {
-	float RoundTripTime = GetWorld()->GetTimeSeconds() - TimeOfClientRequest;
-	SingleTripTime = (0.5f * RoundTripTime);
-	float CurrentServerTime = TimeServerRecieveClientRequest + SingleTripTime;
-	ServerClientDelta = CurrentServerTime - GetWorld()->GetTimeSeconds();	
+	const float Now = GetWorld()->GetTimeSeconds() + GetWorld()->GetDeltaSeconds();
+	const float RoundTripTime = Now - TimeOfClientRequest;
+	if (RoundTripTime < 0.f) return;   // asked before a map change
+	const float Trip = 0.5f * RoundTripTime;
+	if (ClockSamples.Num() >= 8) ClockSamples.RemoveAt(0);
+	ClockSamples.Add(FVector2D(RoundTripTime, TimeServerRecieveClientRequest + Trip - Now));
+	FVector2D Best = ClockSamples[0];
+	for (const FVector2D& Sample : ClockSamples) if (Sample.X <= Best.X) Best = Sample;
+	ServerClientDelta = Best.Y;
+	// The trip follows the last few answers only: a ping can change, but one late packet must not shift every hit
+	float Quickest = RoundTripTime;
+	for (int32 i = FMath::Max(0, ClockSamples.Num() - 3); i < ClockSamples.Num(); ++i) Quickest = FMath::Min(Quickest, (float)ClockSamples[i].X);
+	SingleTripTime = 0.5f * Quickest;
 }

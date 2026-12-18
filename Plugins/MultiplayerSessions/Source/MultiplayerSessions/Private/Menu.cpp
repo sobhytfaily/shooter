@@ -524,7 +524,7 @@ void UMenu::NativeConstruct()
 	{
 		JoinButton->SetVisibility(ESlateVisibility::Collapsed);
 	}
-	// -EnableBots on the command line unlocks the button for internal bot testing (shipped builds keep COMING SOON)
+	// -EnableBots on the command line unlocks the button even when it is marked COMING SOON
 	if (bBotsComingSoon && !FParse::Param(FCommandLine::Get(), TEXT("EnableBots")))
 	{
 		ApplyBotsComingSoon();

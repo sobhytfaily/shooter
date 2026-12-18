@@ -36,8 +36,11 @@ public:
 	virtual void OnRep_Owner() override;
 	void SetHudAmmo();
 
+	// The prompt itself is drawn by UMatchHudWidget
 	void ShowPickUpWidget(bool BShowWidget);
 	virtual void Fire(const FVector& HitTarget);
+	/** The player's own shots play centred, everyone else's from where they stand */
+	void PlayShotSound(class USoundBase* Sound, float Volume = 1.f, float Pitch = 1.f);
 
 	virtual void Dropped();
 	UPROPERTY(EditAnywhere, Category = "Crosshairs")
@@ -60,6 +63,69 @@ public:
 	//Automatic fire
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		float FireDelay = 0.5f;
+
+	// How this gun sits in the right hand with the Lyra poses: offset in the gun's own axes (X left, Y barrel, Z up), in cm
+	UPROPERTY(EditAnywhere, Category = "Grip")
+		FTransform GripOffset = FTransform::Identity;
+	// Moves the left hand from the mesh's LeftHandSocket, in the gun's own axes, in cm
+	UPROPERTY(EditAnywhere, Category = "Grip")
+		FVector LeftHandOffset = FVector::ZeroVector;
+	// Left wrist angle relative to the gun, so the palm stays wrapped whatever the body animation does
+	UPROPERTY(EditAnywhere, Category = "Grip")
+		FRotator LeftHandRotation = FRotator(-25.f, 132.f, 128.f);
+
+	// First-person view, camera axes (X forward, Y right, Z up), cm. Where the grip sits when firing from the hip
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FVector FirstPersonHipOffset = FVector(30.f, 11.f, -15.f);
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FRotator FirstPersonHipRotation = FRotator::ZeroRotator;
+	// The point on the gun that goes on the crosshair when aiming, in gun axes (X left, Y barrel, Z up), cm
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FVector FirstPersonSight = FVector(0.f, 0.f, 14.f);
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FRotator FirstPersonAimRotation = FRotator::ZeroRotator;
+	// How far in front of the eye that point is
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		float FirstPersonAimDistance = 24.f;
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		float FirstPersonRecoil = 1.f;
+	// The gun carries an optic: show a glowing reticle in it when aiming in first person
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		bool bOpticReticle = false;
+	// Extra bend per joint of the left fingers, degrees
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		float FirstPersonFingerCurl = 24.f;
+	// Where the left thumb points, in gun space (X left, Y barrel, Z up)
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FVector FirstPersonThumbDirection = FVector(0.15f, 1.f, -0.25f);
+	// How far the right thumb sits out to the left, in cm, so it rests on the gun's side instead of inside it
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		float FirstPersonThumbOut = 1.f;
+	// Size of both thumbs on this gun
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		float FirstPersonThumbSize = 0.75f;
+	// Moves both hands on the gun, in gun space (X left, Y barrel, Z up), cm
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FVector FirstPersonHandsOffset = FVector::ZeroVector;
+	// First person: turns the left hand further round under the barrel, so the wrist comes in from below in line with the arm
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		float FirstPersonLeftHandRoll = 40.f;
+	// First person: and moves it, in the gun's axes
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FVector FirstPersonLeftHandOffset = FVector::ZeroVector;
+	// First person: the round held in the left hand while loading one by one
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		TObjectPtr<class UStaticMesh> FirstPersonShell;
+	// First person, guns held at the grip with both hands: the left hand's own hold, in the gun's axes (X left, Y barrel, Z up)
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		bool bFirstPersonTwoHandGrip = false;
+	UPROPERTY(EditAnywhere, Category = "First Person", meta = (EditCondition = "bFirstPersonTwoHandGrip"))
+		FVector FirstPersonGripWrist = FVector(6.f, -4.f, 3.5f);
+	// Where the knuckles point, and which way the thumb side faces
+	UPROPERTY(EditAnywhere, Category = "First Person", meta = (EditCondition = "bFirstPersonTwoHandGrip"))
+		FVector FirstPersonGripFingers = FVector(-0.3f, 0.95f, -0.25f);
+	UPROPERTY(EditAnywhere, Category = "First Person", meta = (EditCondition = "bFirstPersonTwoHandGrip"))
+		FVector FirstPersonGripThumbSide = FVector(0.f, 0.25f, 0.95f);
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		bool bAutomatic = true;
 	UPROPERTY(EditAnywhere, Category = "Combat")
@@ -106,6 +172,8 @@ public:
 	// Base cone comes from the scatter sphere above (atan(Radius / Distance)); each shot adds bloom that recovers after
 	// you stop firing. Negative bloom values = use the default for this weapon type (see GetBloomTuning).
 	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BloomPerShotDeg = -1.f;
+	// Extra cone on bots' aimed shots, so exact sights for players don't make bots deadlier
+	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BotAimedSpreadDeg = 0.f;
 	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BloomMaxDeg = -1.f;
 	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BloomRecoveryDegPerSec = -1.f;
 	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float BloomRecoveryDelay = -1.f;
@@ -123,6 +191,10 @@ public:
 	FVector TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg) const;
 	static FVector RandomDirInCone(const FVector& Dir, float HalfAngleDeg);
 	FVector GetMuzzleLocation() const;
+	/** Where the left wrist belongs on the gun (world, no scale) */
+	FTransform GetLeftHandGrip(float OffsetAlpha = 1.f) const;
+	/** Where a muzzle or ejection effect should spawn: on the first-person gun when that is what the player sees */
+	FTransform GetEffectTransform(const FTransform& GunPoint) const;
 
 	// Where shots start. For the local player this is the muzzle pulled up to MaxShotOriginShift toward the
 	// camera's aim line (if nothing is in the way), so bullets follow the crosshair instead of clipping cover
@@ -226,6 +298,12 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Weapon Properties")
 
 	class UAnimationAsset* FireAnimation;
+	/** One is picked per shot. Empty: the shot sound comes from the fire animation or the weapon's own FireSound. */
+	UPROPERTY(EditAnywhere, Category = "Weapon Properties|Sound")
+	TArray<TObjectPtr<class USoundBase>> ShotSounds;
+	UPROPERTY(EditAnywhere, Category = "Weapon Properties|Sound")
+	float ShotVolume = 1.f;
+	int32 LastShotSound = INDEX_NONE;
 	UPROPERTY(EditAnywhere)
 	TSubclassOf<class ABulletShell> BulletShellClass;
 
@@ -286,6 +364,8 @@ public:
 	FORCEINLINE int32 GetAmmo() { return Ammo; }
 	FORCEINLINE int32 GetMagCapacity() { return MagCapacity; }
 	FORCEINLINE float GetDamage() { return Damage; }
+	/** Distance at which a hit has lost all it can lose; 0 = never loses anything */
+	FORCEINLINE float GetFalloffEnd() const { return bUseDamageFalloff ? MaxDamageDistance : 0.f; }
 	FORCEINLINE float GetHeadShotDamage() { return HeadShotDamage; }
 	FORCEINLINE ETeam GetTeam() { return Team; }
 	FORCEINLINE bool UsesServerSideRewind() const { return bUseServerSideRewind; }

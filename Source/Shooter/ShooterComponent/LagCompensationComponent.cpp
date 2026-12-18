@@ -72,11 +72,19 @@ void ULagCompensationComponent::SaveFramePackage(FFramePackage& Package)
 	{
 		Package.Time = GetWorld()->GetTimeSeconds();
 		Package.Character = Character;
+		// On the host, the body of a remote player trails behind where that player really is (smoothing). Other clients
+		// are told the real place and aim there, so the history must hold that one.
+		FVector Trail = FVector::ZeroVector;
+		if (Character->GetMesh() && !Character->IsLocallyControlled() && Character->GetNetMode() == NM_ListenServer)
+		{
+			Trail = Character->GetMesh()->GetComponentLocation() - Character->GetActorTransform().TransformPosition(Character->GetBaseTranslationOffset());
+			if (Trail.SizeSquared() > FMath::Square(250.f)) Trail = FVector::ZeroVector;   // ragdoll
+		}
 		for (const auto& BoxPair : Character->HitCollisionBoxies)
 		{
 			if (BoxPair.Value == nullptr) continue;
 			FBoxInformation BoxInformation;
-			BoxInformation.Location = BoxPair.Value->GetComponentLocation();
+			BoxInformation.Location = BoxPair.Value->GetComponentLocation() - Trail;
 			BoxInformation.Rotation = BoxPair.Value->GetComponentRotation();
 			BoxInformation.BoxExtent = BoxPair.Value->GetScaledBoxExtent();
 			Package.HitBoxInfo.Add(BoxPair.Key, BoxInformation);
@@ -670,6 +678,7 @@ FServerSideRewindResult ULagCompensationComponent::ProjectileConfirmHit(const FF
 	PathParams.ProjectileRadius = 5.f;
 	PathParams.TraceChannel = ECC_HitBox;
 	PathParams.ActorsToIgnore.Add(GetOwner());
+	PathParams.OverrideGravityZ = -0.001f;   // bullets have no drop (exactly 0 would mean world gravity)
 
 	FPredictProjectilePathResult PathResult;
 	UGameplayStatics::PredictProjectilePath(this, PathParams, PathResult);

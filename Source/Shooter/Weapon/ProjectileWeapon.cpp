@@ -8,6 +8,27 @@
 #include "Projectile.h"
 #include "ProjectileBullet.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
+#include "GameFramework/ProjectileMovementComponent.h"
+
+FRotator AProjectileWeapon::GetLaunchRotation(const FVector& From, const FVector& Target) const
+{
+	const FVector Straight = Target - From;
+	const AProjectile* Shot = ProjectileClass ? ProjectileClass->GetDefaultObject<AProjectile>() : nullptr;
+	const UProjectileMovementComponent* Move = Shot ? Shot->GetProjectileMovement() : nullptr;
+	if (LoftRange <= 0.f || Move == nullptr || GetWorld() == nullptr) return Straight.Rotation();
+	const double Speed = Move->InitialSpeed, Gravity = -GetWorld()->GetGravityZ() * Move->ProjectileGravityScale;
+	const FVector Aim = Straight.GetClampedToMaxSize(LoftRange);
+	const double Flat = Aim.Size2D();
+	if (Flat < 50. || Gravity <= 0. || Speed <= 0.) return Straight.Rotation();
+	// Low arc through the aim point
+	const double V2 = Speed * Speed;
+	const double Inside = V2 * V2 - Gravity * (Gravity * Flat * Flat + 2. * Aim.Z * V2);
+	if (Inside < 0.) return Straight.Rotation();
+	FRotator Out = Straight.Rotation();
+	Out.Pitch = FMath::RadiansToDegrees(FMath::Atan2(V2 - FMath::Sqrt(Inside), Gravity * Flat));
+	return Out;
+}
+
 void AProjectileWeapon::Fire(const FVector& HitTarget)
 {
 	Super::Fire(HitTarget);
@@ -26,8 +47,7 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 		FTransform SocketTransform = MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh());
 		// The local shooter's bullets start on the aim line (see GetShotOrigin); server copies use the muzzle
 		const FVector SpawnLocation = InstigatorPawn->IsLocallyControlled() ? GetShotOrigin() : SocketTransform.GetLocation();
-		FVector ToTarget = HitTarget - SpawnLocation;
-		FRotator TargetRotation = ToTarget.Rotation();
+		const FRotator TargetRotation = GetLaunchRotation(SpawnLocation, HitTarget);
 		FActorSpawnParameters SpawnParams;
 		SpawnParams.Owner = GetOwner();
 		SpawnParams.Instigator = InstigatorPawn;
@@ -119,6 +139,11 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 					}
 				}
 			}
+		}
+
+		if (SpawnedProjectile && InstigatorPawn->IsLocallyControlled())
+		{
+			SpawnedProjectile->StartVisualsAt(GetEffectTransform(SocketTransform).GetLocation());
 		}
 
 		// Only the authority is expected to spawn a projectile; clients/proxies legitimately spawn none

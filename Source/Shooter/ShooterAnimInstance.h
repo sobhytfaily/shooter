@@ -4,13 +4,35 @@
 
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimInstanceProxy.h"
 #include "TurningInPlace.h"
 
 #include "ShooterAnimInstance.generated.h"
 
 /**
- * 
+ * Runs the animation graph, then sets the toes itself. The clips come from characters with other toe bones: played as they are,
+ * they turn the right toe backwards into the boot and push both toes into the ground.
  */
+USTRUCT()
+struct FShooterAnimInstanceProxy : public FAnimInstanceProxy
+{
+	GENERATED_BODY()
+
+	FShooterAnimInstanceProxy() = default;
+	explicit FShooterAnimInstanceProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
+
+protected:
+	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
+	virtual bool Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode) override;
+
+private:
+	/** Moves both hands together by the same amount, so the grip on the gun stays as it is */
+	void PushHands(FPoseContext& Output) const;
+
+	/** In the mesh's space */
+	FVector HandsPush = FVector::ZeroVector;
+};
+
 UCLASS()
 class SHOOTER_API UShooterAnimInstance : public UAnimInstance
 {
@@ -19,6 +41,22 @@ class SHOOTER_API UShooterAnimInstance : public UAnimInstance
 public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaTime) override;
+	/** Steps and reload sounds placed in the clips: the player's own ones are centred, everybody else's keep their direction. */
+	virtual bool HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent) override;
+	/** Makes up for the distance to the camera that a centred sound no longer has. */
+	UPROPERTY(EditAnywhere, Category = "Sound")
+	float OwnSoundVolume = 0.8f;
+
+	/** The clips all hold a rifle, which folds the arms up under the chin with a pistol. From there, both hands go this far
+	 *  forward / right / up along the view (third person only). */
+	UPROPERTY(EditAnywhere, Category = "Pistol")
+	FVector PistolHoldOffset = FVector(20.f, -9.f, -2.f);
+	UPROPERTY(EditAnywhere, Category = "Pistol")
+	FVector PistolAimOffset = FVector(17.f, -9.f, 7.f);
+	FVector GetHandsPush() const { return HandsPush; }
+
+protected:
+	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FShooterAnimInstanceProxy(this); }
 
 
 private:
@@ -50,6 +88,12 @@ private:
 	FRotator CharacterRotationLastFrame;
 	FRotator CharacterRotation;
 	FRotator DeltaRotation;
+	void UpdateHandsPush(float DeltaTime);
+	FVector PistolOffset = FVector::ZeroVector;
+	float PistolAlpha = 0.f;
+	FVector HandsPush = FVector::ZeroVector;
+	/** Where the gun points, relative to the view */
+	FVector AimInView = FVector::ForwardVector;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Movement", meta = (AllowPrivateAccess = "true"))
 		float AO_Yaw;

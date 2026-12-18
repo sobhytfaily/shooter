@@ -2,6 +2,9 @@
 
 
 #include "CharacterOverlay.h"
+#include "Shooter/ShooterCharacter.h"
+#include "Styling/CoreStyle.h"
+#include "Rendering/DrawElements.h"
 
 
 #include "ShooterUITheme.h"
@@ -50,6 +53,36 @@ namespace
 			}
 		}
 	}
+}
+
+void UCharacterOverlay::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	if (UCanvasPanelSlot* HudSlot = MatchHud ? Cast<UCanvasPanelSlot>(MatchHud->Slot) : nullptr)
+	{
+		const float Inset = SideInset(MyGeometry.GetLocalSize());
+		if (!FMath::IsNearlyEqual(HudSlot->GetOffsets().Left, Inset, 0.5f)) HudSlot->SetOffsets(FMargin(Inset, 0.f, Inset, 0.f));
+	}
+}
+
+int32 UCharacterOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
+	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
+{
+	// The sniper scope's black picture is 3087 wide: beyond that (32:9) the world showed on both sides
+	const AShooterCharacter* Character = Cast<AShooterCharacter>(GetOwningPlayerPawn());
+	const FVector2D Size = AllottedGeometry.GetLocalSize();
+	const float Bar = float(Size.X * 0.5 - 1515.);
+	if (Bar > 0.f && Character && Character->IsScoped())
+	{
+		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
+		for (const float X : { 0.f, float(Size.X) - Bar })
+		{
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId, AllottedGeometry.ToPaintGeometry(FVector2D(Bar, Size.Y), FSlateLayoutTransform(FVector2D(X, 0.f))),
+				White, ESlateDrawEffect::None, FLinearColor::Black);
+		}
+		++LayerId;
+	}
+	return Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
 }
 
 void UCharacterOverlay::NativeConstruct()
@@ -101,6 +134,21 @@ void UCharacterOverlay::NativeConstruct()
 				}
 			}
 		});
+	}
+
+	// The blood overlay covers the whole screen at any aspect ratio, behind the rest of the HUD
+	UCanvasPanel* Root = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	if (Root && LowHealth)
+	{
+		LowHealth->RemoveFromParent();
+		if (UCanvasPanelSlot* Full = Root->AddChildToCanvas(LowHealth))
+		{
+			Full->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+			Full->SetOffsets(FMargin(0.f));
+			Full->SetAlignment(FVector2D::ZeroVector);
+			Full->SetZOrder(-100);
+		}
+		LowHealth->SetRenderTransform(FWidgetTransform());
 	}
 
 	if (!MatchHud)

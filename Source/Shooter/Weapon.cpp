@@ -2,6 +2,7 @@
 
 
 #include "Weapon.h"
+#include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/WidgetComponent.h" 
 #include "Shooter/ShooterCharacter.h"
@@ -15,6 +16,8 @@
 #include "Shooter/ShooterComponent/CombatComponent.h"	
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Perception/AISense_Hearing.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundAttenuation.h"
 
 // Sets default values
 AWeapon::AWeapon()
@@ -22,6 +25,8 @@ AWeapon::AWeapon()
  	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	bNetUseOwnerRelevancy = true;        // a carried gun is seen wherever its player is
+	SetNetCullDistanceSquared(FMath::Square(40000.f));
 	SetReplicateMovement(true);
 
 	WeaponMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Weapon Mesh"));
@@ -57,9 +62,50 @@ void AWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 
 
 // Called when the game starts or when spawned
+namespace
+{
+	/**
+	 * Shot sounds built into the gun's own animation sit on the gun, a little beside the camera, so the player's own ones
+	 * swing from ear to ear while moving. Within arm's reach of the camera they play centred; further away they keep
+	 * their direction. Set in memory only: the assets are not ours to edit.
+	 */
+	void CentreCloseSounds()
+	{
+		static bool bDone = false;
+		if (bDone) return;
+		bDone = true;
+		for (const TCHAR* Path : {
+			TEXT("/Game/MilitaryWeapSilver/Sound/Attenuation/WeaponShot_att.WeaponShot_att"),
+			TEXT("/Game/MilitaryWeapSilver/Sound/Attenuation/WeaponHandling_att.WeaponHandling_att") })
+		{
+			if (USoundAttenuation* Att = LoadObject<USoundAttenuation>(nullptr, Path))
+			{
+				Att->AddToRoot();   // shared by every map; must not be reloaded without these values
+				Att->Attenuation.NonSpatializedRadiusStart = FMath::Max(Att->Attenuation.NonSpatializedRadiusStart, 600.f);
+				Att->Attenuation.NonSpatializedRadiusEnd = FMath::Max(Att->Attenuation.NonSpatializedRadiusEnd, 380.f);
+			}
+		}
+	}
+}
+
+void AWeapon::PlayShotSound(USoundBase* Sound, float Volume, float Pitch)
+{
+	const APawn* Shooter = Cast<APawn>(GetOwner());
+	// Bots are locally controlled on the host and must stay in 3D
+	if (Shooter && Shooter->IsLocallyControlled() && Shooter->IsPlayerControlled())
+	{
+		UGameplayStatics::PlaySound2D(this, Sound, Volume, Pitch);
+	}
+	else
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation(), Volume, Pitch);
+	}
+}
+
 void AWeapon::BeginPlay()
 {
 	Super::BeginPlay();
+	if (GetNetMode() != NM_DedicatedServer) CentreCloseSounds();
 
 	// Attachments are part of the gun: ride on the gun mesh (so they drop, hide and highlight with it)
 	// and never collide (they must not block shots or push the player)
@@ -656,7 +702,8 @@ void AWeapon::ShowPickUpWidget(bool bShowWidget)
 {
 	if (PickupWidget)
 	{
-		PickupWidget->SetVisibility(bShowWidget);
+		// Replaced by the pickup card in UMatchHudWidget; the old floating text stays off
+		PickupWidget->SetVisibility(false);
 	}
 }
 
@@ -666,12 +713,19 @@ void AWeapon::Fire(const FVector& HitTarget)
 	{
 		WeaponMesh->PlayAnimation(FireAnimation, false);
 	}
+	if (ShotSounds.Num() > 0)
+	{
+		int32 Pick = FMath::RandHelper(ShotSounds.Num());
+		if (Pick == LastShotSound) Pick = (Pick + 1) % ShotSounds.Num();
+		LastShotSound = Pick;
+		PlayShotSound(ShotSounds[Pick], ShotVolume * FMath::FRandRange(0.93f, 1.f), FMath::FRandRange(0.97f, 1.03f));
+	}
 	if (BulletShellClass)
 	{
 		const USkeletalMeshSocket* AmmoEject = GetWeaponMesh()->GetSocketByName(FName("AmmoEject"));
 		if (AmmoEject)
 		{
-			FTransform SocketTransform = AmmoEject->GetSocketTransform(WeaponMesh);
+			const FTransform SocketTransform = GetEffectTransform(AmmoEject->GetSocketTransform(WeaponMesh));
 				UWorld* world = GetWorld();
 				if (world)
 				{
@@ -683,6 +737,10 @@ void AWeapon::Fire(const FVector& HitTarget)
 				}
 			
 		}
+	}
+	if (const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner()))
+	{
+		if (Holder->FirstPersonRig) Holder->FirstPersonRig->AddRecoil(FirstPersonRecoil);
 	}
 	SpendRound();
 	// Bot hearing (T-0021): gunshots are loud and carry far. Server only; AI runs on the server.
@@ -761,6 +819,19 @@ FVector AWeapon::RandomDirInCone(const FVector& Dir, float HalfAngleDeg)
 	return (Dir + Offset).GetSafeNormal();
 }
 
+FTransform AWeapon::GetEffectTransform(const FTransform& GunPoint) const
+{
+	const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner());
+	return Holder && Holder->FirstPersonRig ? Holder->FirstPersonRig->ToScreenGun(GunPoint) : GunPoint;
+}
+
+FTransform AWeapon::GetLeftHandGrip(float OffsetAlpha) const
+{
+	if (WeaponMesh == nullptr) return GetActorTransform();
+	const FQuat Gun = WeaponMesh->GetComponentQuat();
+	return FTransform(Gun * LeftHandRotation.Quaternion(), WeaponMesh->GetSocketLocation(FName("LeftHandSocket")) + Gun.RotateVector(LeftHandOffset) * OffsetAlpha);
+}
+
 FVector AWeapon::GetMuzzleLocation() const
 {
 	const USkeletalMeshSocket* MuzzleFlashSocket = GetWeaponMesh() ? GetWeaponMesh()->GetSocketByName("MuzzleFlash") : nullptr;
@@ -789,7 +860,10 @@ FVector AWeapon::GetShotOrigin() const
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShotOrigin), false, this);
 	Params.AddIgnoredActor(OwnerPawn);
 	FHitResult Hit;
-	if (GetWorld()->LineTraceSingleByChannel(Hit, Muzzle, Candidate, ECC_Visibility, Params)) return Muzzle;
+	// In first person the gun on screen is not where the real one is: only the eye's line counts, or a clear view would hit a corner
+	const AShooterCharacter* Holder = Cast<AShooterCharacter>(OwnerPawn);
+	const bool bFirstPerson = Holder && Holder->IsInFirstPersonView();
+	if (!bFirstPerson && GetWorld()->LineTraceSingleByChannel(Hit, Muzzle, Candidate, ECC_Visibility, Params)) return Muzzle;
 	if (GetWorld()->LineTraceSingleByChannel(Hit, OwnerPawn->GetPawnViewLocation(), Candidate, ECC_Visibility, Params)) return Muzzle;
 	return Candidate;
 }

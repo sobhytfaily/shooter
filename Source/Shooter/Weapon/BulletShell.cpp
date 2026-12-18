@@ -20,6 +20,10 @@ ABulletShell::ABulletShell()
 void ABulletShell::BeginPlay()
 {
 	Super::BeginPlay();
+	// The shell Blueprints bring their own collision settings: without this every ejected case shoves the third-person camera
+	CasingMesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	CasingMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	CasingMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
  	CasingMesh->OnComponentHit.AddDynamic(this, &ABulletShell::OnHit);
 	CasingMesh->AddImpulse(GetActorForwardVector() * ShellEjectionImpulse);
 }

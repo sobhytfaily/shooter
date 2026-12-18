@@ -8,6 +8,7 @@
 #include "Shooter/Weapon.h"
 #include "Shooter/PickUps/PickUp.h"
 #include "Shooter/PickUps/AmmoPickUp.h"
+#include "Shooter/PickUps/GrenadePickUp.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -250,6 +251,11 @@ bool UBotBrainComponent::TryStartFetch(AShooterCharacter* Pawn, AShooterAIContro
 				Want = 5.f * FMath::Clamp(1.f - SecRounds / 10.f, 0.f, 1.f);
 			}
 		}
+		else if (const AGrenadePickUp* Nade = Cast<AGrenadePickUp>(P))
+		{
+			// Frags are worth a detour when low; smokes only a small one
+			Want = Nade->IsSmoke() ? (Smokes < 1 ? 2.5f : 0.f) : (Frags < 2 ? 4.f : (Frags < 4 ? 2.f : 0.f));
+		}
 		else
 		{
 			// Blueprint buff pickups (health, shield, speed, jump...): judged by class name
@@ -298,7 +304,7 @@ bool UBotBrainComponent::TryStartFetch(AShooterCharacter* Pawn, AShooterAIContro
 		}
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[BotItems] %s state=%d radius=%.0f hand=%d back=%d(has %d) cache=%d inRange=%d bestWeapon=%s score=%.2f -> %s"),
+	UE_LOG(LogTemp, Verbose, TEXT("[BotItems] %s state=%d radius=%.0f hand=%d back=%d(has %d) cache=%d inRange=%d bestWeapon=%s score=%.2f -> %s"),
 		*Pawn->GetName(), (int32)State, Radius, (int32)Prim, (int32)Sec, bHasSec ? 1 : 0, GItemCache.Weapons.Num(), WeaponsInRange,
 		BestWeaponName.IsEmpty() ? TEXT("-") : *BestWeaponName, BestWeaponScore,
 		BestItem ? *BestItem->GetClass()->GetName() : (BestWaitUntil > 0.f ? TEXT("wait at rack") : TEXT("nothing")));
@@ -353,7 +359,7 @@ void UBotBrainComponent::UpdateFetch(AShooterCharacter* Pawn, AShooterAIControll
 {
 	auto Finish = [&](bool bBlacklist)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[BotItems] %s fetch ended after %.1fs blacklist=%d arrived=%d item=%s"), *Pawn->GetName(),
+		UE_LOG(LogTemp, Verbose, TEXT("[BotItems] %s fetch ended after %.1fs blacklist=%d arrived=%d item=%s"), *Pawn->GetName(),
 			Now - StateEnterTime, bBlacklist ? 1 : 0, FetchArriveTime >= 0.f ? 1 : 0, FetchTarget.IsValid() ? *FetchTarget->GetClass()->GetName() : TEXT("gone"));
 		if (bBlacklist)
 		{
@@ -426,7 +432,7 @@ void UBotBrainComponent::UpdateFetch(AShooterCharacter* Pawn, AShooterAIControll
 		}
 		if (Pawn->BotEquipOverlappingWeapon(W))
 		{
-			UE_LOG(LogTemp, Log, TEXT("[BotItems] %s picked up %s"), *Pawn->GetName(), *W->GetClass()->GetName());
+			UE_LOG(LogTemp, Verbose, TEXT("[BotItems] %s picked up %s"), *Pawn->GetName(), *W->GetClass()->GetName());
 			// With one gun the pickup goes on the back: take it in hand (it was fetched because it is wanted)
 			EWeaponType NewPrim = Prim, NewSec = Sec;
 			bool bNowHasSec = false;
@@ -448,7 +454,7 @@ void UBotBrainComponent::UpdateFetch(AShooterCharacter* Pawn, AShooterAIControll
 			P->BotTouch(Pawn);
 			if (P->IsConsumed() || P->IsActorBeingDestroyed())
 			{
-				UE_LOG(LogTemp, Log, TEXT("[BotItems] %s collected %s"), *Pawn->GetName(), *P->GetClass()->GetName());
+				UE_LOG(LogTemp, Verbose, TEXT("[BotItems] %s collected %s"), *Pawn->GetName(), *P->GetClass()->GetName());
 				Finish(false);
 				return;
 			}
@@ -456,7 +462,7 @@ void UBotBrainComponent::UpdateFetch(AShooterCharacter* Pawn, AShooterAIControll
 		if (!bFetchPreSwapDone && Now - FetchArriveTime > 0.6f)
 		{
 			bFetchPreSwapDone = true;
-			UE_LOG(LogTemp, Log, TEXT("[BotItems] %s at %s but not collected: dist=%.0f dz=%.0f overlapping=%d"), *Pawn->GetName(),
+			UE_LOG(LogTemp, Verbose, TEXT("[BotItems] %s at %s but not collected: dist=%.0f dz=%.0f overlapping=%d"), *Pawn->GetName(),
 				*P->GetClass()->GetName(), Dist, P->GetActorLocation().Z - Pawn->GetActorLocation().Z, Pawn->IsOverlappingActor(P) ? 1 : 0);
 			MoveTo(AI, P->GetActorLocation(), 5.f);
 		}

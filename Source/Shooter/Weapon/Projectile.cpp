@@ -13,14 +13,15 @@
 #include "NiagaraFunctionLibrary.h"
 AProjectile::AProjectile()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;   // only while the visuals slide onto the path
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	bReplicates = true;
+	SetNetCullDistanceSquared(FMath::Square(40000.f));   // whole map, not just 150 m
 	CollisionBox = CreateDefaultSubobject<UBoxComponent>(TEXT("Collision Box"));
 	SetRootComponent(CollisionBox);
 	CollisionBox->SetCollisionObjectType(ECollisionChannel::ECC_WorldDynamic);
 	CollisionBox->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	CollisionBox->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Ignore);
-	CollisionBox->SetCollisionResponseToChannel(ECollisionChannel::ECC_Visibility,  ECollisionResponse::ECR_Block);
 	CollisionBox->SetCollisionResponseToChannel(ECollisionChannel::ECC_WorldStatic,  ECollisionResponse::ECR_Block);
 	CollisionBox->SetCollisionResponseToChannel(ECollisionChannel::ECC_Pawn,         ECollisionResponse::ECR_Block);
 	CollisionBox->SetCollisionResponseToChannel(ECC_SkeletalMesh,                    ECollisionResponse::ECR_Block);
@@ -31,6 +32,14 @@ AProjectile::AProjectile()
 void AProjectile::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Something in flight is neither a wall for the camera arm (the view shook while firing on the move) nor a thing to aim at
+	TInlineComponentArray<UPrimitiveComponent*> Parts(this);
+	for (UPrimitiveComponent* Part : Parts)
+	{
+		Part->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+		Part->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+	}
 
 	if (Tracer)
 	{
@@ -77,6 +86,38 @@ void AProjectile::BeginPlay()
 		}
 	}
 
+}
+
+void AProjectile::StartVisualsAt(const FVector& From)
+{
+	if (GetNetMode() == NM_DedicatedServer || GetRootComponent() == nullptr) return;
+	VisualOffset = From - GetActorLocation();
+	if (VisualOffset.SizeSquared() < 1.f || VisualOffset.SizeSquared() > FMath::Square(250.f)) return;
+	Visuals.Reset();
+	for (USceneComponent* Child : GetRootComponent()->GetAttachChildren())
+	{
+		if (Child == nullptr) continue;
+		Visuals.Add({ Child, Child->GetRelativeLocation() });
+		Child->AddWorldOffset(VisualOffset);
+	}
+	VisualAge = 0.f;
+	SetActorTickEnabled(true);
+}
+
+void AProjectile::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	constexpr float SlideTime = 0.12f;
+	VisualAge += DeltaTime;
+	const float Left = FMath::Max(0.f, 1.f - VisualAge / SlideTime);
+	for (const FVisual& Visual : Visuals)
+	{
+		USceneComponent* Component = Visual.Component.Get();
+		if (Component == nullptr) continue;
+		Component->SetRelativeLocation(Visual.Home);
+		if (Left > 0.f) Component->AddWorldOffset(VisualOffset * Left);
+	}
+	if (Left <= 0.f) SetActorTickEnabled(false);
 }
 
 void AProjectile::ReEnableInstigatorCollision()
