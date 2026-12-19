@@ -25,7 +25,7 @@ namespace
 	bool Blocked(const UWorld* World, const FVector& A, const FVector& B)
 	{
 		static const FCollisionObjectQueryParams Solid(ECC_WorldStatic);
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(Smoke), false);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(Smoke), true);
 		return World->LineTraceTestByObjectType(A, B, Solid, Params);
 	}
 	struct FNearest { bool operator()(const TPair<float, int32>& A, const TPair<float, int32>& B) const { return A.Key < B.Key; } };
@@ -61,7 +61,7 @@ void ASmokeCloud::Deploy(UWorld* World, const FVector& At, APawn* Thrower)
 	if (World == nullptr || World->GetNetMode() == NM_Client) return;
 	// Gas sinks: one that goes off in the air spreads over the ground below
 	FHitResult Floor;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(SmokeFloor), false);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SmokeFloor), true);
 	FVector Ground = At;
 	if (World->LineTraceSingleByObjectType(Floor, At + FVector(0.f, 0.f, 20.f), At - FVector(0.f, 0.f, 900.f), FCollisionObjectQueryParams(ECC_WorldStatic), Params)) Ground = Floor.ImpactPoint;
 	FActorSpawnParameters Spawn;
@@ -252,12 +252,6 @@ float ASmokeCloud::FillAt(int32 I) const
 	return Done[I] ? FMath::Clamp((Edge - Way[I]) / Soft, 0.f, 1.f) : 0.f;
 }
 
-float ASmokeCloud::GapLeft(const FGap& Gap) const
-{
-	const float T = (GetWorld()->GetTimeSeconds() - Gap.Born) / Gap.Life;
-	return T >= 1.f || Gap.Radius <= 0.f ? 0.f : 1.f - FMath::SmoothStep(0.35f, 1.f, T);
-}
-
 float ASmokeCloud::ThicknessAt(const FVector& Where) const
 {
 	const FVector P = (Where - Corner) / Cell;
@@ -265,11 +259,6 @@ float ASmokeCloud::ThicknessAt(const FVector& Where) const
 	if (X < 0 || Y < 0 || Z < 0 || X >= SizeXY || Y >= SizeXY || Z >= SizeZ) return 0.f;
 	float Fill = FMath::SmoothStep(0.2f, 0.75f, FillAt(Index(X, Y, Z)));
 	if (Fill <= 0.f) return 0.f;
-	for (const FGap& Gap : Gaps)
-	{
-		const float Left = GapLeft(Gap);
-		if (Left > 0.f) Fill *= 1.f - Left * (1.f - FMath::SmoothStep(Gap.Radius * 0.55f, Gap.Radius, static_cast<float>(FMath::PointDistToSegment(Where, Gap.A, Gap.B))));
-	}
 	return Fill * (1.f - FMath::SmoothStep(StandSeconds, StandSeconds + FadeSeconds, Age()));
 }
 
@@ -293,45 +282,6 @@ float ASmokeCloud::ClearView(const UWorld* World, const FVector& From, const FVe
 		}
 	}
 	return FMath::Exp(-Depth);
-}
-
-void ASmokeCloud::AddGap(const FVector& A, const FVector& B, float Radius, float Life)
-{
-	int32 Oldest = 0;
-	float Least = MAX_flt;
-	for (int32 i = 0; i < MaxGaps; ++i)
-	{
-		const float Worth = GapLeft(Gaps[i]) * (Gaps[i].Radius > 60.f ? 10.f : 1.f);   // small holes make room first
-		if (Worth < Least) { Least = Worth; Oldest = i; }
-	}
-	FGap& Gap = Gaps[Oldest];
-	Gap.A = A; Gap.B = B; Gap.Radius = Radius; Gap.Life = Life;
-	Gap.Born = GetWorld()->GetTimeSeconds();
-}
-
-void ASmokeCloud::Pierce(const UWorld* World, const FVector& From, const FVector& To, float Radius)
-{
-	if (World == nullptr) return;
-	for (TActorIterator<ASmokeCloud> It(World); It; ++It)
-	{
-		const FBox Room(It->Corner, It->Corner + FVector(SizeXY, SizeXY, SizeZ) * Cell);
-		if (!Room.IsInsideOrOn(From) && !FMath::LineBoxIntersection(Room, From, To, To - From)) continue;
-		It->AddGap(From, To, Radius, 0.9f);
-		if (FVector::Dist(From, Room.GetCenter()) < 700.f) { It->GlowAt = From; It->GlowUntil = World->GetTimeSeconds() + 0.05f; }
-	}
-}
-
-void ASmokeCloud::Blast(const UWorld* World, const FVector& At, float Radius)
-{
-	if (World == nullptr) return;
-	for (TActorIterator<ASmokeCloud> It(World); It; ++It)
-	{
-		const FBox Room(It->Corner, It->Corner + FVector(SizeXY, SizeXY, SizeZ) * Cell);
-		if (Room.ComputeSquaredDistanceToPoint(At) > FMath::Square(Radius)) continue;
-		It->AddGap(At, At + FVector(0.f, 0.f, 60.f), Radius, 3.2f);
-		It->GlowAt = At;
-		It->GlowUntil = World->GetTimeSeconds() + 0.25f;
-	}
 }
 
 void ASmokeCloud::Tick(float DeltaTime)
@@ -405,24 +355,13 @@ void ASmokeCloud::Paint()
 
 void ASmokeCloud::Show()
 {
-	const float Now = GetWorld()->GetTimeSeconds(), Old = Age();
+	const float Old = Age();
 	// The cells only change while it grows
 	if (PaintedAt < GrowSeconds + 0.3f && Old - PaintedAt > 0.03f) { Paint(); PaintedAt = Old; }
 	const float Thin = FMath::SmoothStep(StandSeconds, StandSeconds + FadeSeconds, Old);
-	const float Glow = Now < GlowUntil ? 1.f : FMath::Max(0.f, 1.f - (Now - GlowUntil) * 9.f);
-	Copy->SetVectorParameterValue(TEXT("State"), FLinearColor(Old, Thin, Glow, PerMetre));
-	Copy->SetVectorParameterValue(TEXT("Glow"), FLinearColor(GlowAt));
+	Copy->SetVectorParameterValue(TEXT("State"), FLinearColor(Old, Thin, 0.f, PerMetre));
 	Copy->SetVectorParameterValue(TEXT("ToSun"), FLinearColor(ToSun));
 	Copy->SetVectorParameterValue(TEXT("SunLight"), SunColor);
 	Copy->SetVectorParameterValue(TEXT("Lamp"), LampColor * LampTop);
-	static const TArray<FName> NamesA = [] { TArray<FName> N; for (int32 i = 0; i < MaxGaps; ++i) N.Add(*FString::Printf(TEXT("GapA%d"), i)); return N; }();
-	static const TArray<FName> NamesB = [] { TArray<FName> N; for (int32 i = 0; i < MaxGaps; ++i) N.Add(*FString::Printf(TEXT("GapB%d"), i)); return N; }();
-	for (int32 i = 0; i < MaxGaps; ++i)
-	{
-		FLinearColor A(Gaps[i].A), B(Gaps[i].B);
-		A.A = Gaps[i].Radius;
-		B.A = GapLeft(Gaps[i]);
-		Copy->SetVectorParameterValue(NamesA[i], A);
-		Copy->SetVectorParameterValue(NamesB[i], B);
-	}
+
 }

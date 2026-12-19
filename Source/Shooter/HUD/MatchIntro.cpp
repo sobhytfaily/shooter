@@ -145,7 +145,7 @@ void AMatchIntroCamera::Tick(float DeltaTime)
 		// A moment with the body first
 		if (Age < BodySeconds) return;
 		if (Player->PlayerCameraManager) BodyView = Player->PlayerCameraManager->GetCameraCacheView();
-		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Rise"));
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Rise"), 0.4f);
 		MakeScreen();
 	}
 	bWatching = true;
@@ -240,7 +240,7 @@ void AMatchIntroCamera::StartDive(APawn* Pawn)
 	FromRotation = GetActorRotation();
 	FromFov = GetCameraComponent()->FieldOfView;
 	Pawn->DisableInput(Player);
-	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Dive"), 1.f, 1.7f / DiveLength);
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Dive"), 0.28f, 1.7f / DiveLength);
 }
 
 void AMatchIntroCamera::Finish()
@@ -342,6 +342,21 @@ int32 UMatchIntroWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 				const float R = T * 1.35f - i * 0.17f;
 				if (R > 0.f && R < 1.f) GroundRing(Each.Value.At, 150.f + 1400.f * R, WaveRed * FLinearColor(1.f, 1.f, 1.f, 1.f - R), 4.f);
 			}
+		}
+		// About to spawn: from the last second above the town until it is close, every enemy shows
+		const float Reveal = Radar * (Cam->IsDiving() ? (bRespawn ? 1.f : MatchIntro::Smooth(Dive / 0.12f)) : bRespawn ? MatchIntro::Smooth((1.25f - Cam->GetRespawnLeft()) / 0.35f) : 0.f);
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It && Reveal > 0.f; ++It)
+		{
+			const AShooterPlayerState* Other = It->GetPlayerState<AShooterPlayerState>();
+			FVector2f At;
+			if (*It == PC->GetPawn() || It->IsElimed() || Other == nullptr || (MyTeam != ETeam::ET_NoTeam && Other->GetTeam() == MyTeam) || !OnScreen(It->GetActorLocation(), At)) continue;
+			if (At.X < 0.f || At.Y < 0.f || At.X > S.X || At.Y > S.Y) continue;
+			const float Beat = FMath::Frac(Age * 1.1f + (Other->GetPlayerId() % 7) * 0.14f);
+			P.Alpha = Reveal;
+			P.Ring(L + 2, At, 13.f + 30.f * Beat, WaveRed * FLinearColor(1.f, 1.f, 1.f, 1.f - Beat), 2.5f);
+			P.Box(L + 2, At - FVector2f(27.f), FVector2f(54.f), WaveRed * FLinearColor(1.f, 1.f, 1.f, 0.3f), FHudPaint::Disc());
+			P.Box(L + 2, At - FVector2f(13.f), FVector2f(26.f), FLinearColor(0.12f, 0.f, 0.f, 0.9f), FHudPaint::Disc());
+			P.Box(L + 3, At - FVector2f(10.f), FVector2f(20.f), WaveRed, FHudPaint::Disc());
 		}
 		const FLinearColor Blue = HudColor::Friend;
 		for (TActorIterator<AShooterCharacter> It(GetWorld()); It && MyTeam != ETeam::ET_NoTeam; ++It)

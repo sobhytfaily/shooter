@@ -80,10 +80,7 @@ void UBotMatchSubsystem::SanitizeSettings(FBotMatchSettings& InOut) const
 	{
 		InOut.Map = Maps[0];
 	}
-	if (InOut.PlayerTeam == ETeam::ET_MAX || InOut.Mode == EBotMatchMode::FreeForAll)
-	{
-		InOut.PlayerTeam = ETeam::ET_NoTeam;
-	}
+	InOut.PlayerTeam = ETeam::ET_NoTeam;   // chosen in the match; older settings may still hold one
 }
 
 void UBotMatchSubsystem::SaveSettings() const

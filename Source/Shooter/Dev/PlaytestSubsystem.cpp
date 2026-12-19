@@ -1,4 +1,11 @@
 #include "PlaytestSubsystem.h"
+#include "TextureResource.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Engine/SceneCapture2D.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Engine/StaticMesh.h"
+#include "Components/StaticMeshComponent.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Shooter/Weapon/SmokeCloud.h"
 #include "Shooter/GameState/ShooterGameState.h"
 #include "Shooter/Spawn/SpawnDrone.h"
@@ -40,6 +47,8 @@
 #include "Widgets/SWindow.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPlaytest, Log, All);
+
+static const UStaticMesh* H_Mesh(const FHitResult& H) { const UStaticMeshComponent* C = Cast<UStaticMeshComponent>(H.GetComponent()); return C ? C->GetStaticMesh() : nullptr; }
 
 bool UPlaytestSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
@@ -359,11 +368,112 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		const FRotator Yaw(0.f, Me->GetActorRotation().Yaw, 0.f);
 		ASmokeCloud::Deploy(GetWorld(), Me->GetActorLocation() + Yaw.RotateVector(FVector(Num(0), Num(1), Num(2))), Me);
 	}
-	else if (Cmd == TEXT("smokehit") && Me)
+	else if (Cmd == TEXT("hittest"))
 	{
-		// smokehit ahead right up radius : a blast there; radius 0 = a shot from the eye to that point
-		const FVector At = Me->GetActorLocation() + FRotator(0.f, Me->GetActorRotation().Yaw, 0.f).RotateVector(FVector(Num(0), Num(1), Num(2)));
-		if (Num(3) > 0.f) ASmokeCloud::Blast(GetWorld(), At, Num(3)); else ASmokeCloud::Pierce(GetWorld(), Me->GetPawnViewLocation(), At);
+		// hittest shots : shots from random places people can stand. What stops them, and is it something one can see?
+		UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+		TMap<FString, int32> Unseen, Crude;
+		int32 Hits = 0, Hidden = 0, OldHidden = 0, Differ = 0, Sweeps = 0;
+		for (int32 i = 0; i < (int32)Num(0) && Nav; ++i)
+		{
+			FNavLocation On;
+			if (!Nav->GetRandomPoint(On)) break;
+			const FVector Eye = On.Location + FVector(0.f, 0.f, 150.f), End = Eye + FRotator(FMath::FRandRange(-12.f, 18.f), FMath::FRandRange(0.f, 360.f), 0.f).Vector() * 9000.f;
+			FHitResult New, Old, Swept;
+			const bool bNew = GetWorld()->LineTraceSingleByChannel(New, Eye, End, ECC_Visibility, FCollisionQueryParams(NAME_None, true));
+			const bool bOld = GetWorld()->LineTraceSingleByChannel(Old, Eye, End, ECC_Visibility, FCollisionQueryParams(NAME_None, false));
+			FCollisionResponseParams Like(ECR_Ignore);
+			Like.CollisionResponse.SetResponse(ECC_WorldStatic, ECR_Block);
+			const bool bSwept = GetWorld()->SweepSingleByChannel(Swept, Eye, End, FQuat::Identity, ECC_WorldDynamic, FCollisionShape::MakeBox(FVector(1.25f)), FCollisionQueryParams(NAME_None, true), Like);
+			auto IsHidden = [](const FHitResult& H) { return H.GetComponent() && !H.GetComponent()->IsVisible(); };
+			Hits += bNew;
+			if (bNew && IsHidden(New)) { ++Hidden; ++Unseen.FindOrAdd(GetNameSafe(H_Mesh(New))); }
+			if (bOld && IsHidden(Old)) ++OldHidden;
+			if (bNew != bOld || FMath::Abs(New.Distance - Old.Distance) > 15.f) ++Differ;
+			if (bNew != bSwept || FMath::Abs(New.Distance - Swept.Distance) > 15.f) ++Sweeps;
+			const UStaticMesh* Mesh = bNew ? H_Mesh(New) : nullptr;
+			if (Mesh && Mesh->GetBodySetup() && Mesh->GetBodySetup()->CollisionTraceFlag == CTF_UseSimpleAsComplex) ++Crude.FindOrAdd(Mesh->GetName());
+		}
+		FString Names;
+		for (const TPair<FString, int32>& Each : Unseen) Names += FString::Printf(TEXT(" unseen:%s x%d"), *Each.Key, Each.Value);
+		for (const TPair<FString, int32>& Each : Crude) Names += FString::Printf(TEXT(" crude:%s x%d"), *Each.Key, Each.Value);
+		UE_LOG(LogPlaytest, Display, TEXT("[PT] hittest: %d hits, %d on something unseen (old way %d), old way differs %d, bullet sweep differs from trace %d%s"), Hits, Hidden, OldHidden, Differ, Sweeps, *Names);
+	}
+	else if (Cmd == TEXT("depthtest"))
+	{
+		// depthtest views : what the picture shows against where a bullet stops, point by point, from random places people can stand
+		UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+		constexpr int32 W = 192, H = 108;
+		UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(this);
+		Target->RenderTargetFormat = RTF_RGBA32f;
+		Target->InitAutoFormat(W, H);
+		ASceneCapture2D* Eye = GetWorld()->SpawnActor<ASceneCapture2D>();
+		USceneCaptureComponent2D* Lens = Eye->GetCaptureComponent2D();
+		Lens->bCaptureEveryFrame = false; Lens->bCaptureOnMovement = false;
+		Lens->TextureTarget = Target;
+		Lens->CaptureSource = SCS_SceneDepth;
+		Lens->FOVAngle = 90.f;
+		for (TActorIterator<APawn> It(GetWorld()); It; ++It) { TArray<AActor*> On; It->GetAttachedActors(On); On.Add(*It); for (AActor* Each : On) Lens->HideActorComponents(Each); }
+		TMap<FString, int32> Early, Late;
+		int32 Points = 0, Good = 0, Soon = 0, Far = 0;
+		for (int32 v = 0; v < (int32)Num(0) && Nav; ++v)
+		{
+			FNavLocation On;
+			if (!Nav->GetRandomPoint(On)) break;
+			const FVector At = On.Location + FVector(0.f, 0.f, 150.f);
+			const FRotator Look(FMath::FRandRange(-8.f, 14.f), FMath::FRandRange(0.f, 360.f), 0.f);
+			Eye->SetActorLocationAndRotation(At, Look);
+			Lens->CaptureScene();
+			TArray<FLinearColor> Depth;
+			Target->GameThread_GetRenderTargetResource()->ReadLinearColorPixels(Depth);
+			if (Depth.Num() < W * H) continue;
+			const FRotationMatrix Axes(Look);
+			for (int32 Y = 2; Y < H - 2; Y += 2) for (int32 X = 2; X < W - 2; X += 2)
+			{
+				const FVector Way = (Axes.GetUnitAxis(EAxis::X) + Axes.GetUnitAxis(EAxis::Y) * ((X + 0.5f) / W * 2.f - 1.f) - Axes.GetUnitAxis(EAxis::Z) * (((Y + 0.5f) / H * 2.f - 1.f) * H / W)).GetSafeNormal();
+				const float Scale = 1.f / FVector::DotProduct(Way, Axes.GetUnitAxis(EAxis::X));
+				// Between its neighbours: a point right on an edge says nothing
+				float Low = MAX_flt, High = 0.f;
+				for (int32 K = -1; K <= 1; ++K) for (int32 J = -1; J <= 1; ++J) { const float D = Depth[(Y + K) * W + X + J].R * Scale; Low = FMath::Min(Low, D); High = FMath::Max(High, D); }
+				if (Low > 6000.f) High = MAX_flt;
+				FHitResult Hit;
+				FCollisionQueryParams Params(NAME_None, true);
+				for (TActorIterator<APawn> It(GetWorld()); It; ++It) { TArray<AActor*> Own; It->GetAttachedActors(Own); Params.AddIgnoredActor(*It); Params.AddIgnoredActors(Own); }
+				FCollisionResponseParams Like(ECR_Ignore);
+				Like.CollisionResponse.SetResponse(ECC_WorldStatic, ECR_Block);
+				const bool bHit = GetWorld()->SweepSingleByChannel(Hit, At, At + Way * 6000.f, FQuat::Identity, ECC_WorldDynamic, FCollisionShape::MakeBox(FVector(1.25f)), Params, Like);
+				const float Stop = bHit ? Hit.Distance : MAX_flt;
+				++Points;
+				if (Stop < Low - 12.f) { ++Soon; ++Early.FindOrAdd(GetNameSafe(H_Mesh(Hit)) + TEXT("/") + (Hit.GetActor() ? Hit.GetActor()->GetName() : FString())); }
+				else if (Stop > High + 12.f && High < 5900.f)
+				{
+					++Far;
+					// Whose surface is it that lets the bullet through?
+					FString Who = TEXT("?");
+					const FVector Spot = At + Way * (Low + High) * 0.5f;
+					float Least = 60.f * 60.f * 60.f * 1000.f;
+					for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+					{
+						TInlineComponentArray<UStaticMeshComponent*> Parts(*It);
+						for (const UStaticMeshComponent* Part : Parts)
+						{
+							const FBox Box = Part->Bounds.GetBox().ExpandBy(4.f);
+							if (Part->GetStaticMesh() && Part->IsVisible() && Box.IsInside(Spot) && Box.GetVolume() < Least) { Least = Box.GetVolume(); Who = Part->GetStaticMesh()->GetName() + (Part->IsQueryCollisionEnabled() ? TEXT("(on)") : TEXT("(off)")); }
+						}
+					}
+					++Late.FindOrAdd(Who);
+				}
+				else ++Good;
+			}
+		}
+		UE_LOG(LogPlaytest, Display, TEXT("[PT] depthtest: %d points, %d right, %d stopped too early, %d went through"), Points, Good, Soon, Far);
+		for (TMap<FString, int32>* List : { &Early, &Late })
+		{
+			List->ValueSort([](int32 A1, int32 B1) { return A1 > B1; });
+			int32 n = 0;
+			for (const TPair<FString, int32>& Each : *List) if (++n <= 30) UE_LOG(LogPlaytest, Display, TEXT("[PT] depthtest %s %d %s"), List == &Early ? TEXT("early") : TEXT("through"), Each.Value, *Each.Key);
+		}
+		Eye->Destroy();
 	}
 	else if (Cmd == TEXT("botbomb") && Me)
 	{

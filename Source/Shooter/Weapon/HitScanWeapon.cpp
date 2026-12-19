@@ -115,6 +115,7 @@ void AHitScanWeapon::WeaponTraceHit(const FVector& TraceStart, const FVector& Hi
 
 		// Setup collision query params to ignore owner
 		FCollisionQueryParams QueryParams;
+		QueryParams.bTraceComplex = true;   // hits what is drawn, not the rough box around it
 		QueryParams.AddIgnoredActor(GetOwner());
 		QueryParams.AddIgnoredActor(this);
 

@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -415,8 +415,6 @@ protected:
 		float GearVolume = 0.45f;
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
 		USoundBase* SlideStartSound;
-	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
-		USoundBase* SlideImpactSound;
 	UPROPERTY(EditAnywhere, Category = "Movement|Sound")
 		USoundBase* SlideEndSound;
 	// Gravel scrape played for the length of the slide. It follows the slide's speed and is

@@ -529,6 +529,7 @@ bool UBotBrainComponent::PlanGrenade(AShooterCharacter* Pawn, AShooterAIControll
 		Params.MaxSimTime = 4.f;
 		Params.bTraceWithChannel = true;
 		Params.TraceChannel = ECollisionChannel::ECC_Visibility;
+		Params.bTraceComplex = true;   // as the grenade itself flies
 		Params.ActorsToIgnore.Add(Pawn);
 		Params.SimFrequency = 15.f;
 		Params.OverrideGravityZ = World->GetGravityZ();

@@ -370,7 +370,6 @@ void AShooterPlayerController::ClientShowResult_Implementation(uint8 Outcome, co
 	if (!bAgain)
 	{
 		Screen->ShowResult((EMatchOutcome)Outcome, Winner);
-		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface((EMatchOutcome)Outcome == EMatchOutcome::Won ? TEXT("SW_Match_Win") : TEXT("SW_Match_Lose"));
 	}
 	if (ShooterHUD->CharaterOverlay) ShooterHUD->CharaterOverlay->RemoveFromParent();
 	if (ShooterHUD->AnnouncementWidget) ShooterHUD->AnnouncementWidget->SetVisibility(ESlateVisibility::Hidden);
@@ -871,7 +870,6 @@ void AShooterPlayerController::OnSearchChanged(const FSearchRound& Old, const FS
 	case ESearchPhase::Planted: if (Audio) Audio->PlayInterface(TEXT("SW_Bomb_Planted")); break;
 	case ESearchPhase::RoundOver:
 		if (Audio && New.How == ERoundEnd::Defused) Audio->PlayInterface(TEXT("SW_Bomb_Defused"));
-		if (Audio) Audio->PlayInterface(bMine ? TEXT("SW_Round_Won") : TEXT("SW_Round_Lost"), New.How == ERoundEnd::Defused ? 0.6f : 0.9f);
 		break;
 	default: break;
 	}

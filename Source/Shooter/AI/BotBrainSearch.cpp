@@ -81,7 +81,7 @@ void UBotBrainComponent::PrepareTactics(ASearchGameMode* Mode, const FVector& At
 bool UBotBrainComponent::PickLookout(AShooterCharacter* Pawn, const FVector& Around, float Reach, FVector& OutSpot, FVector& OutLook) const
 {
 	UWorld* World = GetWorld();
-	const FCollisionQueryParams Params(SCENE_QUERY_STAT(BotLookout), false, Pawn);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(BotLookout), true, Pawn);
 	int32 Found = 0;
 	for (TActorIterator<AShooterNavLinkProxy> It(World); It; ++It)
 	{
@@ -111,7 +111,7 @@ bool UBotBrainComponent::GuardSpot(AShooterCharacter* Pawn, AShooterAIController
 {
 	UWorld* World = GetWorld();
 	const FVector My = Pawn->GetActorLocation();
-	const FCollisionQueryParams Params(SCENE_QUERY_STAT(BotGuard), false, Pawn);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(BotGuard), true, Pawn);
 	float Best = -100.f;
 	for (int32 i = 0; i < 13; ++i)
 	{

@@ -11,7 +11,7 @@ class UTexture2D;
 
 /**
  * The cloud of a smoke grenade. A fixed amount of gas spreads cell by cell through the real geometry: it fills rooms, goes round corners
- * and out of doors, never through walls. Every machine works it out for itself from the replicated origin; shots and blasts open it for a moment.
+ * and out of doors, never through walls. Every machine works it out for itself from the replicated origin. Shots and blasts leave it alone.
  * What is drawn and what bots, aim assist and crosshair can see through come from the same cells.
  */
 UCLASS()
@@ -28,10 +28,6 @@ public:
 	static float ClearView(const UWorld* World, const FVector& From, const FVector& To);
 	/** Too thick to make out a person behind it */
 	static bool Hides(const UWorld* World, const FVector& From, const FVector& To) { return ClearView(World, From, To) < 0.07f; }
-	/** A shot leaves a tunnel that closes again */
-	static void Pierce(const UWorld* World, const FVector& From, const FVector& To, float Radius = 24.f);
-	/** An explosion blows it open for longer, and lights it up */
-	static void Blast(const UWorld* World, const FVector& At, float Radius);
 
 	virtual void Tick(float DeltaTime) override;
 
@@ -47,9 +43,6 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	struct FGap { FVector A = FVector::ZeroVector, B = FVector::ZeroVector; float Radius = 0.f, Born = -100.f, Life = 1.f; };
-	static constexpr int32 MaxGaps = 10;
-
 	static int32 Index(int32 X, int32 Y, int32 Z) { return X + SizeXY * (Y + SizeXY * Z); }
 	FVector CellAt(int32 I) const;
 	float LampsAt(const FVector& Where, int32& Traces) const;
@@ -57,8 +50,6 @@ private:
 	void Spread(int32 TraceBudget);
 	float FillAt(int32 I) const;
 	float ThicknessAt(const FVector& Where) const;
-	float GapLeft(const FGap& Gap) const;
-	void AddGap(const FVector& A, const FVector& B, float Radius, float Life);
 	void FindLight();
 	void Paint();
 	void Show();
@@ -83,9 +74,6 @@ private:
 	TArray<int32> Order;
 	TArray<TPair<float, int32>> Front;
 	float Edge = 0.f;         // how far the gas has got
-	FGap Gaps[MaxGaps];
-	float GlowUntil = -1.f;
-	FVector GlowAt = FVector::ZeroVector;
 	FVector ToSun = FVector::UpVector;
 	FLinearColor SunColor = FLinearColor::White;
 	struct FLamp { FVector At, Way; FLinearColor Color; float Power, Reach, Exponent, Inner, Outer; bool bSquare; };

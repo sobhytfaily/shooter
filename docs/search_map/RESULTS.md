@@ -2,7 +2,7 @@
 
 Date: 2026-12-19. Map: `/Game/Maps/OilTown` in `C:\Unreal Projects\Shooter_SearchMap`.
 Game build: the one copied from the main project on 2026-12-19 (soldiers attack, first person only, hold-to-plant).
-All numbers come from the final dressed map, not from the paper plan. Last changes: doors in every house opening, junk props against the walls, and kit wall slabs over every plain box (section 7). Sections 1, 3 and 5 and the last column of section 2 were measured after them.
+All numbers come from the final dressed map, not from the paper plan. Last changes: doors in every house opening, junk props against the walls, kit wall slabs over every plain box, solid porch posts and dark upper floors (section 7). Sections 1, 3 and 5 and the last column of section 2 were measured after them.
 
 ## 1. Balance checks (brief section 4)
 
@@ -12,18 +12,18 @@ Sprint speed 650 cm/s (measured in game). Sightlines from eye to eye at 1.6 m, f
 | Check | Target | Measured | Result |
 |---|---|---|---|
 | Defenders to A | 6–9 s | 7.2 s | pass |
-| Attackers to A | 13–18 s | 13.2 s | pass |
+| Attackers to A | 13–18 s | 14.1 s | pass |
 | Defenders to B | 6–9 s | 6.1 s | pass |
-| Attackers to B | 13–18 s | 13.2 s | pass |
-| A gate: defenders there earlier by | 1.5–3 s | 2.0 s | pass |
-| Pipe door: defenders earlier by | 1.5–3 s | 2.3 s | pass |
-| Arch (mid): defenders earlier by | 1.5–3 s | 1.7 s | pass |
-| Tunnel court: defenders earlier by | 1.5–3 s | 2.4 s | pass |
-| B gate: defenders earlier by | 1.5–3 s | 2.3 s | pass |
-| Defenders rotate A to B | 8–11 s | 10.4 s | pass |
-| Attackers rotate A gate to B gate (through the south) | 12–18 s | 15.0 s | pass |
+| Attackers to B | 13–18 s | 13.3 s | pass |
+| A gate: defenders there earlier by | 1.5–3 s | 2.1 s | pass |
+| Pipe door: defenders earlier by | 1.5–3 s | 2.4 s | pass |
+| Arch (mid): defenders earlier by | 1.5–3 s | 2.3 s | pass |
+| Tunnel court: defenders earlier by | 1.5–3 s | 2.9 s | pass, near the limit |
+| B gate: defenders earlier by | 1.5–3 s | 2.4 s | pass |
+| Defenders rotate A to B | 8–11 s | 10.3 s | pass |
+| Attackers rotate A gate to B gate (through the south) | 12–18 s | 15.1 s | pass |
 | Longest sightline | 55 m or less | 52.8 m | pass |
-| Typical longest view (median of 880 places) | 15–35 m | 27.0 m | pass |
+| Typical longest view (median of 875 places) | 15–35 m | 26.9 m | pass |
 | Spawn sees spawn | no | no | pass |
 | Spawn sees a site | no | no | pass |
 | Site sees site | no | no | pass |
@@ -71,6 +71,7 @@ Same test on both maps: 11 bots, whole map in view from straight above, 1280×72
 | Old build, before doors and junk (run twice) | 11.3 ms | 7.5 and 9.1 ms |
 | New build, with doors and junk (run once, other programs running) | 14.5 ms | 9.7 ms |
 | New build, final map with wall slabs (run once) | not run again | 6.4 ms |
+| New build, final map with solid posts and dark upper floors (run once) | not run again | 6.4 ms |
 
 Only this one camera was timed.
 
@@ -110,20 +111,20 @@ Final map:
 | Any place outside the play area reachable | none |
 | Any roof (5.5 m and up) reachable | none |
 | Wall tops reachable | none (2 cells at 4.8 m are the top of the sniper rack on the bridge) |
-| Places with no way back | 21 half-metre cells in 13 places, the biggest three cells in a row: inside crates and wrecks, behind two weapon racks, and six new ones in slots between the added junk and a wall. None is wide enough for a body. |
+| Places with no way back | 26 half-metre cells in 14 places, the biggest four cells: inside crates and wrecks, behind two weapon racks, in slots between the added junk and a wall, and five new single cells beside a solid porch post that stands on a wall. None is wide enough for a body. |
 | Falling out of the world | not possible: the ground runs 300 m past the town on every side |
 
-Still possible, left in: standing on crates, wrecks, stall roofs and the added junk (1043 cells), and one trick route from the clock square over the wreck and the stall onto the bridge.
+Still possible, left in: standing on crates, wrecks, stall roofs and the added junk (1047 cells), and one trick route from the clock square over the wreck and the stall onto the bridge.
 
 Limits: the check moves a point with a 50 cm width test, not a full body, and is generous with jumps. It knows only walking, jumping, dropping and ladders; if explosions throw players, that is not covered. No person has tried to break the map.
 
 ## 6. What is not good
 
 - **Attackers win about 80 % with the new build** (section 2). Not solved.
-- **Houses are still closed boxes.** No house can be entered. What changed (section 7): every doorway and garage now has a door or roller shutter in it, the visible wall stands on the invisible one, and the inside is dark, so nothing looks open. Porch roofs, balconies and porch posts in front of the wall are scenery without collision: a player can walk through a porch post.
+- **Houses are still closed boxes.** No house can be entered. What changed (section 7): every doorway and garage now has a door or roller shutter in it, the visible wall stands on the invisible one, and the inside is dark, so nothing looks open. Porch posts, awning legs and the pillars on the shop fronts are solid now (section 7). Porch roofs and balconies above head height are still scenery without collision.
 - **Junk props are placed by program.** 135 groups stand against walls with at least 2.7 m of free passage beside them, and away from spawns, sites, chokes, stairs, ladders and racks. Nobody has walked past each one. Things lower than 0.5 m (rubble, bricks, papers, tyres) have no collision and are walked through.
 - **Invisible barriers.** The derrick's stairs stop at 2.3 m, the stalls cannot be entered, the truck wrecks have an invisible floor at 1.3 m. Whether shots pass them was not fired at.
-- **Wall slabs are a skin.** Walls, bridge, decks, parapets and stairs are still boxes for collision; 328 kit wall slabs and 30 floor slabs cover them, 4 cm in front of each face. The slab rows show a seam at half height. The sand is flat, as on Teams (the kit ground tile looks the same as the sand colour used). No power poles or cables.
+- **Wall slabs are a skin.** Walls, bridge, decks, parapets and stairs are still boxes for collision; 163 kit wall slabs and 32 floor slabs cover them, 4 cm in front of each face. Each slab now runs from the bottom of a wall to its top, so the tall ones are stretched in height; where two slabs meet side by side a vertical joint shows. The sand is flat, as on Teams (the kit ground tile looks the same as the sand colour used). No power poles or cables.
 - **Some house fronts are stretched** (0.6 to 1.4 times) to fill their lot.
 - **A gate margin is at the limit** (defenders there 1.5 s earlier; target 1.5–3).
 - **No person has played it.** Bots, my own walk-through and the two programs only.
@@ -136,6 +137,8 @@ Asked for by the user: houses with open doorways that cannot be entered looked l
 - **Doors.** 266 openings on 102 houses and the station got a wooden door or a roller shutter from the kit, sized to the opening. About a quarter hang crooked. No glass doors, because dark glass reads as a hole. One house model with a two-storey open corner (`SM_Bld_Shop_07`) is no longer used.
 - **Dark inside.** A dark box fills each ground floor, so nothing can be seen through a gap or window at street level.
 - **Junk.** 135 groups (about 475 pieces) of crates, barrels, sacks, pallets, rubble, rubbish and tables against walls and in corners, and more small rubble on the sand. Rules: at least 2.7 m of free passage beside a group (2.3 m for the thin ones), nothing within 2.6–3.4 m of spawns, sites, chokes, stairs, ladders and racks, nothing within 1.7 m of an open wall end.
-- **No plain boxes.** Every plain box (6 walls, 7 decks, the bridge, 13 parapets, 4 stairs with their steps) is covered with the kit's stained plaster wall slabs (`SM_Bld_Village_Wall_01` and `_02`): 328 on the sides, 30 laid flat as the floors of the bridge and roof decks. On them hang 45 rugs, posters, signs and power boxes, and 9 rugs lie on the deck floors. Scenery only: the boxes underneath still do the collision.
-- **Checked after it:** the 16 balance checks (section 1), the reach check (section 5), 57 bot rounds with no bot stuck (section 2), frame time (section 3). Pictures: `pictures/final_walls_1.png`, `final_walls_2.png`, `final_doors_and_junk_1.png`, `_2.png`, `final_first_person.png`, `final_first_person_2.png`.
-- **Not good:** upper-floor windows can still show sky through a house from some angles. The slab rows show a seam at half height on the tall walls. The clock tower base and the underside of the bridge are plain kit colour.
+- **No plain boxes.** Every plain box (6 walls, 7 decks, the bridge, 13 parapets, 4 stairs with their steps) is covered with the kit's stained plaster wall slabs (`SM_Bld_Village_Wall_01` and `_02`): 163 on the sides, one slab from bottom to top so no ledge runs across a wall, 30 laid flat as the floors of the bridge and roof decks and 2 under the bridge. On them hang 42 rugs, posters, signs and power boxes, and 9 rugs lie on the deck floors. Scenery only: the boxes underneath still do the collision.
+- **Checked after it:** the 16 balance checks (section 1) and the reach check (section 5) on the final build; one bot match of 26 rounds on it with no bot stuck (attackers 73 %, plants A 12 / B 8, median 59 s; one cell at the tunnel court had 15.2 % of deaths, at the limit, in this small sample). The working copy still has the old bot code, so its win rates say little: the main session found the defending bots were the cause and fixed them in the main project. Frame time on the final build: 6.4 ms a frame, the same as before these fixes. The dark fill stops 30 cm under each roof (`MapTools\house_roof.py`); a first version reached through the roofs and showed black from above. Pictures: `pictures/final_fixes.png` (the four fixed spots), `pictures/final_walls_1.png`, `final_walls_2.png`, `final_doors_and_junk_1.png`, `_2.png`, `final_first_person.png`, `final_first_person_2.png`.
+- **Solid posts.** The whole map was swept with rays at five heights against the scenery's own triangles (`MapTools\posts.py`) to find everything that stands in walkable space at body height without collision. 83 places: the posts of the 8 cloth roofs in the market, and the pillars and awning legs on the fronts of three shop models. Each got an invisible solid block (folder `OilTown/Grey/posts`), which stops players, bullets, bots' sight and smoke. The junk was placed again around them.
+- **Dark upper floors.** The dark fill now goes up to the top of each house, with a second block in the two house models whose upper floor is narrower (`MapTools\house_upper.py`, `house_upper2.py`), so no sky shows through upper windows.
+- **Not good:** the tall wall slabs are stretched in height and show vertical joints. The clock tower is the kit's own plain piece (left as is, the user is fine with it). Porch roofs and balconies above head height have no collision, so a jumping player's head can pass into one.

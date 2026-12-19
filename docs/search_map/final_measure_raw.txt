@@ -1,47 +1,72 @@
-junk: 135 groups {'ammo': 10, 'debris': 7, 'rugs': 5, 'stack': 7, 'rubbish': 9, 'crates': 11, 'sacks': 7, 'barrels': 11, 'rubble': 6, 'thin1': 19, 'thin3': 9, 'thin2': 28, 'table': 3, 'pallets': 2, 'rubble2': 1}, 45 wall things, 9 rugs on decks
-dressed {'Houses': 102, 'Doors': 266, 'Cover': 39, 'Landmarks': 2, 'Decor': 35, 'Fence': 7, 'Strings': 26, 'Clutter': 493, 'Junk': 519}
-clad: 328 wall slabs and 30 floor slabs on 98 boxes
+open /Game/Maps/OilTown.OilTown
+removed 2115 old actors, kept 23
+point light default units <LightUnits.CANDELAS: 1>
+light rays kept from Teams: 4
+posts scan: 112 scenery pieces, 9600 sweeps, 53750 cells at body height, 452 kept, 68 groups, 83 blocks, 4 s
+posts: 83 solid blocks {'Shop_04_SM_Bld_Shop_04': 11, 'Village_ClothCover_Large_01_SM_Bld_Village_ClothCover_Large_01': 8, 'Shop_01_SM_Bld_Shop_01': 29, 'Village_ClothCover_01_SM_Bld_Village_ClothCover_01': 10, 'Village_ClothCover_Large_02_SM_Bld_Village_ClothCover_Large_02': 7, 'Shop_11_SM_Bld_Shop_11': 6, 'Village_ClothCover_02_SM_Bld_Village_ClothCover_02': 12}
+junk: 135 groups {'ammo': 4, 'debris': 5, 'rugs': 8, 'stack': 9, 'rubbish': 11, 'crates': 11, 'sacks': 10, 'barrels': 5, 'rubble': 4, 'thin1': 11, 'thin2': 34, 'pallets': 3, 'table': 5, 'rubble2': 2, 'thin3': 12, 'cart': 1}, 42 wall things, 9 rugs on decks
+dressed {'Houses': 102, 'Doors': 266, 'Cover': 39, 'Landmarks': 2, 'Decor': 35, 'Fence': 7, 'Strings': 26, 'Clutter': 493, 'Junk': 503}
+boxes {'ground': 1, 'edge': 97, 'dark': 131, 'bld': 24, 'plaster': 26, 'plaster2': 72}
+clad: 163 wall slabs and 32 floor slabs on 98 boxes
+start classes {'ET_GreenTeam': 'BP_GreenTeamPlayerStart_C', 'ET_GreyTeam': 'BP_GreyTeamPlayerStart1_C'}
+ladder Ladder_heaven origin {x: 1700.000000, y: 3815.000000, z: 133.349633}> extent {x: 128.000000, y: 128.000000, z: 261.349633}>
+ladder Ladder_roof origin {x: -1600.000000, y: 615.000000, z: 133.349633}> extent {x: 128.000000, y: 128.000000, z: 261.349633}>
+nav bounds extent {x: 4400.000000, y: 6000.000000, z: 800.000000}>
+recast before [('RecastNavMesh-Default', '<RuntimeGenerationType.STATIC: 0>')]
+NS <Object '/Game/Maps/OilTown.OilTown:NavigationSystemV1_0' (0x000002BC3F93C000) Class 'NavigationSystemV1'> building True
+recast after [('RecastNavMesh-Default', '<RuntimeGenerationType.STATIC: 0>')] building False
+project {x: 450.000000, y: -5300.000000, z: 10.000000}>
+hints 55
+ladder path Ladder_heaven: ground to deck 3.7733406949280335 m
+ladder path Ladder_roof: ground to deck 3.716517186829626 m
 Defenders to A                                       6-9 s      7.2      pass  average of all spawns 8.0 s
-Attackers to A                                       13-18 s    13.2     pass  average of all spawns 13.9 s
+Attackers to A                                       13-18 s    14.1     pass  average of all spawns 14.5 s
 Defenders to B                                       6-9 s      6.1      pass  average of all spawns 6.9 s
-Attackers to B                                       13-18 s    13.2     pass  average of all spawns 13.9 s
-A gate: defenders earlier by                         1.5-3 s    2.0      pass  attackers 11.8 s, defenders 9.8 s
-Pipe door: defenders earlier by                      1.5-3 s    2.3      pass  attackers 11.6 s, defenders 9.2 s
-Arch: defenders earlier by                           1.5-3 s    1.7      pass  attackers 8.9 s, defenders 7.1 s
-Tunnel court: defenders earlier by                   1.5-3 s    2.4      pass  attackers 11.2 s, defenders 8.9 s
-B gate: defenders earlier by                         1.5-3 s    2.3      pass  attackers 10.8 s, defenders 8.4 s
-Defenders rotate A to B                              8-11 s     10.4     pass  
-Attackers rotate A gate to B gate (through the south) 12-18 s    15.0     pass  
+Attackers to B                                       13-18 s    13.3     pass  average of all spawns 13.9 s
+A gate: defenders earlier by                         1.5-3 s    2.1      pass  attackers 11.9 s, defenders 9.8 s
+Pipe door: defenders earlier by                      1.5-3 s    2.4      pass  attackers 11.6 s, defenders 9.2 s
+Arch: defenders earlier by                           1.5-3 s    2.3      pass  attackers 8.9 s, defenders 6.6 s
+Tunnel court: defenders earlier by                   1.5-3 s    2.9      pass  attackers 11.4 s, defenders 8.5 s
+B gate: defenders earlier by                         1.5-3 s    2.4      pass  attackers 10.9 s, defenders 8.4 s
+Defenders rotate A to B                              8-11 s     10.3     pass  
+Attackers rotate A gate to B gate (through the south) 12-18 s    15.1     pass  
 Longest sightline                                    <= 55 m    52.8     pass  from (41, 53)
-Typical longest view (median of 880 places)          15-35 m    27.0     pass  87 % of places have a longest view of 12-38 m
+Typical longest view (median of 875 places)          15-35 m    26.9     pass  87 % of places have a longest view of 12-38 m
 Spawn sees spawn                                     no         no       pass  
 Spawn sees a site                                    no         no       pass  
 Site sees site                                       no         no       pass  
-reach: 50959 cells with a floor, 51613 floors, 122896 traces, 2 s
+long 53 m from (41,53) towards (50,1)
+long 51 m from (41,51) towards (50,1)
+long 50 m from (49,5) towards (40,55)
+long 50 m from (75,19) towards (28,2)
+long 50 m from (53,17) towards (3,17)
+long 50 m from (27,11) towards (77,11)
+reach: 50959 cells with a floor, 51621 floors, 123379 traces, 2 s
 reach: ladder Ladder_heaven bottom (64, 207, 0) top (64, 206, 0)
 reach: ladder Ladder_roof bottom (130, 143, 0) top (130, 142, 0)
-reach: 18995 places reached, {'ground': 16727, 'trap': 21, 'prop': 1043, 'parapet': 139, 'deck': 665, 'stairs': 419, 'walltop': 2}, 3278042 traces, 33 s
+reach: 18948 places reached, {'ground': 16676, 'trap': 26, 'prop': 1047, 'parapet': 139, 'deck': 665, 'stairs': 419, 'walltop': 2}, 3294281 traces, 32 s
 reach walltop: 2 cells near (39, 63), highest 4.8 m at (40.2, 65.2)
 reach trap: 4 cells near (9, 69), highest 0.6 m at (6.2, 66.2)
 reach trap: 3 cells near (3, 51), highest 0.0 m at (3.2, 52.2)
 reach trap: 3 cells near (63, 51), highest 0.0 m at (64.8, 49.2)
 reach trap: 2 cells near (27, 51), highest 0.0 m at (25.8, 49.2)
-reach trap: 1 cells near (39, 87), highest 0.0 m at (40.2, 87.8)
+reach trap: 2 cells near (45, 3), highest 0.0 m at (47.8, 1.2)
+reach trap: 2 cells near (33, 33), highest 0.0 m at (34.2, 33.2)
 reach trap: 1 cells near (75, 39), highest 0.0 m at (76.8, 38.8)
 reach trap: 1 cells near (45, 39), highest 1.3 m at (44.8, 37.8)
-reach trap: 1 cells near (63, 39), highest 0.0 m at (62.8, 38.2)
+reach trap: 1 cells near (39, 3), highest 0.0 m at (41.8, 1.2)
+reach trap: 1 cells near (33, 3), highest 0.0 m at (32.2, 1.2)
+reach trap: 1 cells near (21, 15), highest 0.5 m at (19.8, 17.8)
 reach trap: 1 cells near (75, 33), highest 0.0 m at (76.8, 33.2)
 reach trap: 1 cells near (9, 87), highest 0.4 m at (11.8, 84.8)
 reach trap: 1 cells near (63, 57), highest 0.0 m at (60.8, 54.2)
-reach trap: 1 cells near (15, 45), highest 0.0 m at (12.8, 45.2)
-reach trap: 1 cells near (39, 15), highest 1.3 m at (41.2, 13.2)
-reach route to first walltop: [(44.2, 40.2, 2.3), (40.8, 48.8, 0.0), (39.2, 51.2, 1.0), (41.2, 55.8, 2.1), (35.2, 61.8, 0.5), (33.8, 60.2, 1.5), (32.2, 60.2, 2.5), (30.8, 60.2, 3.5), (40.2, 65.2, 4.8)]
+reach route to first walltop: [(37.8, 46.8, 0.0), (36.2, 48.2, 1.4), (37.2, 50.2, 1.8), (39.8, 55.8, 2.1), (34.2, 61.2, 1.0), (33.8, 61.2, 1.5), (32.2, 61.2, 2.5), (30.8, 61.2, 3.5), (40.2, 65.2, 4.8)]
 plant A: 39 covered cells in the circle, 6 separate spots: (17.2, 74.2) covered from the north over 202 deg, (11.2, 73.8) covered from the south over 157 deg, (17.2, 76.2) covered from the south over 157 deg, (14.8, 79.2) covered from the north over 135 deg, (12.8, 72.2) covered from the west over 112 deg, (12.8, 78.8) covered from the north-east over 67 deg
 plant B: 18 covered cells in the circle, 3 separate spots: (59.8, 71.2) covered from the east over 157 deg, (59.8, 74.8) covered from the east over 157 deg, (66.2, 73.2) covered from the east over 112 deg
-low ceilings: 57 ground cells a player can reach with less than 1.85 m above them
+low ceilings: 56 ground cells a player can reach with less than 1.85 m above them
 low ceiling: 11 cells near (10, 86), lowest 1.67 m at (10.2, 86.8)
-low ceiling: 7 cells near (10, 90), lowest 1.66 m at (11.2, 89.8)
 low ceiling: 6 cells near (6, 90), lowest 1.66 m at (5.2, 89.8)
+low ceiling: 6 cells near (10, 90), lowest 1.66 m at (11.2, 89.8)
 low ceiling: 4 cells near (6, 82), lowest 1.41 m at (5.2, 83.2)
 low ceiling: 4 cells near (6, 86), lowest 1.39 m at (4.8, 87.8)
 low ceiling: 3 cells near (10, 74), lowest 1.59 m at (10.2, 72.2)

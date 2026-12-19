@@ -114,7 +114,7 @@ void ABomb::GiveTo(AShooterCharacter* Who)
 void ABomb::PutDown(const FVector& From)
 {
 	FHitResult Hit;
-	FCollisionQueryParams Params(NAME_None, false, this);
+	FCollisionQueryParams Params(NAME_None, true, this);
 	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) Params.AddIgnoredActor(*It);
 	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, From, From - FVector(0.f, 0.f, 3000.f), ECC_Visibility, Params);
 	Ground = bHit ? Hit.ImpactPoint : From - FVector(0.f, 0.f, 80.f);

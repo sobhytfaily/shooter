@@ -254,7 +254,7 @@ bool ULagCompensationComponent::IsOccludedByWorld(const FVector& Start, const FV
 	if (Length <= OcclusionEndTolerance) return false;
 	const FVector End = Start + ToImpact * ((Length - OcclusionEndTolerance) / Length);
 
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(LagCompOcclusion), false);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LagCompOcclusion), true);
 	Params.AddIgnoredActor(GetOwner());
 	Params.AddIgnoredActor(HitCharacter);
 	// Pawns (their hit boxes / capsules) and projectiles (their collision boxes block Visibility) never count as

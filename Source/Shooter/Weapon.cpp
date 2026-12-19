@@ -18,7 +18,6 @@
 #include "Perception/AISense_Hearing.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundAttenuation.h"
-#include "Shooter/Weapon/SmokeCloud.h"
 
 // Sets default values
 AWeapon::AWeapon()
@@ -751,7 +750,6 @@ void AWeapon::Fire(const FVector& HitTarget)
 			const_cast<AShooterCharacter*>(Holder)->KickView(Kick, Return, FireDelay);
 		}
 	}
-	if (!HitTarget.IsZero() && WeaponType != EWeaponType::EWT_GranadeLuncher && WeaponType != EWeaponType::EWT_RocketLuncher) ASmokeCloud::Pierce(GetWorld(), GetMuzzleLocation(), HitTarget);
 	SpendRound();
 	// Bot hearing (T-0021): gunshots are loud and carry far. Server only; AI runs on the server.
 	if (HasAuthority())
@@ -904,7 +902,7 @@ FVector AWeapon::GetShotOrigin() const
 	const FVector Candidate = Muzzle + Shift;
 
 	// Never start a shot through a wall: the gun and the player's eyes (what the server checks) must reach it
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShotOrigin), false, this);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShotOrigin), true, this);
 	Params.AddIgnoredActor(OwnerPawn);
 	FHitResult Hit;
 	// In first person the gun on screen is not where the real one is: only the eye's line counts, or a clear view would hit a corner

@@ -10,7 +10,6 @@
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "Particles/ParticleSystemComponent.h"
-#include "Shooter/Weapon/SmokeCloud.h"
 
 
 
@@ -38,12 +37,6 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
     {
         const FTransform SocketTransform = MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh());
         const FVector Start = GetShotOrigin();
-        if (HitTargets.Num() > 0)
-        {
-            FVector Mean = FVector::ZeroVector;
-            for (const FVector_NetQuantize& Each : HitTargets) Mean += (FVector(Each) - Start).GetSafeNormal();
-            ASmokeCloud::Pierce(GetWorld(), Start, Start + Mean.GetSafeNormal() * 1500.f, 42.f);
-        }
         TMap<AShooterCharacter*, uint32> HitMap; //Maps hit character to number of hits
         TMap<AShooterCharacter*, uint32> HeadShotHitMap; //Maps hit character to number of headshots
         TMap<AShooterCharacter*, float> DistanceMap; //Maps hit character to average distance (for falloff)

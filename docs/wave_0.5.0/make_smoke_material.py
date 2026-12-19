@@ -16,13 +16,11 @@ T1 = min(T1, Depth / max(dot(Dir, ResolvedView.ViewForward), 0.05));
 if (T1 <= T0) return 0;
 float Full = max(15.0, (T1 - T0) / 63.0), Dt = Full;
 float T = T0 - Full * InterleavedGradientNoise(Parameters.SvPosition.xy, ResolvedView.StateFrameIndexMod8);
-float Age = State.x, Thin = State.y, Glow1 = State.z, PerMetre = State.w;
+float Age = State.x, Thin = State.y, PerMetre = State.w;
 float CosS = dot(Dir, ToSun.xyz);
 float Phase = 0.72 + 0.9 * pow(saturate(CosS), 6.0) + 0.18 * saturate(-CosS);
 float3 SunRaw = SunLight.rgb * 0.3183 * 0.8 * Tune.x; float SunL = dot(SunRaw, float3(0.3,0.59,0.11)); float3 SunC = lerp(SunRaw, SunL.xxx, 0.38); const float NoiseLo = Tune.y, NoiseHi = Tune.z;
 float3 Sum = 0; float Through = 1;
-float4 GA[10] = { GapA0,GapA1,GapA2,GapA3,GapA4,GapA5,GapA6,GapA7,GapA8,GapA9 };
-float4 GB[10] = { GapB0,GapB1,GapB2,GapB3,GapB4,GapB5,GapB6,GapB7,GapB8,GapB9 };
 LOOP for (int i = 0; i < 64; ++i)
 {
 	if (T >= T1 || Through < 0.012) break;
@@ -56,22 +54,12 @@ LOOP for (int i = 0; i < 64; ++i)
 	float4 Own = lerp(Cells.SampleLevel(CellsSampler, UvC, 0), Cells.SampleLevel(CellsSampler, UvD, 0), Yf - Y0);
 	float Fill = min(V.r, Own.r * 2.2);
 	if (Fill < 0.02) continue;
-	float Open = 0;
-	UNROLL for (int g = 0; g < 10; ++g)
-	{
-		float3 AB = GB[g].xyz - GA[g].xyz, AP = P - GA[g].xyz;
-		float H = saturate(dot(AP,AB) / max(dot(AB,AB), 1.0));
-		float R = GA[g].w * (0.75 + 0.5 * Lump);
-		Open = max(Open, GB[g].w * (1 - smoothstep(R * 0.5, R, length(AP - AB * H))));
-	}
-	Fill = saturate(Fill - Open) - Thin * (0.35 + 0.65 * (1 - Lump));
+	Fill = saturate(Fill) - Thin * (0.35 + 0.65 * (1 - Lump));
 	float D = smoothstep(0.2, 0.42, Fill) * (1 - Thin * Thin) * lerp(0.55, 1.15, Lump);
 	if (D < 0.004) continue;
 	float Crease = lerp(0.4, 1.1, Lump) * lerp(0.35, 1.25, Facing);
 	float Rim = saturate(1.15 - Fill);
 	float3 Light = SunC * (lerp(Own.g, V.g, 0.6) * Phase * Crease * lerp(0.8, 1.0, Rim)) + SunL * SkyTint.rgb * (lerp(Own.b, V.b, 0.6) * SkyTint.a * lerp(0.45, 1.1, Lump)) + SunL * Floor.rgb * Floor.a + Lamp.rgb * (0.3183 * 0.6 * Tune.x * (Own.a * Own.a * lerp(0.55, 1.15, Lump) + 0.04));
-	float Gd = length(P - Glow.xyz) / 130.0;
-	Light += SunC * float3(1.0,0.55,0.2) * (Glow1 * 2.0 / (1 + Gd * Gd * 2));
 	float A = 1 - exp(-D * PerMetre * Dt * 0.01);
 	Sum += Light * A * Through; Through *= 1 - A;
 }
@@ -95,7 +83,7 @@ for p in ('/Engine/EngineMaterials/Good64x64TilingNoiseHighFreq','/Engine/Engine
     if t: break
 e=ex(U.MaterialExpressionTextureObjectParameter,100,parameter_name='Cells'); e.set_editor_property('texture',t); ct=str(t.get_editor_property('compression_settings')); L('cells default %s %s %s'%(t.get_name(),ct,t.get_editor_property('srgb')))
 e.set_editor_property('sampler_type',U.MaterialSamplerType.SAMPLERTYPE_MASKS if 'MASKS' in ct else st(t)); add('Cells',e)
-pars=[('Corner',(0,0,0,0)),('State',(5,0,0,4.2)),('Glow',(0,0,0,0)),('Lamp',(0,0,0,0)),('ToSun',(0,0,1,0)),('SunLight',(10,10,10,1)),('SkyTint',(.72,.8,1,.5)),('Floor',(1,.9,.8,.075)),('Tune',(.5,.3,.62,6))]+[('Gap%s%d'%(k,i),(0,0,0,0)) for k in 'AB' for i in range(G)]
+pars=[('Corner',(0,0,0,0)),('State',(5,0,0,4.2)),('Lamp',(0,0,0,0)),('ToSun',(0,0,1,0)),('SunLight',(10,10,10,1)),('SkyTint',(.72,.8,1,.5)),('Floor',(1,.9,.8,.075)),('Tune',(.5,.3,.62,6))]
 for i,(n,v) in enumerate(pars): add(n,ex(U.MaterialExpressionVectorParameter,200+i*60,parameter_name=n,default_value=U.LinearColor(*v)),'RGBA')
 c.set_editor_property('inputs',ins); c.set_editor_property('code',code); c.set_editor_property('output_type',U.CustomMaterialOutputType.CMOT_FLOAT4); c.set_editor_property('description','Smoke')
 for n,(e,o) in src.items():

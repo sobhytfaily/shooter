@@ -13,7 +13,6 @@
 #include "NiagaraFunctionLibrary.h"
 #include "Components/CapsuleComponent.h"
 #include "EngineUtils.h"
-#include "Shooter/Weapon/SmokeCloud.h"
 AProjectile::AProjectile()
 {
 	PrimaryActorTick.bCanEverTick = true;   // only while the visuals slide onto the path
@@ -25,6 +24,7 @@ AProjectile::AProjectile()
 	CollisionBox->SetCollisionObjectType(ECollisionChannel::ECC_WorldDynamic);
 	CollisionBox->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	CollisionBox->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Ignore);
+	CollisionBox->bTraceComplexOnMove = true;   // hits what is drawn, not the rough box around it
 	CollisionBox->SetCollisionResponseToChannel(ECollisionChannel::ECC_WorldStatic,  ECollisionResponse::ECR_Block);
 	CollisionBox->SetCollisionResponseToChannel(ECollisionChannel::ECC_Pawn,         ECollisionResponse::ECR_Block);
 	CollisionBox->SetCollisionResponseToChannel(ECC_SkeletalMesh,                    ECollisionResponse::ECR_Block);
@@ -206,7 +206,7 @@ void AProjectile::ExplodeDamage()
 
 float AProjectile::GetExposure(const FVector& Origin, const AShooterCharacter* Target) const
 {
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(BlastCover), false, this);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(BlastCover), true, this);
 	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
 	{
 		Params.AddIgnoredActor(*It);   // bodies and guns are no cover
@@ -256,7 +256,6 @@ void AProjectile::Destroyed()
 {
 	Super::Destroyed();
 
-	if (DamageOuterRadius > 0.f && damage > 0.f) ASmokeCloud::Blast(GetWorld(), GetActorLocation(), FMath::Min(DamageOuterRadius * 0.8f, 430.f));
 	// Only spawn cosmetic effects on machines that can actually render them
 	if (GetNetMode() != NM_DedicatedServer)
 	{

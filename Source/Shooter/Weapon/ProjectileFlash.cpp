@@ -20,7 +20,7 @@ float AProjectileFlash::PowerAt(const UWorld* World, const FVector& At, const FV
 	const FVector Way = At - Eye;
 	const float Far = Way.Size();
 	if (World == nullptr || Far > Reach) return 0.f;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(Flash), false, Who);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(Flash), true, Who);
 	Params.AddIgnoredActor(Grenade);
 	// Soldiers are no cover from light
 	for (TActorIterator<AShooterCharacter> It(World); It; ++It) Params.AddIgnoredActor(*It);

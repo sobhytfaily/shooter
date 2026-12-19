@@ -156,7 +156,7 @@ UShooterAudioSubsystem::ESurface UShooterAudioSubsystem::SurfaceUnder(const ASho
 	if (Who->IsClimbing()) return ESurface::Metal;
 	FHitResult Hit;
 	const FVector Start = Who->GetActorLocation();
-	const FCollisionQueryParams Params(SCENE_QUERY_STAT(StepSurface), false, Who);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(StepSurface), true, Who);
 	if (!Who->GetWorld()->LineTraceSingleByChannel(Hit, Start, Start - FVector(0.f, 0.f, 160.f), ECC_Visibility, Params)) return ESurface::Hard;
 	const UPrimitiveComponent* Part = Hit.GetComponent();
 	if (Part == nullptr) return ESurface::Hard;

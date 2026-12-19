@@ -50,15 +50,7 @@ namespace BotUI
 		default: return TEXT("REGULAR");
 		}
 	}
-	FString TeamName(ETeam T)
-	{
-		switch (T)
-		{
-		case ETeam::ET_GreenTeam: return TEXT("GREEN");
-		case ETeam::ET_GreyTeam: return TEXT("GREY");
-		default: return TEXT("AUTO");
-		}
-	}
+
 }
 
 UBotMatchSubsystem* UBotMatchSettingsWidget::GetSubsystem() const
@@ -168,7 +160,6 @@ void UBotMatchSettingsWidget::BuildTree()
 	MapValue = V; MapPrev = P; MapNext = N;
 	AddRow(Column, TEXT("BOTS"), V, P, N); BotsValue = V; BotsPrev = P; BotsNext = N;
 	AddRow(Column, TEXT("DIFFICULTY"), V, P, N); DifficultyValue = V; DiffPrev = P; DiffNext = N;
-	TeamRow = AddRow(Column, TEXT("YOUR TEAM"), V, P, N); TeamValue = V; TeamPrev = P; TeamNext = N;
 	FillRow = AddRow(Column, TEXT("BALANCE TEAMS"), V, P, N); FillValue = V; FillPrev = P; FillNext = N;
 
 	// Buttons
@@ -190,8 +181,6 @@ void UBotMatchSettingsWidget::BuildTree()
 	BotsNext->OnClicked.AddDynamic(this, &ThisClass::OnBotsNext);
 	DiffPrev->OnClicked.AddDynamic(this, &ThisClass::OnDiffPrev);
 	DiffNext->OnClicked.AddDynamic(this, &ThisClass::OnDiffNext);
-	TeamPrev->OnClicked.AddDynamic(this, &ThisClass::OnTeamCycle);
-	TeamNext->OnClicked.AddDynamic(this, &ThisClass::OnTeamCycle);
 	FillPrev->OnClicked.AddDynamic(this, &ThisClass::OnFillToggle);
 	FillNext->OnClicked.AddDynamic(this, &ThisClass::OnFillToggle);
 	StartButton->OnClicked.AddDynamic(this, &ThisClass::OnStart);
@@ -215,10 +204,8 @@ void UBotMatchSettingsWidget::Refresh()
 	MapValue->SetText(FText::FromString(Settings.Map.ToString().ToUpper()));
 	BotsValue->SetText(FText::AsNumber(Settings.BotCount));
 	DifficultyValue->SetText(FText::FromString(BotUI::DifficultyName(Settings.Difficulty)));
-	TeamValue->SetText(FText::FromString(BotUI::TeamName(Settings.PlayerTeam)));
 	FillValue->SetText(FText::FromString(Settings.bFillTeams ? TEXT("ON") : TEXT("OFF")));
 	const ESlateVisibility TeamVis = Settings.Mode == EBotMatchMode::FreeForAll ? ESlateVisibility::Collapsed : ESlateVisibility::Visible;
-	TeamRow->SetVisibility(TeamVis);
 	FillRow->SetVisibility(TeamVis);
 }
 
@@ -274,17 +261,6 @@ void UBotMatchSettingsWidget::OnBotsPrev() { Settings.BotCount = FMath::Max(UBot
 void UBotMatchSettingsWidget::OnBotsNext() { Settings.BotCount = FMath::Min(UBotMatchSubsystem::MaxBots, Settings.BotCount + 1); Apply(); }
 void UBotMatchSettingsWidget::OnDiffPrev() { StepDifficulty(-1); }
 void UBotMatchSettingsWidget::OnDiffNext() { StepDifficulty(1); }
-
-void UBotMatchSettingsWidget::OnTeamCycle()
-{
-	switch (Settings.PlayerTeam)
-	{
-	case ETeam::ET_NoTeam: Settings.PlayerTeam = ETeam::ET_GreenTeam; break;
-	case ETeam::ET_GreenTeam: Settings.PlayerTeam = ETeam::ET_GreyTeam; break;
-	default: Settings.PlayerTeam = ETeam::ET_NoTeam; break;
-	}
-	Apply();
-}
 
 void UBotMatchSettingsWidget::OnFillToggle()
 {

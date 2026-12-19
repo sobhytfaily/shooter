@@ -36,7 +36,7 @@ bool UBotBrainComponent::FindCoverPoint(AShooterCharacter* Pawn, const FVector& 
 	if (World == nullptr || Pawn == nullptr) return false;
 	const FVector My = Pawn->GetActorLocation();
 	const float MyThreatDist = FVector::Dist(My, ThreatLocation);
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(BotCover), false, Pawn);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(BotCover), true, Pawn);
 	const FVector ThreatEye = ThreatLocation + FVector(0.f, 0.f, 60.f);
 
 	auto Acceptable = [&](const FVector& P) -> bool

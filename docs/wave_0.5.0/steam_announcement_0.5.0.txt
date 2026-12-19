@@ -1,0 +1,90 @@
+The biggest update so far: Search and Destroy, a server list, bots in online matches, a new opening and respawn, a minimap, leaning, real scopes, key mapping and a rework of sounds, weapons and grenades.
+
+[h2]Search and Destroy[/h2]
+[list]
+[*][b]New Mode:[/b] The soldiers carry one bomb to site A or B, the locals stop them. One life a round, first to four rounds wins. Play it online or against bots.
+[*][b]New Map:[/b] Oil Town, a tight town round an oil derrick, made for this mode. Three ways in, two bomb sites.
+[*][b]First Person Only:[/b] No looking around corners from behind your soldier in this mode.
+[*][b]Plant and Defuse:[/b] Hold F at the bomb site or at the bomb. Four seconds to plant, six to defuse, and 45 seconds until it goes off. Both hands are busy meanwhile: let go of the key to fight.
+[*][b]Watch Your Team:[/b] When you are out, you watch through the helmet camera of a living teammate until the next round. Fire switches to the next one.
+[*][b]Smarter Teams:[/b] Bots gather outside a site, throw smoke or a flash and go in together. Defenders hold their ground, help each other and take a planted bomb back as a group, and defuse it.
+[*][b]Switching Sides:[/b] After three rounds both teams change sides and keep their score.
+[/list]
+[h2]Teams[/h2]
+[list]
+[*][b]Choose Your Side:[/b] Pick attackers or defenders before a team match starts, or when you join one.
+[*][b]New Look:[/b] The green team are soldiers in uniform, the grey team local fighters, so you always know who is who.
+[*][b]Team Bases:[/b] Each team starts on its own side of the map, the soldiers at the airfield and the locals in the town.
+[/list]
+[h2]Online[/h2]
+[list]
+[*][b]Server List:[/b] MULTIPLAYER now opens a list of every match with its mode, players and ping. Sort and filter it, pick one and join, or use Quick Join for the best match near you.
+[*][b]Public and Private Matches:[/b] When you create a match you choose who gets in. A private match shows a lock and needs the code you share.
+[*][b]Bots Online:[/b] Let bots take the empty places of your match. Each player who joins replaces one, and a bot takes over when a player leaves. Teams stay even.
+[*][b]Mixed Bots:[/b] A new difficulty with Recruits, Regulars, Veterans and Elites in one match, offline and online. Both teams get the same mix.
+[*][b]Join Friends:[/b] Join Game and invites in the Steam friends list now bring you straight to your friend's match.
+[/list]
+[h2]Match Flow[/h2]
+[list]
+[*][b]New Opening:[/b] Every match starts high above the town and dives down to your soldier.
+[*][b]Loading Screens:[/b] The game opens with its logo, and every match loads behind a picture with the mode and a tip.
+[*][b]New Respawn:[/b] After a death the view rises over the town, shows your team as blue dots and nearby gunfire as red waves, then dives back into the fight. In the last second every enemy shows in red. Jump skips the dive.
+[*][b]Respawn Protection:[/b] You can't be hurt for two seconds after a respawn, until you fire.
+[*][b]Match Result:[/b] A new victory, defeat and draw screen with the final table.
+[/list]
+[h2]HUD[/h2]
+[list]
+[*][b]Minimap:[/b] A new minimap in the top right corner shows your team, and roughly where enemies fire from.
+[*][b]Leaderboard:[/b] A new leaderboard with places, kills, deaths, K/D and ping.
+[*][b]Team Score, Stats and Kill Feed:[/b] Redrawn and cleaner. Headshots are marked in the kill feed, and in team modes your side is blue and the enemy red.
+[/list]
+[h2]Weapons[/h2]
+[list]
+[*][b]Recoil:[/b] Every gun kicks now. Rifles climb while you hold the trigger and settle again after it; pull down to stay on target.
+[*][b]Fire Modes:[/b] Assault rifle and AK switch between automatic, burst and single shots with B.
+[*][b]AK:[/b] A new rifle. It hits harder than the assault rifle, but fires slower and kicks more.
+[*][b]Real Scopes:[/b] The sniper rifle uses its own scope instead of a picture over the screen. Pistol and SMG got small sights of their own.
+[*][b]Balance:[/b] The shotgun hits harder, the pistol less hard. The SMG spreads more the longer you spray.
+[*][b]Blasts:[/b] Damage of grenades and rockets falls off with distance and cover protects you.
+[*][b]Grenade Cooking:[/b] The fuse burns while you hold a grenade. Don't hold it too long.
+[*][b]New Smoke:[/b] Real smoke that fills rooms, rolls round corners and out of doors. It hides you from bots, aim assist and the red crosshair too.
+[*][b]Flashbangs:[/b] Carry either smoke or a flashbang and switch with X. It blinds whoever looks at it, you included, but not your teammates.
+[*][b]Holster:[/b] Pistol and SMG now sit on the right thigh instead of the back.
+[*][b]Grenade Pickups:[/b] Frag, smoke and flash grenades can be picked up and come back after a while. Every weapon rack in the town has a case with two frags, a smoke and a flashbang.
+[*][b]Rocket Launcher:[/b] Got its own reload.
+[/list]
+[h2]Movement[/h2]
+[list]
+[*][b]Leaning:[/b] Lean around corners with Q and E, or the stick clicks while aiming. Equip is now on F.
+[*][b]Ladders:[/b] A new climb, hand over hand on the real rungs, in first and third person. The gun is put away meanwhile.
+[*][b]Bots on Ladders:[/b] Bots climb ladders too, and watch the town from roofs and towers.
+[*][b]Walking:[/b] Walk, run and landing animations were reworked and no longer stutter or slide.
+[/list]
+[h2]Audio[/h2]
+[list]
+[*][b]Footsteps:[/b] Easier to place. Near steps are clear, far ones fade.
+[*][b]Grass and Metal:[/b] Steps on grass and metal, and the slide, have their sounds back.
+[*][b]Headshots:[/b] A sound of their own.
+[*][b]Volume Settings:[/b] Separate sliders in the new audio settings.
+[/list]
+[h2]Controls[/h2]
+[list]
+[*][b]Key Mapping:[/b] Every key and controller button can be changed in the settings.
+[*][b]Controller Aim Assist:[/b] The stick slows down over an enemy and the view follows a little while you move. Off, light or standard in the settings. Mouse players never get it.
+[/list]
+[h2]Modes[/h2]
+[list]
+[*][b]Capture the Flag:[/b] Taking a break. It is not in the menus for now.
+[/list]
+[h2]Bug Fixes[/h2]
+[list]
+[*][b]Bullets:[/b] Shots and grenades now hit exactly what you see, no more invisible edges around walls, doors and crates.
+[*][b]Sliding:[/b] No more landing sound at the start of a slide.
+[*][b]Tracers:[/b] Aiming down a sight, your own shots no longer seem to come out of the sight.
+[*][b]Crash:[/b] Switching from NVIDIA DLSS to AMD FSR with frame generation on no longer closes the game.
+[*][b]Hit Marker:[/b] No longer shows when you hit a teammate.
+[*][b]Spawning:[/b] No more spawning without a crosshair or with a pickup text on your own pistol.
+[*][b]Grenades:[/b] Holding and releasing now always throws, also when you are not the host, and the left hand stays in place.
+[*][b]Bots Indoors:[/b] Bots now fight inside houses.
+[*][b]Controller Look:[/b] Pushing the stick up now looks up. If you liked it the other way round, turn on Invert Vertical Look.
+[/list]

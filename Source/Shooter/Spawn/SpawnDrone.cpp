@@ -141,7 +141,7 @@ void ASpawnDrone::Tick(float DeltaTime)
 		if (bFirst)
 		{
 			FHitResult Roof;
-			const FCollisionQueryParams Params(SCENE_QUERY_STAT(SpawnDrone), false, Who);
+			const FCollisionQueryParams Params(SCENE_QUERY_STAT(SpawnDrone), true, Who);
 			const FVector From = Who->GetActorLocation();
 			if (GetWorld()->LineTraceSingleByChannel(Roof, From, From + FVector(0.f, 0.f, 320.f), ECC_Visibility, Params)) Hover = FMath::Clamp(Roof.ImpactPoint.Z - Feet.Z - 22.f, 190.f, 255.f);
 		}

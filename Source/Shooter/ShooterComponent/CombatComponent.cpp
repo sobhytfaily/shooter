@@ -499,7 +499,7 @@ void UCombatComponent::UpdateShotBlocked()
 	const FVector ToTarget = FVector(HitTarget) - Origin;
 	if (ToTarget.SizeSquared() < 1.f) return;
 
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShotBlocked), false, Character);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShotBlocked), true, Character);
 	Params.AddIgnoredActor(EquippedWeapon);
 	FHitResult Hit;
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, FVector(HitTarget), ECC_Visibility, Params)
@@ -541,7 +541,7 @@ void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 				Start += CrosshairWorldDirection * (DistanceToCharacter + 100.f);
 			}
 		}
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(CrosshairTrace), false, Character);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(CrosshairTrace), true, Character);
 		if (EquippedWeapon) Params.AddIgnoredActor(EquippedWeapon);
 
 		FVector End = Start + CrosshairWorldDirection * TRACE_LENGHT;
@@ -1600,7 +1600,7 @@ bool UCombatComponent::SpawnGrenadeProjectile(const FVector_NetQuantize& Target,
 	// Spawn grenade with forward offset to clear character's body
 	FVector SpawnLocation = StartingLocation + FVector(0.f, 0.f, 20.f) + (ThrowDirection * 50.f);
 	// Standing against a wall: not on its far side
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(GrenadeStart), false, Character);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GrenadeStart), true, Character);
 	Params.AddIgnoredActor(EquippedWeapon);
 	FHitResult Wall;
 	const FVector Eye = Character->GetPawnViewLocation();

@@ -54,12 +54,10 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 	// Default movement sounds (the Blueprint can override them)
 	static ConstructorHelpers::FObjectFinder<USoundBase> FootstepFinder(TEXT("/Game/Sound/Footsteps/SCue_FS_Tile.SCue_FS_Tile"));
 	static ConstructorHelpers::FObjectFinder<USoundBase> SlideStartFinder(TEXT("/Game/Sound/Foley/S_Slide_Whoosh.S_Slide_Whoosh"));
-	static ConstructorHelpers::FObjectFinder<USoundBase> SlideImpactFinder(TEXT("/Game/Sound/Foley/SCue_Foley_Jumpland_Tile.SCue_Foley_Jumpland_Tile"));
 	static ConstructorHelpers::FObjectFinder<USoundBase> SlideScrapeFinder(TEXT("/Game/Sound/Foley/S_Slide_Whoosh.S_Slide_Whoosh"));
 	static ConstructorHelpers::FObjectFinder<USoundBase> SlideEndFinder(TEXT("/Game/Sound/Foley/SCue_Foley_Run.SCue_Foley_Run"));
 	SprintFootstepSound = FootstepFinder.Object;
 	SlideStartSound = nullptr; // the whoosh below is the slide sound
-	SlideImpactSound = SlideImpactFinder.Object;
 	SlideScrapeSound = SlideScrapeFinder.Object;
 	SlideEndSound = SlideEndFinder.Object;
 
@@ -299,7 +297,9 @@ void AShooterCharacter::BeginPlay()
 		UGameplayStatics::SpawnSoundAtLocation(
 			this,
 			ElimBotSoundSpawn,
-			GetActorLocation()
+			GetActorLocation(),
+			FRotator::ZeroRotator,
+			0.3f
 		);
 	}
 	// Every machine shows it from the combat state; the Blueprint also had the mesh sent over, which came in between
@@ -324,7 +324,7 @@ bool AShooterCharacter::IsPlayerControlled() const
 bool AShooterCharacter::GetVisibleSpot(const FVector& From, const AActor* Observer, FVector& OutSpot, bool bHeadFirst) const
 {
 	if (GetWorld() == nullptr || GetCapsuleComponent() == nullptr) return false;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(BodySpot), false, this);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(BodySpot), true, this);
 	TArray<AActor*> Own;
 	GetAttachedActors(Own);
 	Params.AddIgnoredActors(Own);
@@ -2702,7 +2702,6 @@ void AShooterCharacter::StartSlideEffects()
 		Anim->PlaySlotAnimationAsDynamicMontage(SlideAnimation, SlideSlotName, 0.12f, 0.2f, 1.f, 1000);
 	}
 	PlayCharacterSound(SlideStartSound, 1.2f);
-	PlayCharacterSound(SlideImpactSound, 1.f);
 	if (SlideScrapeAudio) { SlideScrapeAudio->Stop(); SlideScrapeAudio = nullptr; }
 	if (SlideScrapeSound)
 	{

@@ -44,9 +44,7 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> MapValue;
 	UPROPERTY() TObjectPtr<UTextBlock> BotsValue;
 	UPROPERTY() TObjectPtr<UTextBlock> DifficultyValue;
-	UPROPERTY() TObjectPtr<UTextBlock> TeamValue;
 	UPROPERTY() TObjectPtr<UTextBlock> FillValue;
-	UPROPERTY() TObjectPtr<UHorizontalBox> TeamRow;
 	UPROPERTY() TObjectPtr<UHorizontalBox> FillRow;
 
 	UPROPERTY() TObjectPtr<UButton> ModePrev;
@@ -57,8 +55,6 @@ private:
 	UPROPERTY() TObjectPtr<UButton> BotsNext;
 	UPROPERTY() TObjectPtr<UButton> DiffPrev;
 	UPROPERTY() TObjectPtr<UButton> DiffNext;
-	UPROPERTY() TObjectPtr<UButton> TeamPrev;
-	UPROPERTY() TObjectPtr<UButton> TeamNext;
 	UPROPERTY() TObjectPtr<UButton> FillPrev;
 	UPROPERTY() TObjectPtr<UButton> FillNext;
 	UPROPERTY() TObjectPtr<UButton> StartButton;
@@ -72,7 +68,6 @@ private:
 	UFUNCTION() void OnBotsNext();
 	UFUNCTION() void OnDiffPrev();
 	UFUNCTION() void OnDiffNext();
-	UFUNCTION() void OnTeamCycle();
 	UFUNCTION() void OnFillToggle();
 	UFUNCTION() void OnStart();
 	UFUNCTION() void OnBack();

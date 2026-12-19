@@ -27,7 +27,7 @@ Online
 Match Flow
 * New Opening: Every match starts high above the town and dives down to your soldier.
 * Loading Screens: The game opens with its logo, and every match loads behind a picture with the mode and a tip.
-* New Respawn: After a death the view rises over the town, shows your team as blue dots and nearby gunfire as red waves, then dives back into the fight. Jump skips the dive.
+* New Respawn: After a death the view rises over the town, shows your team as blue dots and nearby gunfire as red waves, then dives back into the fight. In the last second every enemy shows in red. Jump skips the dive.
 * Respawn Protection: You can't be hurt for two seconds after a respawn, until you fire.
 * Match Result: A new victory, defeat and draw screen with the final table.
 
@@ -44,7 +44,7 @@ Weapons
 * Balance: The shotgun hits harder, the pistol less hard. The SMG spreads more the longer you spray.
 * Blasts: Damage of grenades and rockets falls off with distance and cover protects you.
 * Grenade Cooking: The fuse burns while you hold a grenade. Don't hold it too long.
-* New Smoke: Real smoke that fills rooms, rolls round corners and out of doors. Bullets drill holes in it and explosions blow it open for a moment. It hides you from bots, aim assist and the red crosshair too.
+* New Smoke: Real smoke that fills rooms, rolls round corners and out of doors. It hides you from bots, aim assist and the red crosshair too.
 * Flashbangs: Carry either smoke or a flashbang and switch with X. It blinds whoever looks at it, you included, but not your teammates.
 * Holster: Pistol and SMG now sit on the right thigh instead of the back.
 * Grenade Pickups: Frag, smoke and flash grenades can be picked up and come back after a while. Every weapon rack in the town has a case with two frags, a smoke and a flashbang.
@@ -70,6 +70,8 @@ Modes
 * Capture the Flag: Taking a break. It is not in the menus for now.
 
 Bug Fixes
+* Bullets: Shots and grenades now hit exactly what you see, no more invisible edges around walls, doors and crates.
+* Sliding: No more landing sound at the start of a slide.
 * Tracers: Aiming down a sight, your own shots no longer seem to come out of the sight.
 * Crash: Switching from NVIDIA DLSS to AMD FSR with frame generation on no longer closes the game.
 * Hit Marker: No longer shows when you hit a teammate.
