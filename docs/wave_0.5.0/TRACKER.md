@@ -94,6 +94,10 @@ Ladder nav links: both ends must lie on walkable floor, and the navigation must 
 - Three of the fifteen grenade points lay under the floor
 - Late joiners saw an empty corner of the map before the opening
 
+## Released
+- 2026-12-20: 0.5.0 live on Steam, build 27537859 (before: 0.4.0, build 27514244; set that one live again to roll back). Announcement 485989418668130979, pictures in docs/release_0.5.0.
+- Uploading: "Failed to download manifest (HTTP 400)" comes up often on the first tries; the same command works after a few.
+
 ## Not tested yet
 - Over real Steam with two accounts: the list, invites, private codes, real ping (all tested on one PC over LAN)
 - A real controller in the hand (aim assist was measured with a simulated stick)
