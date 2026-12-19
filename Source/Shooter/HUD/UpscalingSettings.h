@@ -23,7 +23,7 @@ namespace ShooterUpscaling
 
 	bool IsDLSSAvailable();
 	bool IsFSRAvailable();
-	bool IsFSRFrameGenAvailable();   // AMD's, works on every brand of card
+	bool IsFSRFrameGenAvailable();   // AMD's, on every card where NVIDIA's cannot run
 	bool IsFrameGenAvailable();
 	bool IsReflexAvailable();
 

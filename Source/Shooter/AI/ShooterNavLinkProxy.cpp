@@ -7,6 +7,7 @@
 #include "TimerManager.h"
 #include "NavLinkCustomComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerState.h"
 
 AShooterNavLinkProxy::AShooterNavLinkProxy()
 {
@@ -54,13 +55,21 @@ void AShooterNavLinkProxy::HandleSmartLinkReached(AActor* MovingActor, const FVe
 		return;
 	}
 
+	// The ladder this link belongs to: near its lower end
+	if (!Ladder.bValid)
+	{
+		const FVector Here = Character->GetActorLocation();
+		FLadder::FindNear(GetWorld(), FVector(Here.Z < DestinationPoint.Z ? Here : DestinationPoint), Ladder);
+	}
 	FClimb Climb;
 	Climb.Destination = DestinationPoint;
 	Climb.StartTime = GetWorld()->GetTimeSeconds();
 	Climb.bGoingUp = DestinationPoint.Z > Character->GetActorLocation().Z;
 	Climbers.Add(Character, Climb);
+	UE_LOG(LogTemp, Log, TEXT("[Climb] %s starts %s on %s"), *GetNameSafe(Character->GetPlayerState()), Climb.bGoingUp ? TEXT("up") : TEXT("down"), *GetName());
 
 	// Same entry point BP_Ladder's overlap uses (idempotent if the overlap already fired)
+	Character->bLinkClimb = true;
 	Character->SetIsOnLadder(true);
 
 	if (!GetWorld()->GetTimerManager().IsTimerActive(ClimbTimer))
@@ -82,11 +91,13 @@ void AShooterNavLinkProxy::UpdateClimbers()
 		FClimb& Climb = Pair.Value;
 		if (Character == nullptr || Character->IsElimed())
 		{
+			if (Character) Character->bLinkClimb = false;
 			Done.Add(Pair.Key);
 			continue;
 		}
 		if (Now - Climb.StartTime > MaxClimbTime)
 		{
+			UE_LOG(LogTemp, Log, TEXT("[Climb] %s gave up on %s at %s, wanted %s"), *GetNameSafe(Character->GetPlayerState()), *GetName(), *Character->GetActorLocation().ToCompactString(), *Climb.Destination.ToCompactString());
 			FinishClimb(Character); // blocked: give the bot back so path following can repath
 			Done.Add(Pair.Key);
 			continue;
@@ -99,27 +110,35 @@ void AShooterNavLinkProxy::UpdateClimbers()
 		ToDestFlat.Z = 0.f;
 		const float FlatDistance = ToDestFlat.Size();
 
-		if (!Climb.bAtHeight)
-		{
-			// Destination is a navmesh point (floor level), so compare it with the feet
-			Climb.bAtHeight = Climb.bGoingUp
-				? FeetZ >= Climb.Destination.Z + TopOvershoot
-				: FeetZ <= Climb.Destination.Z + 5.f;
-		}
-
-		// Keep the ladder state on: a ladder volume's end-overlap could switch it off mid-climb (no-op if already on)
+		// The edge may stand higher than the floor behind it
+		const float Over = Ladder.bValid ? FMath::Max(Climb.bGoingUp ? Climb.Destination.Z + TopOvershoot : 0.f, Ladder.Top + Ladder.Edge) : Climb.Destination.Z + TopOvershoot;
 		Character->SetIsOnLadder(true);
-		if (!Climb.bAtHeight)
+		bool bDone = false;
+		if (Climb.bGoingUp)
 		{
-			Character->AddMovementInput(Climb.bGoingUp ? FVector::UpVector : FVector::DownVector, 1.f);
-		}
-		else if (Climb.bGoingUp && FlatDistance > ArriveRadius)
-		{
-			// Still flying (no gravity): glide over the top edge onto the ledge
-			Character->AddMovementInput(ToDestFlat.GetSafeNormal(), 1.f);
+			Climb.bAtHeight = Climb.bAtHeight || FeetZ >= Over;
+			Character->bLinkOver = Climb.bAtHeight;
+			if (!Climb.bAtHeight) Character->AddMovementInput(FVector::UpVector, 1.f);
+			else if (FlatDistance > ArriveRadius) Character->AddMovementInput(ToDestFlat.GetSafeNormal(), 1.f);
+			else bDone = true;
 		}
 		else
 		{
+			const FVector ToLadder = Ladder.bValid ? (Ladder.Stand() - Location) * FVector(1., 1., 0.) : FVector::ZeroVector;
+			const float Far = ToLadder.Size();
+			// Over the edge first, then to the rungs, then down
+			Climb.bAtHeight = Climb.bAtHeight || FeetZ >= Over || Far < 90.f;
+			Climb.bAtLadder = Climb.bAtLadder || (Climb.bAtHeight && Far < 25.f);
+			Character->bLinkOver = !Climb.bAtLadder;
+			if (!Climb.bAtHeight) Character->AddMovementInput(FVector::UpVector, 1.f);
+			else if (!Climb.bAtLadder) Character->AddMovementInput(ToLadder / FMath::Max(Far, 1.f), 1.f);
+			else if (FeetZ > Climb.Destination.Z + 12.f && Character->GetVelocity().Z < 1.f) Character->AddMovementInput(FVector::DownVector, 1.f);
+			// Standing on the ground already, whatever the route says
+			bDone = Climb.bAtLadder && (FeetZ <= Climb.Destination.Z + 12.f || (FeetZ < Climb.Destination.Z + 60.f && FMath::Abs(Character->GetVelocity().Z) < 5.f && Now - Climb.StartTime > 1.));
+		}
+		if (bDone)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[Climb] %s arrived %s in %.1f s"), *GetNameSafe(Character->GetPlayerState()), Climb.bGoingUp ? TEXT("up") : TEXT("down"), Now - Climb.StartTime);
 			FinishClimb(Character);
 			Done.Add(Pair.Key);
 		}
@@ -138,6 +157,7 @@ void AShooterNavLinkProxy::UpdateClimbers()
 void AShooterNavLinkProxy::FinishClimb(AShooterCharacter* Character)
 {
 	if (Character == nullptr) return;
+	Character->bLinkClimb = Character->bLinkOver = false;
 	Character->SetIsOnLadder(false); // back to walking; BP_Ladder's end-overlap then finds nothing to change
 	ResumePathFollowing(Character);
 }

@@ -38,6 +38,12 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Bot")
 	EBotBrainState GetBrainState() const { return State; }
+	/** Has taken a place and waits for somebody to come */
+	bool IsGuarding() const { return bGuarding; }
+	/** Search and Destroy: one of the defenders, who know the ground */
+	bool IsAtHome() const;
+	/** For the log */
+	FString Describe() const;
 
 	// Seconds between brain updates
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Brain", meta = (ClampMin = "0.05"))
@@ -142,6 +148,30 @@ private:
 	// ---- Team play (T-0027 team deathmatch, T-0028 capture the flag), implemented in BotBrainTeam.cpp ----
 	bool bTeamsMatch = false;
 	bool bCtfMatch = false;
+	// Search and Destroy
+	bool bSearchMatch = false;
+	float SearchHoldUntil = 0.f;
+	/** Everybody for himself: easy bots */
+	bool EvaluateSearch(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	// As a team, implemented in BotBrainSearch.cpp
+	bool EvaluateSearchTeam(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
+	void PrepareTactics(class ASearchGameMode* Mode, const FVector& AttackersAt, float Now) const;
+	/** The top of a ladder nobody of the team stands on, within Reach of a place, and where to look from there */
+	bool PickLookout(class AShooterCharacter* Pawn, const FVector& Around, float Reach, FVector& OutSpot, FVector& OutLook) const;
+	bool bOnLookout = false;
+	bool GuardSpot(class AShooterCharacter* Pawn, class AShooterAIController* AI, const FVector& Around, float Reach, const FVector& Watch, FVector& Out) const;
+	static const TArray<TWeakObjectPtr<class AShooterCharacter>>& GetSoldiers(UWorld* World, double Now);
+	FVector SearchHoldAt = FVector::ZeroVector;
+	bool bGuarding = false;                         // has taken a place: fights from there instead of running after everybody
+	FVector SearchNoticed = FVector::ZeroVector;    // a shot, or where somebody was last seen
+	float SearchNoticedUntil = 0.f;
+	void StayOnGuard(const FVector& LookAt, float Now);
+	FVector SearchWatch = FVector::ZeroVector;      // what to keep an eye on while standing
+	bool bSearchCareful = false;                   // close to a guarded bomb: walk, gun up
+	FVector SearchThrowAt = FVector::ZeroVector;    // smoke or flash, agreed with the team
+	float SearchThrowUntil = 0.f;
+	/** The bomb cannot wait: carrying it, fetching it, or a planted one to defuse. No wandering off after noises */
+	bool IsBombUrgent(const class AShooterCharacter* Pawn) const;
 	float NextTeamEvalTime = 0.f;
 	float NextCalloutTime = 0.f;
 	FVector TeamGoal = FVector::ZeroVector;

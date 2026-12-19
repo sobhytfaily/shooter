@@ -16,6 +16,7 @@ class SHOOTER_API ALobbyGameMode : public AGameMode
 
 public:
 	ALobbyGameMode();
+	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* newPlayer) override;
 	virtual void BeginPlay() override;
 	// The engine calls StartMatch as soon as the first player (the host) arrives: travel to the match right away.

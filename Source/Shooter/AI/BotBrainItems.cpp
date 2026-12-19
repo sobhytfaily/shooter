@@ -321,7 +321,15 @@ bool UBotBrainComponent::TryStartFetch(AShooterCharacter* Pawn, AShooterAIContro
 
 bool UBotBrainComponent::IsFetchCommitted(const AShooterCharacter* Pawn) const
 {
-	return Pawn != nullptr && FetchTarget.IsValid() && FVector::Dist2D(Pawn->GetActorLocation(), FetchLocation) < 600.f;
+	if (Pawn == nullptr) return false;
+	// With nothing to shoot with, the item is the only thing that helps
+	int32 Mag = 0, Cap = 0, Carried = 0;
+	bool bAuto = true, bSecUsable = false;
+	if (!Pawn->GetBotWeaponStatus(Mag, Cap, Carried, bAuto, bSecUsable) || (Mag + Carried <= 0 && !bSecUsable)) return true;
+	// Otherwise only the last step, when it is as good as in hand. Waiting at an empty rack, or an item on the floor above, never goes before an enemy in view
+	const FVector Away = FetchLocation - Pawn->GetActorLocation();
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	return FetchTarget.IsValid() && Away.Size2D() < 220.f && FMath::Abs(Away.Z) < 150.f && (FetchArriveTime < 0.f || Now - FetchArriveTime < 0.6f);
 }
 
 bool UBotBrainComponent::IsUnderArmed(AShooterCharacter* Pawn) const
@@ -623,6 +631,22 @@ void UBotBrainComponent::UpdateGrenades(AShooterCharacter* Pawn, AShooterAIContr
 		}
 	}
 
+	// Agreed with the team: smoke or flash into the site before going in
+	if (Now < SearchThrowUntil && CombatState == ECombatState::ECS_Unoccupied && State != EBotBrainState::Engage)
+	{
+		if (PlanGrenade(Pawn, AI, SearchThrowAt, true, Now))
+		{
+			SearchThrowUntil = 0.f;
+			bGrenadeSmoke = true;
+			GrenadePhase = EGrenadePhase::Aiming;
+			GrenadePhaseStart = Now;
+			StopFiring(Pawn);
+			Pawn->SetBotSprint(false);
+			UE_LOG(LogTemp, Log, TEXT("[Tactics] throws %s in"), Combat->HasFlash() ? TEXT("a flash") : TEXT("smoke"));
+			return;
+		}
+	}
+
 	// ---- decide whether to start a throw (about once a second) ----
 	if (Now < NextGrenadeCheckTime) return;
 	NextGrenadeCheckTime = Now + FMath::FRandRange(0.8f, 1.4f);
@@ -667,8 +691,15 @@ void UBotBrainComponent::UpdateGrenades(AShooterCharacter* Pawn, AShooterAIContr
 		Pawn->SetBotSprint(false);
 	};
 
+	// Flash: into the corner an enemy has just gone behind, or at one it stands against
+	const bool bFlash = Combat->HasFlash();
+	if (bFlash && Smokes > 0 && Dist > 600.f && Dist < 2100.f && (Target.bCurrentlyVisible ? HealthFrac < 0.6f : Target.LastSense != EBotSenseSource::Hearing) && FMath::FRand() <= Preset.SmokeChance * 0.7f)
+	{
+		if (PlanGrenade(Pawn, AI, TargetLocation - FVector(0.f, 0.f, 60.f), true, Now)) { BeginThrow(true); return; }
+	}
+
 	// Smoke to break line of sight when hurt and still under fire
-	if (Smokes > 0 && HealthFrac < 0.4f && Target.bCurrentlyVisible && Dist > 700.f && Dist < 2500.f && FMath::FRand() <= Preset.SmokeChance)
+	if (!bFlash && Smokes > 0 && HealthFrac < 0.4f && Target.bCurrentlyVisible && Dist > 700.f && Dist < 2500.f && FMath::FRand() <= Preset.SmokeChance)
 	{
 		const FVector Flat = FVector(TargetLocation.X - MyLocation.X, TargetLocation.Y - MyLocation.Y, 0.f).GetSafeNormal();
 		const FVector Point = MyLocation + Flat * FMath::Clamp(Dist * 0.45f, 450.f, 900.f) - FVector(0.f, 0.f, 80.f);

@@ -16,8 +16,10 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void OnConstruction(const FTransform& Transform) override;
 
-	UPROPERTY(EditAnywhere)
+	// What appears here; with several, one of them by chance each time
+	UPROPERTY(EditAnywhere, Category = "Pick Up")
 		TArray<TSubclassOf<class APickUp>> PickUpClasses;
 
 	UPROPERTY()
@@ -28,10 +30,15 @@ protected:
 	void SpawnPickUp();
 private:
 	FTimerHandle SpawnPickUpTimer;
-	UPROPERTY(EditAnywhere)
+	// Seconds until it is back after someone took it: between these two
+	UPROPERTY(EditAnywhere, Category = "Pick Up")
 		float SpawnPickUpTimeMin;
-	UPROPERTY(EditAnywhere)
+	UPROPERTY(EditAnywhere, Category = "Pick Up")
 		float SpawnPickUpTimeMax;	
+	// The first one lies there from the start instead of after a whole respawn time
+	UPROPERTY(EditAnywhere, Category = "Pick Up")
+	bool bReadyAtStart = false;
+
 
 public:	
 

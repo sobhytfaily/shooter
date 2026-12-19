@@ -16,8 +16,9 @@ public:
 	AProjectile();
 	virtual void Tick(float DeltaTime) override;
 	/** Cosmetic: everything visible starts here (the barrel on screen) and slides onto the real path within a moment */
-	void StartVisualsAt(const FVector& From);
+	void StartVisualsAt(const FVector& From, float DarkFor = 0.f);
 	const class UProjectileMovementComponent* GetProjectileMovement() const { return ProjectileMovementComponent; }
+	const UStaticMeshComponent* GetMesh() const { return ProjectileMesh; }
 	virtual void Destroyed() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	// The server's rewind bullet for a remote shooter is hidden from that shooter, who already sees their own
@@ -66,6 +67,8 @@ protected:
 	void StartDestroyTimer();
 	void DestroyTimerFinshed();
 	void ExplodeDamage();
+	/** Share of the body the blast can reach, 0..1: cover that hides the legs takes some of it off */
+	float GetExposure(const FVector& Origin, const class AShooterCharacter* Target) const;
 
 	void ReEnableInstigatorCollision();
 
@@ -77,6 +80,12 @@ protected:
 	float DamageInnerRadius = 200.f;
 	UPROPERTY(EditAnywhere)
 	float DamageOuterRadius = 500.f;
+	/** What is left at the outer radius */
+	UPROPERTY(EditAnywhere)
+	float MinExplosionDamage = 15.f;
+	/** Share of the damage the shooter takes from their own blast */
+	UPROPERTY(EditAnywhere)
+	float SelfDamageScale = 1.f;
 
 	// Time before projectile is destroyed (can be overridden in child classes)
 	UPROPERTY(EditAnywhere)
@@ -87,6 +96,8 @@ private:
 	struct FVisual { TWeakObjectPtr<USceneComponent> Component; FVector Home; };
 	TArray<FVisual> Visuals;
 	FVector VisualOffset = FVector::ZeroVector;
+	float DarkUntil = 0.f;   // flown this far before it can be seen: aiming, the barrel is right behind the sight
+	FVector DarkFrom = FVector::ZeroVector;
 	float VisualAge = 0.f;
 
 	FTimerHandle DestroyTimerHandle;
@@ -102,4 +113,8 @@ private:
 	
 public:	
 	float GetDamageOuterRadius() const { return DamageOuterRadius; }
+	float GetDamageInnerRadius() const { return DamageInnerRadius; }
+	/** Seconds from the start to the explosion (grenades) */
+	float GetFuse() const { return DestroyTime; }
+	void SetFuse(float Seconds) { DestroyTime = Seconds; }
 };

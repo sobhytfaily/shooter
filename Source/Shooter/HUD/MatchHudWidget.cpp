@@ -1,4 +1,4 @@
-#include "MatchHudWidget.h"
+﻿#include "MatchHudWidget.h"
 #include "Shooter/ShooterHud.h"
 #include "Camera/PlayerCameraManager.h"
 
@@ -48,12 +48,23 @@ namespace MatchHud
 		default:                              return TEXT("");
 		}
 	}
+
+	FString WeaponName(const AWeapon* Weapon)
+	{
+		return Weapon->HudName.IsEmpty() ? WeaponName(Weapon->GetWeaponTypeConst()) : Weapon->HudName;
+	}
+}
+
+UTexture2D* UMatchHudWidget::IconFor(const AWeapon* Weapon) const
+{
+	return Weapon->HudIcon ? Weapon->HudIcon.Get() : IconFor((uint8)Weapon->GetWeaponTypeConst());
 }
 
 void UMatchHudWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	SetVisibility(ESlateVisibility::HitTestInvisible);
+	LoadMap();
 
 	const TPair<EWeaponType, const TCHAR*> Icons[] = {
 		{ EWeaponType::EWT_AssualtRifle, TEXT("AR") }, { EWeaponType::EWT_RocketLuncher, TEXT("Rocket") },
@@ -128,14 +139,50 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 		CrosshairOpen = FMath::FInterpConstantTo(CrosshairOpen, Cross.bDotOnly ? 0.f : 1.f, Dt, 9.f);
 		if (Cross.OpticAlpha > 0.f)
 		{
-			// Red dot sight: one glowing dot, exactly on the aim point
+			// Red dot sight: one crisp dot, exactly on the aim point
 			const FVector2f C = S * 0.5f;
-			const FLinearColor Glow = (Cross.CrosshairColor.G < 0.5f ? Red : Amber) * FLinearColor(1.f, 1.f, 1.f, Cross.OpticAlpha);
-			const FLinearColor Halo = Glow * FLinearColor(1.f, 1.f, 1.f, 0.16f);
+			const bool bOnEnemy = Cross.CrosshairColor.G < 0.5f;
+			const FLinearColor Glow(1.f, 0.03f, 0.015f, Cross.OpticAlpha);
 			static const FSlateRoundedBoxBrush Disc(FLinearColor::White);   // without a radius: always a full circle
-			Box(AllottedGeometry, LBack, C - FVector2f(8.f), FVector2f(16.f), Halo, &Disc);
-			Box(AllottedGeometry, LBack, C - FVector2f(5.f), FVector2f(10.f), Halo * FLinearColor(1.f, 1.f, 1.f, 2.f), &Disc);
-			Box(AllottedGeometry, LFill, C - FVector2f(3.5f), FVector2f(7.f), Glow, &Disc);
+			const float Dot = bOnEnemy ? 4.5f : 3.5f;
+			Box(AllottedGeometry, LBack, C - FVector2f(Dot + 1.f), FVector2f(Dot * 2.f + 2.f), Glow * FLinearColor(1.f, 1.f, 1.f, 0.35f), &Disc);   // just enough to soften its edge
+			Box(AllottedGeometry, LFill, C - FVector2f(Dot), FVector2f(Dot * 2.f), Glow, &Disc);
+		}
+		if (Cross.ScopeAlpha > 0.f && Cross.ScopeRadius > 0.f)
+		{
+			// Inside the real eyepiece: the eye's shadow along its edge and the etched cross
+			const FVector2f C = S * 0.5f;
+			const float R = Cross.ScopeRadius * S.Y, A = Cross.ScopeAlpha;
+			auto Circle = [&](float Radius, float Width, const FLinearColor& Color, int32 Layer)
+			{
+				TArray<FVector2f> Points;
+				for (int32 i = 0; i <= 96; ++i) Points.Add(C + FVector2f(FMath::Cos(UE_TWO_PI * i / 96.f), FMath::Sin(UE_TWO_PI * i / 96.f)) * Radius);
+				FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), Points, ESlateDrawEffect::None, Color, true, Width);
+			};
+			const float Band = R * 0.016f;
+			for (int32 i = 0; i < 12; ++i) Circle(R - i * Band, Band * 1.35f, FLinearColor(0.f, 0.f, 0.f, A * FMath::Square(1.f - i / 12.f)), LBack);
+			const bool bHot = Cross.CrosshairColor.G < 0.5f;
+			const FLinearColor Ink(0.01f, 0.01f, 0.01f, 0.95f * A);
+			auto Bar = [&](FVector2f From, FVector2f To, float Width)
+			{
+				const FVector2f Lo(FMath::Min(From.X, To.X), FMath::Min(From.Y, To.Y)), Hi(FMath::Max(From.X, To.X), FMath::Max(From.Y, To.Y));
+				const FVector2f Half = FMath::IsNearlyEqual(From.X, To.X) ? FVector2f(Width * 0.5f, 0.f) : FVector2f(0.f, Width * 0.5f);
+				Box(AllottedGeometry, LFill, C + Lo - Half, Hi - Lo + Half * 2.f, Ink, FCoreStyle::Get().GetBrush("WhiteBrush"));
+			};
+			for (const FVector2f D : { FVector2f(1, 0), FVector2f(-1, 0), FVector2f(0, 1), FVector2f(0, -1) })
+			{
+				const FVector2f Side(D.Y, D.X);
+				Bar(D * (R * 0.035f), D * (R * 0.5f), 1.6f);      // hairline
+				Bar(D * (R * 0.5f), D * (R * 0.985f), 5.f);       // post
+				for (int32 i = 1; i <= 4; ++i)                     // mil marks
+				{
+					const FVector2f At = D * (R * 0.1f * i);
+					const float Half = i % 2 == 0 ? 6.f : 3.5f;
+					Bar(At - Side * Half, At + Side * Half, 1.6f);
+				}
+			}
+			Box(AllottedGeometry, LText, C - FVector2f(2.f), FVector2f(4.f), (bHot ? Red : FLinearColor(0.95f, 0.12f, 0.08f, 1.f)) * FLinearColor(1.f, 1.f, 1.f, A), &RoundBrush);
+			if (bHot) Circle(9.f, 1.6f, Red * FLinearColor(1.f, 1.f, 1.f, A), LFill);
 		}
 		if (CrosshairAlpha > 0.f)
 		{
@@ -143,7 +190,7 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			const float Fov = PC->PlayerCameraManager ? PC->PlayerCameraManager->GetFOVAngle() : 90.f;
 			const float HalfFovTan = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Fov, 5.f, 170.f) * 0.5f));
 			const float ConeTan = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Cross.CrosshairSpreadDeg, 0.f, 60.f)));
-			const float Gap = FMath::Min(Hud->GetCrosshairMinGap() + 3.f + ConeTan / HalfFovTan * S.X * 0.5f + Cross.CrosshairKickPx + CrosshairBusy * 9.f, Hud->GetCrosshairMaxGap());
+			const float Gap = FMath::Min(Hud->GetCrosshairMinGap() + 3.f + ConeTan / HalfFovTan * S.Y * 16.f / 9.f * 0.5f + Cross.CrosshairKickPx + CrosshairBusy * 9.f, Hud->GetCrosshairMaxGap());
 
 			const bool bOnEnemy = Cross.CrosshairColor.G < 0.5f;
 			const FLinearColor Tint = bOnEnemy ? Red : Amber;
@@ -265,78 +312,46 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 		}
 	}
 
-	// ---------------- kills / deaths (top right) ----------------
-	if (const AShooterPlayerState* PS = PC ? PC->GetPlayerState<AShooterPlayerState>() : nullptr)
-	{
-		const int32 Kills = FMath::RoundToInt(PS->GetScore());
-		const int32 Deaths = PS->GetDeaths();
-		if (LastKills >= 0 && Kills > LastKills) KillPopTime = Now;
-		LastKills = Kills;
+	PaintMinimap(AllottedGeometry, OutDrawElements, LBack, Now);
+	PaintStats(AllottedGeometry, OutDrawElements, LBack, Now);
+	PaintScore(AllottedGeometry, OutDrawElements, LBack, Now);
+	PaintKill(AllottedGeometry, OutDrawElements, LBack, Now);
 
-		const FVector2f Card(116.f, 50.f);
-		const float Gap = 8.f;
-		const FVector2f DeathPos(S.X - M - Card.X, M);
-		const FVector2f KillPos(DeathPos.X - Gap - Card.X, M);
-		const FSlateFontInfo LabelFont = Font(9, false);
-		const FSlateFontInfo NumFont = Font(17);
-
-		auto DrawCard = [&](FVector2f P, const FLinearColor& Edge, const TCHAR* Label, int32 Value, bool bKills)
-		{
-			Rect(P, Card, Glass);
-			Box(AllottedGeometry, LFill, P, FVector2f(3.f, Card.Y), Edge, FCoreStyle::Get().GetBrush("WhiteBrush"));
-			const FVector2f C = P + FVector2f(24.f, Card.Y * 0.5f);
-			if (bKills)
-			{
-				// crosshair: ring, four ticks, centre dot
-				TArray<FVector2f> Ring;
-				for (int32 i = 0; i <= 24; ++i)
-				{
-					const float A = 2.f * PI * i / 24.f;
-					Ring.Add(C + FVector2f(FMath::Cos(A), FMath::Sin(A)) * 8.5f);
-				}
-				FSlateDrawElement::MakeLines(OutDrawElements, LFill, AllottedGeometry.ToPaintGeometry(), Ring, ESlateDrawEffect::None, Amber, true, 2.f);
-				for (const FVector2f D : { FVector2f(1, 0), FVector2f(-1, 0), FVector2f(0, 1), FVector2f(0, -1) })
-				{
-					FSlateDrawElement::MakeLines(OutDrawElements, LFill, AllottedGeometry.ToPaintGeometry(),
-						TArray<FVector2f>{ C + D * 5.f, C + D * 12.f }, ESlateDrawEffect::None, Amber, true, 2.f);
-				}
-				Box(AllottedGeometry, LFill, C - FVector2f(1.5f, 1.5f), FVector2f(3.f, 3.f), Amber, &RoundBrush);
-			}
-			else
-			{
-				// skull: head, jaw, eye sockets
-				Box(AllottedGeometry, LFill, C + FVector2f(-8.f, -10.f), FVector2f(16.f, 14.f), RedSoft, &PillBrush);
-				Box(AllottedGeometry, LFill, C + FVector2f(-5.f, 3.f), FVector2f(10.f, 6.f), RedSoft, &RoundBrush);
-				Box(AllottedGeometry, LText, C + FVector2f(-5.5f, -5.f), FVector2f(4.f, 4.f), Glass * FLinearColor(1, 1, 1, 1.6f), &RoundBrush);
-				Box(AllottedGeometry, LText, C + FVector2f(1.5f, -5.f), FVector2f(4.f, 4.f), Glass * FLinearColor(1, 1, 1, 1.6f), &RoundBrush);
-			}
-			const FString ValueStr = FString::FromInt(Value);
-			const FVector2f LS = Measure(Label, LabelFont);
-			const FVector2f NS = Measure(ValueStr, NumFont);
-			const float BlockTop = P.Y + (Card.Y - (LS.Y + NS.Y - 4.f)) * 0.5f;
-			Text(LText, FVector2f(P.X + 46.f, BlockTop), Label, LabelFont, Grey);
-			Text(LText, FVector2f(P.X + 46.f, BlockTop + LS.Y - 4.f), ValueStr, NumFont, White);
-		};
-		DrawCard(KillPos, Amber, TEXT("KILLS"), Kills, true);
-		DrawCard(DeathPos, Red, TEXT("DEATHS"), Deaths, false);
-
-		const float PopAge = (float)(Now - KillPopTime);
-		if (PopAge < 1.4f)
-		{
-			const float Alpha = FMath::Clamp(PopAge < 0.15f ? PopAge / 0.15f : 1.f - (PopAge - 0.9f) / 0.5f, 0.f, 1.f);
-			const FSlateFontInfo PopFont = Font(13);
-			const FString Pop = TEXT("+1 ELIMINATION");
-			const FVector2f PS2 = Measure(Pop, PopFont);
-			Text(LText, FVector2f(S.X - M - PS2.X, M + Card.Y + 8.f - PopAge * 6.f), Pop, PopFont, Amber * FLinearColor(1, 1, 1, Alpha));
-		}
-	}
-
+	PaintSearch(AllottedGeometry, OutDrawElements, LBack, Now);
 	PaintPickup(AllottedGeometry, OutDrawElements, LBack, Now);
 
 	// ---------------- weapon panel (bottom right) ----------------
 	AShooterCharacter* Pawn = PC ? Cast<AShooterCharacter>(PC->GetPawn()) : nullptr;
 	UCombatComponent* Combat = Pawn ? Pawn->getCombatComponent() : nullptr;
 	AWeapon* Weapon = Combat ? Combat->GetHudEquippedWeapon() : nullptr;
+
+	// Cooking a frag: the ring around the aim point runs out with the fuse
+	float FuseLeft = 0.f, Fuse = 1.f;
+	if (Combat && Combat->GetCooking(FuseLeft, Fuse))
+	{
+		const float Left = FMath::Clamp(FuseLeft / FMath::Max(Fuse, 0.1f), 0.f, 1.f);
+		const bool bHot = FuseLeft < 1.2f;
+		const float Beat = bHot ? 0.6f + 0.4f * FMath::Cos((Fuse - FuseLeft) * 22.f) : 1.f;
+		const FLinearColor Tint = (bHot ? Red : Amber) * FLinearColor(1.f, 1.f, 1.f, Beat);
+		const FVector2f C = S * 0.5f;
+		const float Radius = 34.f;
+		auto Ring = [&](float Share, float Width, const FLinearColor& Color, int32 Layer)
+		{
+			TArray<FVector2f> Points;
+			for (int32 i = 0; i <= 48; ++i)
+			{
+				const float A = -UE_HALF_PI - UE_TWO_PI * Share * i / 48.f;
+				Points.Add(C + FVector2f(FMath::Cos(A), FMath::Sin(A)) * Radius);
+			}
+			FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), Points, ESlateDrawEffect::None, Color, true, Width);
+		};
+		Ring(1.f, 5.f, FLinearColor(0.f, 0.f, 0.f, 0.35f), LBack);
+		if (Left > 0.01f) Ring(Left, 3.f, Tint, LFill);
+		const FString Num = FString::Printf(TEXT("%.1f"), FuseLeft);
+		const FSlateFontInfo NumFont = Font(13);
+		const FVector2f NS = Measure(Num, NumFont);
+		Text(LText, C + FVector2f(-NS.X * 0.5f, Radius + 6.f), Num, NumFont, Tint);
+	}
 	if (Combat == nullptr || Weapon == nullptr || Combat->IsHoldingFlagForHud())
 	{
 		LastMag = -1;
@@ -358,7 +373,29 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 	const EWeaponType WType = Weapon->GetWeaponType();
 	// Sniper: a short clip of upright rounds, as wide as it needs to be
 	const bool bClip = WType == EWeaponType::EWT_SniperRifle;
-	const FVector2f MagSize = bClip ? FVector2f(Cap * 9.f + (Cap - 1) * 3.f + 8.f, 62.f) : FVector2f(24.f, 100.f);
+	// Rifles: the curve of their own magazine, from the top down its middle
+	const bool bCurved = WType == EWeaponType::EWT_AssualtRifle;
+	constexpr int32 Steps = 24;
+	TArray<FVector2f> Spine;
+	FVector2f CurveMin(0.f), CurveMax(0.f);
+	const float MagW = Weapon->HudMagSize.X, MagL = Weapon->HudMagSize.Y;
+	auto LeanAt = [&](float T) { return FMath::DegreesToRadians(Weapon->HudMagLean + Weapon->HudMagBend * FMath::Max(0.f, (T - Weapon->HudMagStraight) / (1.f - Weapon->HudMagStraight))); };
+	if (bCurved)
+	{
+		Spine.Add(FVector2f(0.f));
+		for (int32 i = 0; i < Steps; ++i)
+		{
+			const float Lean = LeanAt((i + 0.5f) / Steps);
+			Spine.Add(Spine.Last() + FVector2f(FMath::Sin(Lean), FMath::Cos(Lean)) * (MagL / Steps));
+		}
+		for (int32 i = 0; i <= Steps; ++i)
+		{
+			const FVector2f Half = FVector2f(FMath::Cos(LeanAt(float(i) / Steps)), FMath::Sin(LeanAt(float(i) / Steps))).GetAbs() * (MagW * 0.5f);
+			CurveMin = FVector2f::Min(CurveMin, Spine[i] - Half);
+			CurveMax = FVector2f::Max(CurveMax, Spine[i] + Half);
+		}
+	}
+	const FVector2f MagSize = bClip ? FVector2f(Cap * 9.f + (Cap - 1) * 3.f + 8.f, 62.f) : bCurved ? CurveMax - CurveMin : FVector2f(24.f, 100.f);
 	const FVector2f MagPos(S.X - M - MagSize.X, S.Y - M - MagSize.Y);
 	const FGeometry MagGeo = Slanted(MagPos, MagSize);
 	const FSlateBrush* Solid = FCoreStyle::Get().GetBrush("WhiteBrush");
@@ -401,6 +438,53 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 		if (ReloadAge < 0.3f && Fill < 1.f)   // loading: body slides in from the bottom
 		{
 			Box(MagGeo, LText, FVector2f(BodyX, 2.f), FVector2f(BodyW, (H - 6.f) * (1.f - Fill)), Glass, Solid);
+		}
+	}
+	else if (bCurved)
+	{
+		const FVector2f Shift = MagPos - CurveMin;
+		// Along the magazine (0 top, 1 bottom) and across it (minus = front edge)
+		auto At = [&](float T, float Side)
+		{
+			const float F = T * Steps;
+			const int32 i = FMath::Clamp(FMath::FloorToInt(F), 0, Steps - 1);
+			const float Lean = LeanAt(FMath::Clamp(T, 0.f, 1.f));
+			return Shift + Spine[i] + (Spine[i + 1] - Spine[i]) * (F - i) + FVector2f(FMath::Cos(Lean), -FMath::Sin(Lean)) * Side;
+		};
+		auto Across = [&](int32 Layer, float T, float From, float To, float Thick, const FLinearColor& C)
+		{
+			FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), TArray<FVector2f>{ At(T, From), At(T, To) }, ESlateDrawEffect::None, C, true, Thick);
+		};
+		// A cartridge: brass case, copper tip towards the front
+		auto Cartridge = [&](int32 Layer, float T, float Half, float Thick, const FLinearColor& Case, const FLinearColor& Tip)
+		{
+			Across(Layer, T, -Half * 0.1f, Half, Thick, Case);
+			Across(Layer, T, -Half * 0.62f, -Half * 0.1f, Thick * 0.72f, Tip);
+			Across(Layer, T, -Half * 0.95f, -Half * 0.62f, Thick * 0.4f, Tip);
+			Across(Layer, T, Half - 2.f, Half, Thick, Case * FLinearColor(0.55f, 0.55f, 0.55f, 1.f));   // rim
+		};
+		const FLinearColor Case = bLow ? Red : FLinearColor(1.f, 0.66f, 0.2f, 1.f);
+		const FLinearColor Tip = bLow ? Red * FLinearColor(0.6f, 0.6f, 0.6f, 1.f) : Copper;
+		const int32 Have = FMath::FloorToInt(Shown + 0.001f);
+		if (Have > 0) Cartridge(LBack, -4.6f / MagL, MagW * 0.5f - 4.f, 5.f, Case, Tip);   // the next one, between the lips
+		if (UTexture2D* Picture = Weapon->HudMagPicture)
+		{
+			constexpr float Pad = 16.f;   // around the magazine in the picture
+			FSlateBrush Brush;
+			Brush.SetResourceObject(Picture);
+			Brush.DrawAs = ESlateBrushDrawType::Image;
+			FSlateDrawElement::MakeBox(OutDrawElements, LBack, AllottedGeometry.ToPaintGeometry(MagSize + FVector2f(Pad * 2.f), FSlateLayoutTransform(MagPos - FVector2f(Pad))), &Brush, ESlateDrawEffect::None, FLinearColor::White);
+		}
+		// Two to a row, as they lie in there; the rows empty from the top
+		const int32 Rows = FMath::DivideAndRoundUp(Cap, 2);
+		const float First = 8.5f / MagL, Pitch = (1.f - 7.f / MagL - First) / Rows;
+		for (int32 Row = 0; Row < Rows; ++Row)
+		{
+			const int32 In = FMath::Clamp(Have - Row * 2, 0, 2);
+			const float T = First + (Rows - Row - 0.5f) * Pitch, Thick = Pitch * MagL - 1.1f, Half = (MagW - 11.f) * 0.5f - 1.5f;
+			if (In == 0) { Across(LFill, T, -Half, Half, Thick, FLinearColor(1.f, 1.f, 1.f, 0.05f)); continue; }
+			const FLinearColor Dim = In == 2 ? FLinearColor::White : FLinearColor(0.55f, 0.55f, 0.55f, 1.f);
+			Cartridge(LFill, T, Half, Thick, FlashOf(FiredSlot == Row * 2 || FiredSlot == Row * 2 + 1 ? FiredSlot : -1, Case * Dim), Tip * Dim);
 		}
 	}
 	else if (bClip)
@@ -513,6 +597,14 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 		{
 			X -= 7.f;
 			const bool bHave = i < Smokes;
+			if (Combat->HasFlash())
+			{
+				// Flashbang: a slim tube with its holes
+				Box(AllottedGeometry, LFill, FVector2f(X + 1.f, SmokeY), FVector2f(5.f, 12.f), bHave ? Amber : Empty, &RoundBrush);
+				if (bHave) for (const float Hole : { 3.f, 6.f, 9.f }) Box(AllottedGeometry, LText, FVector2f(X + 2.5f, SmokeY + Hole - 0.75f), FVector2f(2.f, 1.5f), SmokeBand, FCoreStyle::Get().GetBrush("WhiteBrush"));
+				X -= 4.f;
+				continue;
+			}
 			Box(AllottedGeometry, LFill, FVector2f(X, SmokeY), FVector2f(7.f, 12.f), bHave ? Smoke : Empty, &RoundBrush);
 			if (bHave) Box(AllottedGeometry, LText, FVector2f(X, SmokeY + 4.5f), FVector2f(7.f, 2.f), SmokeBand, FCoreStyle::Get().GetBrush("WhiteBrush"));
 			X -= 4.f;
@@ -580,19 +672,19 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			default:                              return 100.f;
 			}
 		};
-		auto FitSize = [&](EWeaponType T, bool bActive) -> FVector2f
+		auto FitSize = [&](const AWeapon* Of, bool bActive) -> FVector2f
 		{
-			UTexture2D* Tex = IconFor((uint8)T);
+			UTexture2D* Tex = IconFor(Of);
 			if (Tex == nullptr) return FVector2f::ZeroVector;
 			const FVector2f TexSize((float)Tex->GetSizeX(), (float)Tex->GetSizeY());
-			const float W = DisplayWidth(T) * (bActive ? 1.f : BackScale);
+			const float W = DisplayWidth(Of->GetWeaponTypeConst()) * (bActive ? 1.f : BackScale);
 			const float MaxH = bActive ? ActiveMaxH : BackMaxH;
 			const float Scale = FMath::Min(W / TexSize.X, MaxH / TexSize.Y);
 			return TexSize * Scale;
 		};
-		auto DrawIconAt = [&](EWeaponType T, FVector2f BR, FVector2f Size, const FLinearColor& C)
+		auto DrawIconAt = [&](const AWeapon* Of, FVector2f BR, FVector2f Size, const FLinearColor& C)
 		{
-			UTexture2D* Tex = IconFor((uint8)T);
+			UTexture2D* Tex = IconFor(Of);
 			if (Tex == nullptr || Size.X < 1.f) return;
 			FSlateBrush Brush;
 			Brush.SetResourceObject(Tex);
@@ -626,18 +718,16 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 
 		// current gun: from the back slot (T=0) to the active slot (T=1)
 		{
-			const EWeaponType WT = Weapon->GetWeaponType();
 			const FVector2f BR = FMath::Lerp(BackBR, ActiveBR, T);
-			const FVector2f Size = FMath::Lerp(FitSize(WT, false), FitSize(WT, true), T);
-			DrawIconAt(WT, BR, Size, FMath::Lerp(BackC, ActiveC, T));
+			const FVector2f Size = FMath::Lerp(FitSize(Weapon, false), FitSize(Weapon, true), T);
+			DrawIconAt(Weapon, BR, Size, FMath::Lerp(BackC, ActiveC, T));
 		}
 		// gun on the back: from the active slot to the back slot
 		if (Back)
 		{
-			const EWeaponType BT = Back->GetWeaponType();
 			const FVector2f BR = FMath::Lerp(ActiveBR, BackBR, T);
-			const FVector2f Size = FMath::Lerp(FitSize(BT, true), FitSize(BT, false), T);
-			DrawIconAt(BT, BR, Size, FMath::Lerp(ActiveC, BackC, T));
+			const FVector2f Size = FMath::Lerp(FitSize(Back, true), FitSize(Back, false), T);
+			DrawIconAt(Back, BR, Size, FMath::Lerp(ActiveC, BackC, T));
 		}
 		else
 		{
@@ -646,12 +736,39 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			Text(LText, FVector2f(BlockR - ES.X, BackBR.Y - ES.Y), EmptyStr, SmallFont, Grey * FLinearColor(1, 1, 1, 0.45f));
 		}
 
-		const FString Name = WeaponName(Weapon->GetWeaponType());
+		const FString Name = WeaponName(Weapon);
 		const FVector2f NS = Measure(Name, NameFont);
 		Text(LText, FVector2f(BlockR - NS.X, NameY), Name, NameFont, White * FLinearColor(1, 1, 1, 0.85f * (0.25f + 0.75f * T)));
+		// Fire mode, across from the name: as many rounds lit as one pull of the trigger fires
+		if (Weapon->HasFireModes())
+		{
+			const EFireMode Mode = Weapon->FireMode;
+			const float Fresh = 1.f - FMath::Clamp((float)(Now - Weapon->FireModeChanged) / 0.9f, 0.f, 1.f);
+			const FLinearColor Lit = FMath::Lerp(White * FLinearColor(1, 1, 1, 0.85f), Amber, Fresh);
+			// One cartridge, three, or a whole belt
+			const int32 Rounds = Mode == EFireMode::Single ? 1 : Mode == EFireMode::Burst ? 3 : 6;
+			static const FSlateRoundedBoxBrush Tip(FLinearColor::White, FVector4(2.5f, 2.5f, 0.f, 0.f));
+			static const FSlateRoundedBoxBrush Case(FLinearColor::White, 1.f);
+			const float W = 5.f, H = 15.f + 2.f * Fresh, Gap = Mode == EFireMode::Auto ? 2.5f : 4.f;
+			float X = BlockR - BlockW;
+			const float Foot = NameY + NameH + 2.f;
+			for (int32 i = 0; i < Rounds; ++i, X += W + Gap)
+			{
+				Box(AllottedGeometry, LText, FVector2f(X + 0.5f, Foot - H), FVector2f(W - 1.f, H * 0.36f), Lit, &Tip);
+				Box(AllottedGeometry, LText, FVector2f(X, Foot - H * 0.58f), FVector2f(W, H * 0.58f), Lit * FLinearColor(1.f, 1.f, 1.f, 0.82f), &Case);
+			}
+		}
 		Left = FMath::Min(Left, BlockR - BlockW);
 	}
 	float Top = PanelTop - 4.f;
+	// Just chosen: say which
+	if (const float Fresh = 1.f - FMath::Clamp((float)(Now - Combat->TacticalChanged - 0.9) / 0.5f, 0.f, 1.f); Fresh > 0.f && Now - Combat->TacticalChanged < 1.4)
+	{
+		const FString Word = Combat->HasFlash() ? TEXT("FLASHBANG") : TEXT("SMOKE");
+		const FSlateFontInfo F = Font(13);
+		const FVector2f WS = Measure(Word, F);
+		Text(LText, FVector2f(S.X - M - WS.X, Top - 34.f), Word, F, (Combat->HasFlash() ? Amber : White) * FLinearColor(1, 1, 1, Fresh));
+	}
 
 	// Backdrop behind the whole panel
 	// Rounded, with a soft feathered edge: a solid core plus a few wider, fainter rounded layers around it
@@ -717,6 +834,7 @@ void UMatchHudWidget::PaintPickup(const FGeometry& Geometry, FSlateWindowElement
 		AWeapon* Held = Combat->GetHudEquippedWeapon();
 		PickHeldType = Held ? (uint8)Held->GetWeaponType() : 255;
 		bPickReplaces = Held && Combat->GetHudSecondaryWeapon();
+		PickHeldName = Held ? WeaponName(Held) : FString();
 		if (Held) PickHeldStats = StatsOf(Held);
 	}
 
@@ -763,7 +881,7 @@ void UMatchHudWidget::PaintPickup(const FGeometry& Geometry, FSlateWindowElement
 	Box(Layer + 1, P, FVector2f(3.f, Card.Y), Amber, Solid);
 
 	// The key as a real key cap: dark skirt, amber top that dips now and then, like something to press
-	FString Key = TEXT("E");
+	FString Key = TEXT("F");
 	if (PC->PlayerInput)
 	{
 		for (const FInputActionKeyMapping& Map : PC->PlayerInput->GetKeysForAction(TEXT("Equip")))
@@ -801,7 +919,7 @@ void UMatchHudWidget::PaintPickup(const FGeometry& Geometry, FSlateWindowElement
 	}
 	else
 	{
-		if (UTexture2D* Tex = IconFor((uint8)Type))
+		if (UTexture2D* Tex = IconFor(Gun))
 		{
 			const FVector2f TexSize((float)Tex->GetSizeX(), (float)Tex->GetSizeY());
 			const FVector2f Size = TexSize * FMath::Min(112.f / TexSize.X, 32.f / TexSize.Y);
@@ -811,9 +929,9 @@ void UMatchHudWidget::PaintPickup(const FGeometry& Geometry, FSlateWindowElement
 			Brush.DrawAs = ESlateBrushDrawType::Image;
 			FSlateDrawElement::MakeBox(Out, Layer + 2, Geometry.ToPaintGeometry(Size, FSlateLayoutTransform(FVector2f(NameX - (1.f - Ease) * 24.f, P.Y + 11.f + (32.f - Size.Y) * 0.5f))), &Brush, ESlateDrawEffect::None, Fade(Amber));
 		}
-		Text(FVector2f(NameX, P.Y + 46.f), WeaponName(Type), NameFont, White);
+		Text(FVector2f(NameX, P.Y + 46.f), WeaponName(Gun), NameFont, White);
 		const bool bEmpty = Gun->GetAmmo() <= 0;
-		const FString Deal = bTaken ? TEXT("TAKEN") : bPickReplaces ? TEXT("DROPS ") + WeaponName((EWeaponType)PickHeldType) : TEXT("GOES IN FREE SLOT");
+		const FString Deal = bTaken ? TEXT("TAKEN") : bPickReplaces ? TEXT("DROPS ") + PickHeldName : TEXT("GOES IN FREE SLOT");
 		Text(FVector2f(NameX, P.Y + 69.f), bEmpty && !bTaken ? TEXT("EMPTY, ") + Deal : Deal, SmallFont, bTaken ? Amber : bEmpty ? RedSoft : Grey);
 
 		// Ten rounds a row, like the magazine: amber is what you already have, green is more, red is less

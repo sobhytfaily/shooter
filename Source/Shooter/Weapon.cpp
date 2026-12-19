@@ -18,6 +18,7 @@
 #include "Perception/AISense_Hearing.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundAttenuation.h"
+#include "Shooter/Weapon/SmokeCloud.h"
 
 // Sets default values
 AWeapon::AWeapon()
@@ -123,7 +124,9 @@ void AWeapon::BeginPlay()
 
 	if(AreaSphere)
 	{
-		AreaSphere->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		// On clients the state can arrive before this runs: a gun already in somebody's hands must not become a pickup again
+		const bool bLying = WeaponState == EWeaponState::EWS_intial || WeaponState == EWeaponState::EWS_Dropped;
+		AreaSphere->SetCollisionEnabled(bLying ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 		AreaSphere->SetCollisionResponseToChannel(ECollisionChannel::ECC_Pawn, ECollisionResponse::ECR_Overlap);
 		AreaSphere->OnComponentBeginOverlap.AddDynamic(this, &AWeapon::OnSphereOverlap);
 		AreaSphere->OnComponentEndOverlap.AddDynamic(this, &AWeapon::OnSphereEndOverlap);
@@ -718,7 +721,7 @@ void AWeapon::Fire(const FVector& HitTarget)
 		int32 Pick = FMath::RandHelper(ShotSounds.Num());
 		if (Pick == LastShotSound) Pick = (Pick + 1) % ShotSounds.Num();
 		LastShotSound = Pick;
-		PlayShotSound(ShotSounds[Pick], ShotVolume * FMath::FRandRange(0.93f, 1.f), FMath::FRandRange(0.97f, 1.03f));
+		PlayShotSound(ShotSounds[Pick], ShotVolume * FMath::FRandRange(0.93f, 1.f), ShotPitch * FMath::FRandRange(0.97f, 1.03f));
 	}
 	if (BulletShellClass)
 	{
@@ -741,7 +744,14 @@ void AWeapon::Fire(const FVector& HitTarget)
 	if (const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner()))
 	{
 		if (Holder->FirstPersonRig) Holder->FirstPersonRig->AddRecoil(FirstPersonRecoil);
+		if (Holder->IsLocallyControlled() && Holder->IsPlayerControlled())
+		{
+			float Return = 1.f;
+			const FVector2D Kick = TakeRecoil(GetWorld()->GetTimeSeconds(), Return);
+			const_cast<AShooterCharacter*>(Holder)->KickView(Kick, Return, FireDelay);
+		}
 	}
+	if (!HitTarget.IsZero() && WeaponType != EWeaponType::EWT_GranadeLuncher && WeaponType != EWeaponType::EWT_RocketLuncher) ASmokeCloud::Pierce(GetWorld(), GetMuzzleLocation(), HitTarget);
 	SpendRound();
 	// Bot hearing (T-0021): gunshots are loud and carry far. Server only; AI runs on the server.
 	if (HasAuthority())
@@ -760,6 +770,43 @@ void AWeapon::Dropped()
 	PlayerController = nullptr;
 }
 
+
+// ============================================================ Recoil
+
+FVector2D AWeapon::TakeRecoil(float Now, float& OutReturn)
+{
+	// Per type: up, sideways (degrees from the hip), share that comes back
+	float Up = 0.f, Side = 0.f;
+	OutReturn = 1.f;
+	switch (WeaponType)
+	{
+	case EWeaponType::EWT_AssualtRifle:     Up = 0.62f; Side = 0.24f; OutReturn = 0.65f; break;
+	case EWeaponType::EWT_SMG:              Up = 0.45f; Side = 0.34f; OutReturn = 0.7f; break;
+	case EWeaponType::EWT_Pistol:           Up = 1.5f;  Side = 0.45f; OutReturn = 0.9f; break;
+	case EWeaponType::EWT_ShotGun:          Up = 5.f;   Side = 1.1f;  OutReturn = 0.9f; break;
+	case EWeaponType::EWT_SniperRifle:      Up = 6.f;   Side = 1.2f;  OutReturn = 0.9f; break;
+	case EWeaponType::EWT_RocketLuncher:    Up = 3.5f;  Side = 1.f;   OutReturn = 0.95f; break;
+	case EWeaponType::EWT_GranadeLuncher:   Up = 3.f;   Side = 0.8f;  OutReturn = 0.95f; break;
+	default: return FVector2D::ZeroVector;
+	}
+	if (RecoilUpDeg >= 0.f) Up = RecoilUpDeg;
+	if (RecoilSideDeg >= 0.f) Side = RecoilSideDeg;
+	if (RecoilReturn >= 0.f) OutReturn = RecoilReturn;
+
+	if (Now - LastRecoilShot > FireDelay + 0.22f)
+	{
+		ShotsInRow = 0;
+		RecoilPhase = FMath::FRandRange(-0.35f, 0.35f);   // nearly the same pattern every time, so it can be learned
+	}
+	LastRecoilShot = Now;
+	const int32 Shot = ShotsInRow++;
+	if (!bAutomatic) return FVector2D(Side * FMath::FRandRange(-1.f, 1.f), Up * FMath::FRandRange(0.92f, 1.08f));
+	// The second and third shot kick hardest, then a steady climb, then the arms hold it and it swings from side to side
+	const float Over = FMath::Clamp((Shot - RecoilClimbShots) / 5.f, 0.f, 1.f);
+	const float Lift = Up * (Shot == 0 ? 0.85f : Shot < 4 ? 1.25f : 1.f) * FMath::Lerp(1.f, 0.3f, Over) * FMath::FRandRange(0.9f, 1.1f);
+	const float Swing = FMath::Sin(Shot * 0.52f + RecoilPhase) * FMath::Lerp(0.75f, 1.9f, Over) + FMath::FRandRange(-0.35f, 0.35f);
+	return FVector2D(Side * Swing, Lift);
+}
 
 // ============================================================ Spray bloom
 

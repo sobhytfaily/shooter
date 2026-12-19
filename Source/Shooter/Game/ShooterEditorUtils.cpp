@@ -4,9 +4,18 @@
 #include "Animation/AnimationAsset.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
+#include "Misc/FileHelper.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #if WITH_EDITOR
+#include "Editor.h"
 #include "AnimGraphNode_AssetPlayerBase.h"
 #include "AnimGraphNode_Fabrik.h"
+#include "AnimGraphNode_TransitionResult.h"
+#include "AnimStateNodeBase.h"
+#include "AnimStateTransitionNode.h"
+#include "AnimationTransitionGraph.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Animation/AnimData/IAnimationDataController.h"
@@ -14,6 +23,13 @@
 #include "Engine/SkeletalMesh.h"
 #include "MeshDescription.h"
 #include "SkeletalMeshAttributes.h"
+#include "StaticMeshAttributes.h"
+#include "Engine/SkeletalMeshSocket.h"
+#include "Distributions/DistributionFloatConstant.h"
+#include "Particles/Light/ParticleModuleLight.h"
+#include "Particles/ParticleEmitter.h"
+#include "Particles/ParticleLODLevel.h"
+#include "Particles/ParticleSystem.h"
 #endif
 
 bool UShooterEditorUtils::ResampleBlendSpace(UBlendSpace* BlendSpace)
@@ -140,6 +156,72 @@ float UShooterEditorUtils::RemoveRootRotation(UAnimSequence* Sequence, FRotator 
 #else
 	return -1.f;
 #endif
+}
+
+#if WITH_EDITOR
+static FString DescribeInput(const UEdGraphPin* Pin, int32 Depth = 0)
+{
+	if (Pin == nullptr) return TEXT("?");
+	if (Pin->LinkedTo.Num() == 0) return Pin->DefaultValue;
+	const UEdGraphPin* Source = Pin->LinkedTo[0];
+	const UEdGraphNode* Node = Source->GetOwningNode();
+	FString Text = Node->GetNodeTitle(ENodeTitleType::ListView).ToString().Replace(TEXT("\n"), TEXT(" ")) + TEXT(".") + Source->GetName();
+	if (Depth > 5) return Text;
+	TArray<FString> In;
+	for (const UEdGraphPin* Other : Node->Pins)
+	{
+		if (Other->Direction == EGPD_Input && Other->PinName != TEXT("self") && Other->PinType.PinCategory != TEXT("exec")) In.Add(DescribeInput(Other, Depth + 1));
+	}
+	return In.Num() ? Text + TEXT("(") + FString::Join(In, TEXT(", ")) + TEXT(")") : Text;
+}
+#endif
+
+TArray<FString> UShooterEditorUtils::ListAnimTransitions(UAnimBlueprint* AnimBlueprint)
+{
+	TArray<FString> Out;
+#if WITH_EDITOR
+	TArray<UAnimStateTransitionNode*> Nodes;
+	if (AnimBlueprint) FBlueprintEditorUtils::GetAllNodesOfClass(AnimBlueprint, Nodes);
+	for (const UAnimStateTransitionNode* Node : Nodes)
+	{
+		const UAnimStateNodeBase* From = Node->GetPreviousState();
+		const UAnimStateNodeBase* To = Node->GetNextState();
+		FString Rule;
+		if (UAnimationTransitionGraph* Graph = Cast<UAnimationTransitionGraph>(Node->BoundGraph))
+		{
+			if (UAnimGraphNode_TransitionResult* Result = Graph->GetResultNode()) Rule = DescribeInput(Result->FindPin(TEXT("bCanEnterTransition")));
+		}
+		Out.Add(FString::Printf(TEXT("%s: %s -> %s | auto=%d at %.2f | blend %.2f | %s"), *Node->GetGraph()->GetName(), From ? *From->GetStateName() : TEXT("?"), To ? *To->GetStateName() : TEXT("?"),
+			Node->bAutomaticRuleBasedOnSequencePlayerInState, Node->AutomaticRuleTriggerTime, Node->CrossfadeDuration, *Rule));
+	}
+#endif
+	return Out;
+}
+
+int32 UShooterEditorUtils::SetTransitionAutomatic(UAnimBlueprint* AnimBlueprint, const FString& Machine, const FString& FromState, const FString& ToState, float TriggerTime, float BlendTime)
+{
+	int32 Count = 0;
+#if WITH_EDITOR
+	TArray<UAnimStateTransitionNode*> Nodes;
+	if (AnimBlueprint) FBlueprintEditorUtils::GetAllNodesOfClass(AnimBlueprint, Nodes);
+	for (UAnimStateTransitionNode* Node : Nodes)
+	{
+		const UAnimStateNodeBase* From = Node->GetPreviousState();
+		const UAnimStateNodeBase* To = Node->GetNextState();
+		if (From == nullptr || To == nullptr || Node->GetGraph()->GetName() != Machine || From->GetStateName() != FromState || To->GetStateName() != ToState) continue;
+		Node->Modify();
+		Node->bAutomaticRuleBasedOnSequencePlayerInState = true;
+		Node->AutomaticRuleTriggerTime = TriggerTime;
+		Node->CrossfadeDuration = BlendTime;
+		++Count;
+	}
+	if (Count > 0)
+	{
+		FBlueprintEditorUtils::MarkBlueprintAsModified(AnimBlueprint);
+		FKismetEditorUtilities::CompileBlueprint(AnimBlueprint);
+	}
+#endif
+	return Count;
 }
 
 FRotator UShooterEditorUtils::GetRefRootRotation(UAnimSequence* Sequence)
@@ -328,6 +410,51 @@ TArray<FString> UShooterEditorUtils::SetFabrikRotation(UAnimBlueprint* AnimBluep
 	return Out;
 }
 
+TArray<FString> UShooterEditorUtils::MeshPolygonsInTube(USkeletalMesh* Mesh, float X, float Z, float Radius, float YMin, float YMax, bool bDelete)
+{
+	TArray<FString> Out;
+#if WITH_EDITOR
+	FMeshDescription Desc;
+	if (Mesh == nullptr || !Mesh->CloneMeshDescription(0, Desc)) return Out;
+	const FSkeletalMeshConstAttributes Attributes(Desc);
+	const TVertexAttributesConstRef<FVector3f> Positions = Attributes.GetVertexPositions();
+	TArray<FPolygonID> Remove;
+	TMap<FIntVector, int32> Rings;
+	for (const FPolygonID Polygon : Desc.Polygons().GetElementIDs())
+	{
+		bool bIn = true;
+		float Near = 1.e6f, Far = 0.f, Low = 1.e6f, High = -1.e6f;
+		for (const FVertexID Vertex : Desc.GetPolygonVertices(Polygon))
+		{
+			const FVector3f P = Positions[Vertex];
+			const float R = FMath::Sqrt(FMath::Square(P.X - X) + FMath::Square(P.Z - Z));
+			bIn = bIn && R <= Radius && P.Y >= YMin && P.Y <= YMax;
+			Near = FMath::Min(Near, R); Far = FMath::Max(Far, R);
+			Low = FMath::Min(Low, P.Y); High = FMath::Max(High, P.Y);
+		}
+		if (!bIn) continue;
+		Remove.Add(Polygon);
+		++Rings.FindOrAdd(FIntVector(FMath::RoundToInt(Low * 10.f), FMath::RoundToInt(High * 10.f), FMath::RoundToInt(Near * 10.f) * 1000 + FMath::RoundToInt(Far * 10.f)));
+	}
+	for (const TPair<FIntVector, int32>& Ring : Rings)
+	{
+		Out.Add(FString::Printf(TEXT("%d polygons y %.1f..%.1f r %.1f..%.1f"), Ring.Value, Ring.Key.X / 10.f, Ring.Key.Y / 10.f, (Ring.Key.Z / 1000) / 10.f, (Ring.Key.Z % 1000) / 10.f));
+	}
+	if (bDelete && Remove.Num() > 0)
+	{
+		Mesh->Modify();
+		Desc.DeletePolygons(Remove);
+		FElementIDRemappings Remap;
+		Desc.Compact(Remap);
+		Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+		if (!Mesh->CommitMeshDescription(0)) Out.Add(TEXT("COMMIT FAILED"));
+		Mesh->PostEditChange();
+		Mesh->MarkPackageDirty();
+	}
+#endif
+	return Out;
+}
+
 TArray<FString> UShooterEditorUtils::MeshPiecesInBox(USkeletalMesh* Mesh, FBox Region, bool bDelete)
 {
 	TArray<FString> Out;
@@ -392,6 +519,143 @@ TArray<FString> UShooterEditorUtils::MeshPiecesInBox(USkeletalMesh* Mesh, FBox R
 	return Out;
 }
 
+int32 UShooterEditorUtils::BuildWeaponMesh(USkeletalMesh* Mesh, const TArray<UStaticMesh*>& Parts, const TArray<FName>& Bones, FTransform Fit, UMaterialInterface* Material)
+{
+#if WITH_EDITOR
+	FMeshDescription Desc;
+	if (Mesh == nullptr || Parts.Num() != Bones.Num() || !Mesh->CloneMeshDescription(0, Desc)) return -1;
+
+	TArray<FPolygonID> Old;
+	for (const FPolygonID Polygon : Desc.Polygons().GetElementIDs()) Old.Add(Polygon);
+	Desc.DeletePolygons(Old);
+	FElementIDRemappings Remap;
+	Desc.Compact(Remap);
+
+	FSkeletalMeshAttributes Out(Desc);
+	const FName Slot(TEXT("Weapon"));
+	const FPolygonGroupID Group = Desc.CreatePolygonGroup();
+	Out.GetPolygonGroupMaterialSlotNames()[Group] = Slot;
+	auto Positions = Out.GetVertexPositions();
+	auto Normals = Out.GetVertexInstanceNormals();
+	auto Tangents = Out.GetVertexInstanceTangents();
+	auto Signs = Out.GetVertexInstanceBinormalSigns();
+	auto Colors = Out.GetVertexInstanceColors();
+	auto UVs = Out.GetVertexInstanceUVs();
+	FSkinWeightsVertexAttributesRef Weights = Out.GetVertexSkinWeights();
+
+	int32 Triangles = 0;
+	for (int32 i = 0; i < Parts.Num(); ++i)
+	{
+		const int32 Bone = Mesh->GetRefSkeleton().FindBoneIndex(Bones[i]);
+		const FMeshDescription* Part = Parts[i] ? Parts[i]->GetMeshDescription(0) : nullptr;
+		if (Bone == INDEX_NONE || Part == nullptr) return -1;
+		const FStaticMeshConstAttributes In(*Part);
+		TMap<FVertexID, FVertexID> VertexMap;
+		for (const FVertexID Vertex : Part->Vertices().GetElementIDs())
+		{
+			const FVertexID New = Desc.CreateVertex();
+			Positions[New] = FVector3f(Fit.TransformPosition(FVector(In.GetVertexPositions()[Vertex])));
+			const UE::AnimationCore::FBoneWeight Full(static_cast<FBoneIndexType>(Bone), 1.f);
+			Weights.Set(New, MakeArrayView(&Full, 1));
+			VertexMap.Add(Vertex, New);
+		}
+		TMap<FVertexInstanceID, FVertexInstanceID> InstanceMap;
+		for (const FVertexInstanceID Instance : Part->VertexInstances().GetElementIDs())
+		{
+			const FVertexInstanceID New = Desc.CreateVertexInstance(VertexMap[Part->GetVertexInstanceVertex(Instance)]);
+			Normals[New] = FVector3f(Fit.TransformVectorNoScale(FVector(In.GetVertexInstanceNormals()[Instance])));
+			Tangents[New] = FVector3f(Fit.TransformVectorNoScale(FVector(In.GetVertexInstanceTangents()[Instance])));
+			Signs[New] = In.GetVertexInstanceBinormalSigns()[Instance];
+			Colors[New] = FVector4f(1.f, 1.f, 1.f, 1.f);
+			UVs.Set(New, 0, In.GetVertexInstanceUVs().Get(Instance, 0));
+			InstanceMap.Add(Instance, New);
+		}
+		for (const FTriangleID Triangle : Part->Triangles().GetElementIDs())
+		{
+			TArray<FVertexInstanceID> Corners;
+			for (const FVertexInstanceID Corner : Part->GetTriangleVertexInstances(Triangle)) Corners.Add(InstanceMap[Corner]);
+			Desc.CreatePolygon(Group, Corners);
+			++Triangles;
+		}
+	}
+
+	Mesh->Modify();
+	TArray<FSkeletalMaterial> Materials;
+	Materials.Add(FSkeletalMaterial(Material, Slot, Slot));
+	Mesh->SetMaterials(Materials);
+	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+	const bool bDone = Mesh->CommitMeshDescription(0);
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	return bDone ? Triangles : -1;
+#else
+	return -1;
+#endif
+}
+
+int32 UShooterEditorUtils::ScaleEffectLights(UParticleSystem* Effect, float Radius, float Brightness)
+{
+	int32 Changed = 0;
+#if WITH_EDITOR
+	if (Effect == nullptr) return 0;
+	auto Set = [](UParticleModuleLight* Light, FRawDistributionFloat& Value, float By)
+	{
+		float Low = 0.f, High = 0.f;
+		Value.GetOutRange(Low, High);
+		UDistributionFloatConstant* Plain = NewObject<UDistributionFloatConstant>(Light);
+		Plain->Constant = High * By;
+		Value.Distribution = Plain;
+		Plain->bIsDirty = true;
+		Value.Initialize();
+	};
+	for (UParticleEmitter* Emitter : Effect->Emitters)
+	{
+		if (Emitter == nullptr) continue;
+		for (UParticleLODLevel* Level : Emitter->LODLevels)
+		{
+			if (Level == nullptr) continue;
+			for (UParticleModule* Module : Level->Modules)
+			{
+				if (UParticleModuleLight* Light = Cast<UParticleModuleLight>(Module))
+				{
+					Light->Modify();
+					Set(Light, Light->RadiusScale, Radius);
+					if (Brightness != 1.f) Set(Light, Light->BrightnessOverLife, Brightness);
+					++Changed;
+				}
+			}
+		}
+	}
+	Effect->PostEditChange();
+	Effect->MarkPackageDirty();
+#endif
+	return Changed;
+}
+
+bool UShooterEditorUtils::SetMeshSocket(USkeletalMesh* Mesh, FName Socket, FName Bone, FVector Location, FRotator Rotation)
+{
+#if WITH_EDITOR
+	if (Mesh == nullptr || Mesh->GetRefSkeleton().FindBoneIndex(Bone) == INDEX_NONE) return false;
+	Mesh->Modify();
+	USkeletalMeshSocket* Mine = nullptr;
+	for (USkeletalMeshSocket* Each : Mesh->GetMeshOnlySocketList()) if (Each && Each->SocketName == Socket) Mine = Each;
+	if (Mine == nullptr)
+	{
+		Mine = NewObject<USkeletalMeshSocket>(Mesh);
+		Mine->SocketName = Socket;
+		Mesh->GetMeshOnlySocketList().Add(Mine);
+	}
+	Mine->BoneName = Bone;
+	Mine->RelativeLocation = Location;
+	Mine->RelativeRotation = Rotation;
+	Mesh->RebuildSocketMap();
+	Mesh->MarkPackageDirty();
+	return true;
+#else
+	return false;
+#endif
+}
+
 bool UShooterEditorUtils::LeanBoneForward(UAnimSequence* Sequence, FName Bone, float Degrees)
 {
 #if WITH_EDITOR
@@ -429,6 +693,43 @@ bool UShooterEditorUtils::LeanBoneForward(UAnimSequence* Sequence, FName Bone, f
 	return bSet;
 #else
 	return false;
+#endif
+}
+
+int32 UShooterEditorUtils::AddClosingFrame(UAnimSequence* Sequence, bool bEaseLast)
+{
+#if WITH_EDITOR
+	if (Sequence == nullptr || Sequence->GetDataModel() == nullptr) return -1;
+	const IAnimationDataModel* Model = Sequence->GetDataModel();
+	TArray<FName> Names;
+	Model->GetBoneTrackNames(Names);
+	TMap<FName, TArray<FTransform>> Tracks;
+	for (const FName& Name : Names) Model->GetBoneTrackTransforms(Name, Tracks.Add(Name));
+	IAnimationDataController& Controller = Sequence->GetController();
+	Controller.OpenBracket(FText::FromString(TEXT("Closing frame")), false);
+	Controller.SetNumberOfFrames(FFrameNumber(Model->GetNumberOfFrames() + 1), false);
+	int32 Done = 0;
+	for (TPair<FName, TArray<FTransform>>& Track : Tracks)
+	{
+		TArray<FTransform>& Keys = Track.Value;
+		if (Keys.Num() < 3) continue;
+		if (bEaseLast) Keys.Last().Blend(Keys[Keys.Num() - 2], Keys[0], 0.5f);
+		const FTransform First = Keys[0];
+		Keys.Add(First);
+		TArray<FVector3f> Pos; TArray<FQuat4f> Rot; TArray<FVector3f> Scale;
+		for (const FTransform& K : Keys)
+		{
+			Pos.Add(FVector3f(K.GetTranslation()));
+			Rot.Add(FQuat4f(K.GetRotation()));
+			Scale.Add(FVector3f(K.GetScale3D()));
+		}
+		if (Controller.SetBoneTrackKeys(Track.Key, Pos, Rot, Scale, false)) ++Done;
+	}
+	Controller.CloseBracket(false);
+	Sequence->MarkPackageDirty();
+	return Done;
+#else
+	return -1;
 #endif
 }
 
@@ -484,4 +785,39 @@ int32 UShooterEditorUtils::CloseLoop(UAnimSequence* Sequence, int32 Frames, cons
 #else
 	return -1;
 #endif
+}
+
+TArray<FString> UShooterEditorUtils::SampleTopDown(FVector2D Center, float Size, int32 Cells, float TopZ, float BottomZ, const FString& File)
+{
+	TArray<FString> Names;
+#if WITH_EDITOR
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (World == nullptr || Cells < 2) return Names;
+	TMap<FString, int32> Index;
+	TArray<uint8> Bytes;
+	Bytes.Reserve(Cells * Cells * 8);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TopDown), true);
+	for (int32 Row = 0; Row < Cells; ++Row)
+	{
+		for (int32 Col = 0; Col < Cells; ++Col)
+		{
+			const float X = Center.X + Size * (0.5f - (Row + 0.5f) / Cells), Y = Center.Y + Size * ((Col + 0.5f) / Cells - 0.5f);
+			FHitResult Hit;
+			float Z = BottomZ;
+			int32 Which = -1;
+			if (World->LineTraceSingleByObjectType(Hit, FVector(X, Y, TopZ), FVector(X, Y, BottomZ), FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllStaticObjects), Params))
+			{
+				Z = Hit.ImpactPoint.Z;
+				const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Hit.GetComponent());
+				const FString Name = Mesh ? GetNameSafe(Mesh->GetStaticMesh()) : GetNameSafe(Hit.GetComponent());
+				const int32* Found = Index.Find(Name);
+				Which = Found ? *Found : Index.Add(Name, Names.Add(Name));
+			}
+			Bytes.Append((const uint8*)&Z, 4);
+			Bytes.Append((const uint8*)&Which, 4);
+		}
+	}
+	FFileHelper::SaveArrayToFile(Bytes, *File);
+#endif
+	return Names;
 }

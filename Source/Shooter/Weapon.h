@@ -89,9 +89,39 @@ public:
 		float FirstPersonAimDistance = 24.f;
 	UPROPERTY(EditAnywhere, Category = "First Person")
 		float FirstPersonRecoil = 1.f;
+	// A variant of a weapon type (the AK is an assault rifle): its own name and picture on the HUD. Empty: the type's
+	UPROPERTY(EditAnywhere, Category = "HUD")
+		FString HudName;
+	UPROPERTY(EditAnywhere, Category = "HUD")
+		TObjectPtr<class UTexture2D> HudIcon;
 	// The gun carries an optic: show a glowing reticle in it when aiming in first person
 	UPROPERTY(EditAnywhere, Category = "First Person")
 		bool bOpticReticle = false;
+	// Rifles: the shape of the magazine on the HUD, drawn on a picture of its body (scratch tool: mags.py). Lean of its top and how
+	// much it bends on the way down (degrees, negative = to the left like the rest of the HUD), from where on it bends, width and length
+	UPROPERTY(EditAnywhere, Category = "HUD")
+		TObjectPtr<class UTexture2D> HudMagPicture;
+	UPROPERTY(EditAnywhere, Category = "HUD")
+		float HudMagLean = -9.f;
+	UPROPERTY(EditAnywhere, Category = "HUD")
+		float HudMagBend = -13.f;
+	UPROPERTY(EditAnywhere, Category = "HUD")
+		float HudMagStraight = 0.38f;
+	UPROPERTY(EditAnywhere, Category = "HUD")
+		FVector2D HudMagSize = FVector2D(36., 90.);
+	// Radius of the scope's eyepiece opening, cm, at FirstPersonSight. Above 0 the gun is aimed through its own scope
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		float FirstPersonScopeRadius = 0.f;
+	// What is left of the gun when the eye is at the scope: the eyepiece, without lens and tube in front of the view
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		TObjectPtr<class USkeletalMesh> FirstPersonScopeMesh;
+	// Field of view the gun itself is drawn with while aiming
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		float FirstPersonAimFov = 55.f;
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		TObjectPtr<class USoundBase> ScopeInSound;
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		TObjectPtr<class USoundBase> ScopeOutSound;
 	// Extra bend per joint of the left fingers, degrees
 	UPROPERTY(EditAnywhere, Category = "First Person")
 		float FirstPersonFingerCurl = 24.f;
@@ -119,6 +149,18 @@ public:
 	// First person, guns held at the grip with both hands: the left hand's own hold, in the gun's axes (X left, Y barrel, Z up)
 	UPROPERTY(EditAnywhere, Category = "First Person")
 		bool bFirstPersonTwoHandGrip = false;
+	// First person, long guns: the left hand lies under the handguard, fingers up round the far side, thumb along the near one.
+	// Uses the three values below; the arm still comes in from the side
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		bool bFirstPersonHandguardGrip = false;
+	// The thumb of that hand; seen from behind it is the part that shows the hold
+	UPROPERTY(EditAnywhere, Category = "First Person", meta = (EditCondition = "bFirstPersonHandguardGrip"))
+		float FirstPersonLeftThumbSize = 0.85f;
+	// Where the left arm comes from, camera axes (X forward, Y right, Z up), cm: the shoulder, and what the elbow points at
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FVector FirstPersonLeftShoulder = FVector(-2.f, -36.f, -29.f);
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FVector FirstPersonLeftElbow = FVector(-10.f, -110.f, -80.f);
 	UPROPERTY(EditAnywhere, Category = "First Person", meta = (EditCondition = "bFirstPersonTwoHandGrip"))
 		FVector FirstPersonGripWrist = FVector(6.f, -4.f, 3.5f);
 	// Where the knuckles point, and which way the thumb side faces
@@ -128,6 +170,10 @@ public:
 		FVector FirstPersonGripThumbSide = FVector(0.f, 0.25f, 0.95f);
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		bool bAutomatic = true;
+	/** Rifles have a switch: auto, bursts of three, single shots. Whoever holds the gun sets it; the server only checks the pace */
+	bool HasFireModes() const { return bAutomatic && WeaponType == EWeaponType::EWT_AssualtRifle; }
+	EFireMode FireMode = EFireMode::Auto;
+	double FireModeChanged = -100.0;   // for the HUD
 	UPROPERTY(EditAnywhere, Category = "Combat")
 	class USoundCue* EquipeSound;
 
@@ -135,6 +181,8 @@ public:
 		class USoundBase* HitMarker;
 
 	bool bDestroyWeapon = false;
+	/** Dropped by somebody, not waiting at its place in the map */
+	bool IsLeftBehind() const { return WeaponState == EWeaponState::EWS_Dropped && GetOwner() == nullptr; }
 
 	// Map-placed weapons: the server spawns a fresh copy at the original spot this long after it is first picked up
 	UPROPERTY(EditAnywhere, Category = "Respawn")
@@ -183,6 +231,17 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float MoveSpreadDeg = 2.5f;
 	UPROPERTY(EditAnywhere, Category = "Weapon Scatter|Bloom") float AirSpreadDeg = 6.f;
 
+	// ---------------- Recoil: every shot pushes the player's own view up and to the side; holding the trigger climbs, then
+	// sways. Degrees per shot from the hip; negative = the default for this weapon type (see GetRecoilTuning).
+	UPROPERTY(EditAnywhere, Category = "Recoil") float RecoilUpDeg = -1.f;
+	UPROPERTY(EditAnywhere, Category = "Recoil") float RecoilSideDeg = -1.f;
+	// The share of the kick that comes back by itself after the last shot
+	UPROPERTY(EditAnywhere, Category = "Recoil") float RecoilReturn = -1.f;
+	// Automatic fire climbs for this many shots; after that it mostly sways
+	UPROPERTY(EditAnywhere, Category = "Recoil") int32 RecoilClimbShots = 9;
+	/** The kick of the shot being fired now (X to the right, Y up, degrees), and the share that comes back */
+	FVector2D TakeRecoil(float Now, float& OutReturn);
+
 	float GetBaseSpreadDeg(bool bIsAiming) const;
 	float GetBloomDeg(float Now) const;
 	void AddShotBloom(float Now);
@@ -208,6 +267,9 @@ private:
 	FBloomTuning GetBloomTuning() const;
 	float Bloom = 0.f;
 	float LastBloomShotTime = -100.f;
+	int32 ShotsInRow = 0;
+	float LastRecoilShot = -100.f;
+	float RecoilPhase = 0.f;
 public:
 
 	float CalculateDamageWithFalloff(float Distance, float BaseDamage) const;
@@ -303,6 +365,8 @@ private:
 	TArray<TObjectPtr<class USoundBase>> ShotSounds;
 	UPROPERTY(EditAnywhere, Category = "Weapon Properties|Sound")
 	float ShotVolume = 1.f;
+	UPROPERTY(EditAnywhere, Category = "Weapon Properties|Sound")
+	float ShotPitch = 1.f;
 	int32 LastShotSound = INDEX_NONE;
 	UPROPERTY(EditAnywhere)
 	TSubclassOf<class ABulletShell> BulletShellClass;
@@ -360,7 +424,8 @@ public:
 	FORCEINLINE float GetZoomInterpSpeed() { return ZoomInterpSpeed; }
 	FORCEINLINE bool IsEmpty() { return Ammo <= 0; }
 	FORCEINLINE bool IsFull() { return Ammo == MagCapacity; }
-	FORCEINLINE EWeaponType GetWeaponType() { return WeaponType; }
+	FORCEINLINE EWeaponType GetWeaponType() const { return WeaponType; }
+	FORCEINLINE EWeaponType GetWeaponTypeConst() const { return WeaponType; }
 	FORCEINLINE int32 GetAmmo() { return Ammo; }
 	FORCEINLINE int32 GetMagCapacity() { return MagCapacity; }
 	FORCEINLINE float GetDamage() { return Damage; }

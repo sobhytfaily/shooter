@@ -1,5 +1,6 @@
 #include "MultiplayerPanel.h"
 #include "Menu.h"
+#include "MultiplayerSessionsSubsystem.h"
 #include "ShooterUITheme.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -13,7 +14,9 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/Parse.h"
 #include "Styling/CoreStyle.h"
 
 namespace MPUI
@@ -23,11 +26,16 @@ namespace MPUI
 	static const FMode Modes[] = {
 		{ TEXT("FreeForAll"),     TEXT("FREE FOR ALL"),     TEXT("Every player for themselves") },
 		{ TEXT("Teams"),          TEXT("TEAM DEATHMATCH"),  TEXT("Green vs Grey, most kills wins") },
-		{ TEXT("CaptureTheFlag"), TEXT("CAPTURE THE FLAG"), TEXT("Steal the enemy flag, bring it home") },
+		// Switched off for now (2026-12-19). To bring it back: this line, the filter in ServerListPanel.cpp and IsModeOffered in BotMatchSubsystem.h
+		// { TEXT("CaptureTheFlag"), TEXT("CAPTURE THE FLAG"), TEXT("Steal the enemy flag, bring it home") },
+		{ TEXT("SearchAndDestroy"), TEXT("SEARCH AND DESTROY"), TEXT("Plant the bomb or stop it. One life a round, first person only") },
 	};
 	static constexpr int32 NumModes = UE_ARRAY_COUNT(Modes);
 
 	static const TCHAR* Section = TEXT("Shooter.Multiplayer");
+	// Same order as EBotDifficulty in the game module
+	static const TCHAR* BotSkills[] = { TEXT("RECRUIT"), TEXT("REGULAR"), TEXT("VETERAN"), TEXT("ELITE"), TEXT("MIXED") };
+	static constexpr int32 NumBotSkills = UE_ARRAY_COUNT(BotSkills);
 
 	int32 IndexOf(const FString& MatchType)
 	{
@@ -50,11 +58,37 @@ int32 UMultiplayerPanel::LoadPlayers()
 	return FMath::Clamp(Value, MinPlayers, MaxPlayers);
 }
 
+bool UMultiplayerPanel::LoadPrivate()
+{
+	bool bValue = false;
+	if (GConfig) GConfig->GetBool(MPUI::Section, TEXT("Private"), bValue, GGameUserSettingsIni);
+	return bValue;
+}
+
+int32 UMultiplayerPanel::LoadBotSkill()
+{
+	int32 Value = 1;
+	if (GConfig) GConfig->GetInt(MPUI::Section, TEXT("BotSkill"), Value, GGameUserSettingsIni);
+	return FMath::Clamp(Value, -1, MPUI::NumBotSkills - 1);
+}
+
+FString UMultiplayerPanel::GetModeName(const FString& MatchType)
+{
+	return MPUI::Modes[MPUI::IndexOf(MatchType)].Name;
+}
+
+FString UMultiplayerPanel::GetModeType(int32 Index)
+{
+	return MPUI::Modes[FMath::Clamp(Index, 0, MPUI::NumModes - 1)].MatchType;
+}
+
 void UMultiplayerPanel::Save() const
 {
 	if (!GConfig) return;
 	GConfig->SetString(MPUI::Section, TEXT("MatchType"), MPUI::Modes[ModeIndex].MatchType, GGameUserSettingsIni);
 	GConfig->SetInt(MPUI::Section, TEXT("Players"), Players, GGameUserSettingsIni);
+	GConfig->SetBool(MPUI::Section, TEXT("Private"), bPrivate, GGameUserSettingsIni);
+	GConfig->SetInt(MPUI::Section, TEXT("BotSkill"), BotSkill, GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
 
@@ -65,6 +99,12 @@ void UMultiplayerPanel::Init(UMenu* InMenu, const FSlateFontInfo& InFont)
 	bHasBaseFont = BaseFont.HasValidFont();
 	ModeIndex = MPUI::IndexOf(LoadMatchType());
 	Players = LoadPlayers();
+	bPrivate = LoadPrivate();
+	BotSkill = LoadBotSkill();
+	Code = UMultiplayerSessionsSubsystem::MakeCode();
+#if !UE_BUILD_SHIPPING
+	FParse::Value(FCommandLine::Get(), TEXT("-MatchCode="), Code);   // tests need to know it
+#endif
 }
 
 TSharedRef<SWidget> UMultiplayerPanel::RebuildWidget()
@@ -96,6 +136,31 @@ UButton* UMultiplayerPanel::MakeButton(const FString& Label, int32 Size, bool bP
 	return B;
 }
 
+// LABEL  <  VALUE  >  with a line of explanation under it
+void UMultiplayerPanel::AddPicker(UVerticalBox* Column, const FString& Label, TObjectPtr<UTextBlock>& Value, TObjectPtr<UButton>& Prev, TObjectPtr<UButton>& Next, TObjectPtr<UTextBlock>& Hint)
+{
+	using T = FShooterUITheme;
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+	Column->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 6.f, 0.f, 4.f));
+	USizeBox* LabelBox = WidgetTree->ConstructWidget<USizeBox>();
+	LabelBox->SetWidthOverride(220.f);
+	LabelBox->AddChild(MakeText(Label, 18, T::TextMuted));
+	Row->AddChildToHorizontalBox(LabelBox)->SetVerticalAlignment(VAlign_Center);
+	Prev = MakeButton(TEXT("<"), 18, false);
+	Row->AddChildToHorizontalBox(Prev)->SetVerticalAlignment(VAlign_Center);
+	USizeBox* ValueBox = WidgetTree->ConstructWidget<USizeBox>();
+	ValueBox->SetWidthOverride(300.f);
+	Value = MakeText(TEXT("-"), 22, T::Text);
+	Value->SetJustification(ETextJustify::Center);
+	ValueBox->AddChild(Value);
+	Row->AddChildToHorizontalBox(ValueBox)->SetVerticalAlignment(VAlign_Center);
+	Next = MakeButton(TEXT(">"), 18, false);
+	Row->AddChildToHorizontalBox(Next)->SetVerticalAlignment(VAlign_Center);
+	Hint = MakeText(TEXT(""), 14, T::TextMuted);
+	Hint->SetFont(FCoreStyle::GetDefaultFontStyle("Regular", 12));
+	Column->AddChildToVerticalBox(Hint)->SetPadding(FMargin(220.f, 0.f, 0.f, 10.f));
+}
+
 void UMultiplayerPanel::BuildTree()
 {
 	using T = FShooterUITheme;
@@ -111,11 +176,15 @@ void UMultiplayerPanel::BuildTree()
 	PanelBorder->SetPadding(FMargin(40.f, 30.f));
 	Backdrop->AddChild(PanelBorder);
 
+	// One width for every choice: the explanations differ in length
+	USizeBox* Frame = WidgetTree->ConstructWidget<USizeBox>();
+	Frame->SetWidthOverride(720.f);
+	PanelBorder->AddChild(Frame);
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-	PanelBorder->AddChild(Column);
+	Frame->AddChild(Column);
 
 	Column->AddChildToVerticalBox(MakeText(TEXT("ONLINE OPERATIONS"), 14, T::Accent));
-	Column->AddChildToVerticalBox(MakeText(TEXT("MULTIPLAYER"), 40, T::Text))->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
+	Column->AddChildToVerticalBox(MakeText(TEXT("CREATE MATCH"), 40, T::Text))->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
 
 	UBorder* Rule = WidgetTree->ConstructWidget<UBorder>();
 	Rule->SetBrushColor(T::Accent);
@@ -133,25 +202,7 @@ void UMultiplayerPanel::BuildTree()
 		Row->AddChildToHorizontalBox(LabelBox)->SetVerticalAlignment(VAlign_Center);
 	};
 
-	// MODE  <  FREE FOR ALL  >
-	{
-		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
-		Column->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 6.f));
-		MakeLabel(Row, TEXT("MODE"));
-		ModePrev = MakeButton(TEXT("<"), 18, false);
-		Row->AddChildToHorizontalBox(ModePrev)->SetVerticalAlignment(VAlign_Center);
-		USizeBox* ValueBox = WidgetTree->ConstructWidget<USizeBox>();
-		ValueBox->SetWidthOverride(300.f);
-		ModeValue = MakeText(TEXT("-"), 22, T::Text);
-		ModeValue->SetJustification(ETextJustify::Center);
-		ValueBox->AddChild(ModeValue);
-		UHorizontalBoxSlot* VS = Row->AddChildToHorizontalBox(ValueBox);
-		VS->SetVerticalAlignment(VAlign_Center);
-		ModeNext = MakeButton(TEXT(">"), 18, false);
-		Row->AddChildToHorizontalBox(ModeNext)->SetVerticalAlignment(VAlign_Center);
-	}
-	ModeHint = MakeText(TEXT(""), 14, T::TextMuted);
-	Column->AddChildToVerticalBox(ModeHint)->SetPadding(FMargin(220.f, 0.f, 0.f, 6.f));
+	AddPicker(Column, TEXT("MODE"), ModeValue, ModePrev, ModeNext, ModeHint);
 
 	// PLAYERS  [=====|-----]  8
 	{
@@ -179,18 +230,20 @@ void UMultiplayerPanel::BuildTree()
 		Row->AddChildToHorizontalBox(NumBox)->SetVerticalAlignment(VAlign_Center);
 	}
 
-	StatusText = MakeText(TEXT(""), 16, T::Accent);
-	Column->AddChildToVerticalBox(StatusText)->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
+	AddPicker(Column, TEXT("ACCESS"), AccessValue, AccessPrev, AccessNext, AccessHint);
+	AddPicker(Column, TEXT("FILL WITH BOTS"), BotsValue, BotsPrev, BotsNext, BotsHint);
 
-	// BACK ............ FIND MATCH  HOST >
+	StatusText = MakeText(TEXT(" "), 16, T::Accent);
+	Column->AddChildToVerticalBox(StatusText)->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
+
+	// BACK ............ HOST >
 	UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>();
-	Column->AddChildToVerticalBox(Buttons)->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
+	Column->AddChildToVerticalBox(Buttons)->SetPadding(FMargin(0.f, 12.f, 0.f, 0.f));
+
 	BackButton = MakeButton(TEXT("BACK"), 22, false);
 	Buttons->AddChildToHorizontalBox(BackButton);
 	UHorizontalBoxSlot* GapSlot = Buttons->AddChildToHorizontalBox(WidgetTree->ConstructWidget<USpacer>());
 	GapSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	FindButton = MakeButton(TEXT("FIND MATCH"), 22, false);
-	Buttons->AddChildToHorizontalBox(FindButton)->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
 	HostButton = MakeButton(TEXT("HOST  >"), 26, true);
 	Buttons->AddChildToHorizontalBox(HostButton);
 
@@ -204,7 +257,10 @@ void UMultiplayerPanel::BuildTree()
 	ModeNext->OnClicked.AddDynamic(this, &ThisClass::OnModeNext);
 	PlayersSlider->OnValueChanged.AddDynamic(this, &ThisClass::OnPlayersChanged);
 	HostButton->OnClicked.AddDynamic(this, &ThisClass::OnHost);
-	FindButton->OnClicked.AddDynamic(this, &ThisClass::OnFind);
+	AccessPrev->OnClicked.AddDynamic(this, &ThisClass::OnAccess);
+	AccessNext->OnClicked.AddDynamic(this, &ThisClass::OnAccess);
+	BotsPrev->OnClicked.AddDynamic(this, &ThisClass::OnBotsPrev);
+	BotsNext->OnClicked.AddDynamic(this, &ThisClass::OnBotsNext);
 	BackButton->OnClicked.AddDynamic(this, &ThisClass::OnBack);
 
 	Refresh();
@@ -214,8 +270,17 @@ void UMultiplayerPanel::Refresh()
 {
 	if (!ModeValue) return;
 	ModeValue->SetText(FText::FromString(MPUI::Modes[ModeIndex].Name));
+	// The longest name has to fit between the arrows as well
+	FSlateFontInfo ModeFont = BotsValue ? BotsValue->GetFont() : ModeValue->GetFont();
+	if (FCString::Strlen(MPUI::Modes[ModeIndex].Name) > 16) ModeFont.Size *= 0.86f;
+	ModeValue->SetFont(ModeFont);
 	ModeHint->SetText(FText::FromString(MPUI::Modes[ModeIndex].Hint));
 	PlayersValue->SetText(FText::AsNumber(Players));
+	AccessValue->SetText(FText::FromString(bPrivate ? FString::Printf(TEXT("PRIVATE  %s"), *Code) : FString(TEXT("PUBLIC"))));
+	AccessHint->SetText(FText::FromString(bPrivate ? TEXT("Only players with this code can join. Tab shows it in the match") : TEXT("Anyone can join from the server list")));
+	BotsValue->SetText(FText::FromString(BotSkill < 0 ? TEXT("OFF") : MPUI::BotSkills[BotSkill]));
+	const bool bMixed = BotSkill == MPUI::NumBotSkills - 1;
+	BotsHint->SetText(FText::FromString(BotSkill < 0 ? TEXT("Only real players") : bMixed ? TEXT("Bots of every level. Each player who joins replaces one") : TEXT("Bots take the empty places. Each player who joins replaces one")));
 }
 
 void UMultiplayerPanel::OnModePrev() { ModeIndex = (ModeIndex + MPUI::NumModes - 1) % MPUI::NumModes; Save(); Refresh(); }
@@ -235,7 +300,7 @@ void UMultiplayerPanel::OnPlayersChanged(float Value)
 void UMultiplayerPanel::SetBusy(bool bBusy, const FString& Status)
 {
 	if (StatusText) StatusText->SetText(FText::FromString(Status));
-	for (UButton* B : { HostButton.Get(), FindButton.Get(), ModePrev.Get(), ModeNext.Get() })
+	for (UButton* B : { HostButton.Get(), ModePrev.Get(), ModeNext.Get(), AccessPrev.Get(), AccessNext.Get(), BotsPrev.Get(), BotsNext.Get() })
 	{
 		if (B) B->SetIsEnabled(!bBusy);
 	}
@@ -248,25 +313,31 @@ void UMultiplayerPanel::OnHost()
 	if (UMenu* M = Menu.Get())
 	{
 		SetBusy(true, TEXT("CREATING LOBBY..."));
-		M->HostFromPanel(MPUI::Modes[ModeIndex].MatchType, Players);
+		M->HostFromPanel(MPUI::Modes[ModeIndex].MatchType, Players, bPrivate ? Code : FString());
 	}
 }
 
-void UMultiplayerPanel::OnFind()
+void UMultiplayerPanel::OnAccess()
 {
+	bPrivate = !bPrivate;
 	Save();
-	if (UMenu* M = Menu.Get())
-	{
-		SetBusy(true, FString::Printf(TEXT("SEARCHING FOR %s MATCHES..."), MPUI::Modes[ModeIndex].Name));
-		M->FindFromPanel(MPUI::Modes[ModeIndex].MatchType);
-	}
+	Refresh();
+}
+
+void UMultiplayerPanel::StepBots(int32 Step)
+{
+	// -1 (off), then the skills
+	const int32 Count = MPUI::NumBotSkills + 1;
+	BotSkill = (BotSkill + 1 + Step + Count) % Count - 1;
+	Save();
+	Refresh();
 }
 
 void UMultiplayerPanel::OnBack()
 {
 	if (UMenu* M = Menu.Get())
 	{
-		M->OnMultiplayerPanelClosed();
+		M->OnCreatePageClosed();
 	}
 	RemoveFromParent();
 }
@@ -274,7 +345,7 @@ void UMultiplayerPanel::OnBack()
 void UMultiplayerPanel::Open(APlayerController* PC)
 {
 	SetIsFocusable(true);
-	AddToViewport(50);
+	AddToViewport(51);   // over the server list
 	if (PC)
 	{
 		FInputModeUIOnly Mode;

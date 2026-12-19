@@ -48,6 +48,9 @@ private:
 	FVector2D OffsetGoal = FVector2D::ZeroVector;
 	float NextOffsetTime = 0.f;
 	float HandledDamageTime = -1000.f;
+	/** Part of the body that can be hit from here, relative to the target */
+	FVector SpotOffset = FVector(0.f, 0.f, 40.f);
+	float NextSpotTime = 0.f;
 	FVector AimPoint = FVector::ZeroVector;
 
 	void AcquireTarget(AActor* NewTarget, float Now);

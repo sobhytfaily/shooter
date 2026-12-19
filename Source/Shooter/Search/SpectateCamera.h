@@ -1,0 +1,52 @@
+// Out for the round: the view moves on to a living teammate, through a camera on the right side of the helmet. Fire and aim go through the team.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Camera/CameraActor.h"
+#include "SpectateCamera.generated.h"
+
+/** Lives only on the machine of the player it belongs to */
+UCLASS()
+class SHOOTER_API ASpectateCamera : public ACameraActor
+{
+	GENERATED_BODY()
+public:
+	ASpectateCamera();
+	static void Begin(class AShooterPlayerController* Player);
+	/** A round is running and a teammate is alive in it */
+	static bool AnybodyToWatch(const AShooterPlayerController* Player);
+	virtual void Tick(float DeltaTime) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+	/** Who is being watched. Null: the body, or nobody is left */
+	class AShooterCharacter* GetWatched() const { return Watched.Get(); }
+	/** Right after the death the view is still the soldier's own */
+	bool IsWithBody() const { return Age < BodySeconds; }
+	float GetAge() const { return Age; }
+
+	static constexpr float BodySeconds = 1.9f;
+
+private:
+	void Step(int32 Way);
+	bool CanWatch(const AShooterCharacter* Who) const;
+
+	UPROPERTY()
+	TObjectPtr<AShooterPlayerController> Player;
+	TWeakObjectPtr<AShooterCharacter> Watched;
+	float Age = 0.f;
+	FVector Pivot = FVector::ZeroVector;
+	FRotator Look = FRotator::ZeroRotator;
+	FQuat Pose = FQuat::Identity;
+	float Glitch = 0.f;
+	/** Where the camera sits from the middle of the head: forward, right, up */
+	UPROPERTY()
+	FVector Mount = FVector(4.f, 24.f, 10.f);
+	UPROPERTY()
+	float LensFov = 104.f;
+	UPROPERTY()
+	float Tilt = -8.f;
+	UPROPERTY()
+	float ShakeShare = 0.4f;
+	float LostFor = 0.f;
+};

@@ -20,6 +20,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static bool ResampleBlendSpace(UBlendSpace* BlendSpace);
 
+	/** Looks straight down on the loaded map from TopZ: height (float) and hit mesh (int32 index) for every cell, rows along -X (north up), columns along +Y. Returns the mesh names. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static TArray<FString> SampleTopDown(FVector2D Center, float Size, int32 Cells, float TopZ, float BottomZ, const FString& File);
+
 	/** Every asset-player node in the anim blueprint (all graphs / state machines): "Graph | Node | /Path/To/Asset" */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static TArray<FString> ListAnimBlueprintAssets(UAnimBlueprint* AnimBlueprint);
@@ -52,9 +56,32 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static TArray<FString> MeshPiecesInBox(class USkeletalMesh* Mesh, FBox Region, bool bDelete);
 
+	/**
+	 * Replaces the geometry of a weapon mesh with static meshes, each one moving with a bone of its skeleton (body, magazine, bolt...).
+	 * Fit moves and scales the parts into place; all get the one material. Use on a duplicate. Returns triangles, -1 on failure.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 BuildWeaponMesh(class USkeletalMesh* Mesh, const TArray<class UStaticMesh*>& Parts, const TArray<FName>& Bones, FTransform Fit, class UMaterialInterface* Material);
+
+	/** Adds or moves a socket on this mesh only (a skeleton socket of the same name is overridden by it). */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static bool SetMeshSocket(class USkeletalMesh* Mesh, FName Socket, FName Bone, FVector Location, FRotator Rotation);
+
+	/** Makes the lights of a Cascade effect reach less far (ours only: duplicate a marketplace one first). */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 ScaleEffectLights(class UParticleSystem* Effect, float Radius, float Brightness);
+
+	/** Opens a tube along Y: polygons that lie fully within Radius of the line X,Z between YMin and YMax. bDelete removes them. Use on a duplicate. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static TArray<FString> MeshPolygonsInTube(class USkeletalMesh* Mesh, float X, float Z, float Radius, float YMin, float YMax, bool bDelete);
+
 	/** Tips a bone forward (the way the character faces) by this many degrees in every frame, on top of its animation. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static bool LeanBoneForward(UAnimSequence* Sequence, FName Bone, float Degrees);
+
+	/** For a clip that ends one frame short of its start: adds that closing frame, a copy of the first. bEaseLast also halves the step before it. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 AddClosingFrame(UAnimSequence* Sequence, bool bEaseLast);
 
 	/** Makes a clip loop without a hitch: its last Frames ease into the first one. SmoothBones (with their children) also lose frame-to-frame shake. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
@@ -63,6 +90,14 @@ public:
 	/** Lists the FABRIK nodes of an anim blueprint; with bCopyTargetRotation the tip bone also takes the target's rotation. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static TArray<FString> SetFabrikRotation(UAnimBlueprint* AnimBlueprint, bool bCopyTargetRotation);
+
+	/** Every state machine transition: "machine: from -> to | automatic | blend time | rule". */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static TArray<FString> ListAnimTransitions(UAnimBlueprint* AnimBlueprint);
+
+	/** Lets this transition fire by itself when its clip is about to end, instead of by its rule. Returns how many were changed. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 SetTransitionAutomatic(UAnimBlueprint* AnimBlueprint, const FString& Machine, const FString& From, const FString& To, float TriggerTime, float BlendTime);
 
 	/** The root bone's reference-pose rotation of the sequence's skeleton. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")

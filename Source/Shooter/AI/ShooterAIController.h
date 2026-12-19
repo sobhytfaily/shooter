@@ -64,6 +64,11 @@ public:
 	// Applies the difficulty preset: aim model, turn rate, perception ranges (T-0022)
 	void SetBotDifficulty(EBotDifficulty NewDifficulty);
 	class UBotAimComponent* GetBotAim() const { return BotAim; }
+	/** A flashbang went off in sight: sees nobody for a while */
+	void Dazzle(float Power);
+	bool IsDazzled() const { return GetWorld() && GetWorld()->GetTimeSeconds() < DazzledUntil; }
+	float DazzledUntil = 0.f;
+	bool bCarriesFlash = false;
 	UFUNCTION(BlueprintPure, Category = "Bot")
 	EBotDifficulty GetBotDifficulty() const { return Difficulty; }
 

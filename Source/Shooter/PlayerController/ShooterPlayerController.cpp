@@ -1,7 +1,8 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "ShooterPlayerController.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "ShooterPlayerController.h"
 #include "Shooter/Announcement.h"
 #include "Shooter/HUD/CharacterOverlay.h"
@@ -18,7 +19,12 @@
 #include "Shooter/GameState/ShooterGameState.h"
 #include "Components/Image.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
-#include "Shooter/HUD/ScoreboardWidget.h"
+#include "Shooter/HUD/MatchBoardWidget.h"
+#include "Shooter/HUD/MatchIntro.h"
+#include "Shooter/HUD/TeamSelectWidget.h"
+#include "Shooter/TeamsGameMode.h"
+#include "Shooter/Search/SpectateCamera.h"
+#include "Components/TextBlock.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Misc/ConfigCacheIni.h"
 #include "MultiplayerSessionsSubsystem.h"
@@ -53,11 +59,26 @@ void AShooterPlayerController::BeginPlay()
 		}
 	}
 
+	if (IsLocalController() && GetNetMode() == NM_Client && PlayerCameraManager)
+	{
+		bOnBlack = true;
+		PlayerCameraManager->SetManualCameraFade(1.f, FLinearColor::Black, false);
+		GetWorldTimerManager().SetTimer(BlackTimer, this, &AShooterPlayerController::FadeFromBlack, 4.f, false);   // whatever happens
+	}
+
 	if (HasAuthority())
 	{
 		// Server measures each connection's ping itself (the client's report can't be trusted)
 		GetWorldTimerManager().SetTimer(ServerPingTimerHandle, this, &AShooterPlayerController::ServerCheckHighPing, CheckPingFrequency, true);
 	}
+}
+
+void AShooterPlayerController::FadeFromBlack()
+{
+	if (!bOnBlack) return;
+	bOnBlack = false;
+	GetWorldTimerManager().ClearTimer(BlackTimer);
+	if (PlayerCameraManager) PlayerCameraManager->StartCameraFade(1.f, 0.f, 0.4f, FLinearColor::Black, false, false);
 }
 
 void AShooterPlayerController::Tick(float DeltaTime)
@@ -188,24 +209,15 @@ void AShooterPlayerController::HandleCooldown()
 		AShooterGameState* ShooterGameState = Cast<AShooterGameState>(UGameplayStatics::GetGameState(this));
 		if (ShooterGameState)
 		{
-			FString AnnouncementText = Announcement::NewMatchStartsIn;
-			FString InfoTextString;
-
 			// Decide team vs FFA from the game mode: bShowTeamScores isn't set for players who joined mid-match.
 			AShooterGameMode* AuthGameMode = GetWorld() ? GetWorld()->GetAuthGameMode<AShooterGameMode>() : nullptr;
 			const bool bTeamMatch = AuthGameMode ? AuthGameMode->bTeamMatch : bShowTeamScores;
-			if (bTeamMatch)
-			{
-				InfoTextString = GetTeamsInfoText(ShooterGameState);
-			}
-			else
-			{
-				TArray<AShooterPlayerState*> TopPlayers = ShooterGameState->TopScoringPlayers;
-				InfoTextString = GetInfoText(TopPlayers);
-			}
+			bShowTeamScores = bTeamMatch;
+			FString Winner;
+			const uint8 Outcome = GetResult(ShooterGameState, bTeamMatch, Winner);
 
 			// OnMatchStateSet calls HandleCooldown on every PC, so only send to this one
-			ClientShowCooldownAnnouncement(AnnouncementText, InfoTextString);
+			ClientShowResult(Outcome, Winner);
 		}
 	}
 
@@ -218,81 +230,45 @@ void AShooterPlayerController::HandleCooldown()
 	}
 }
 
-FString AShooterPlayerController::GetInfoText(const TArray<class AShooterPlayerState*>& Players)
+uint8 AShooterPlayerController::GetResult(const AShooterGameState* State, bool bTeams, FString& OutWinner) const
 {
-	AShooterPlayerState* CurrentPlayerState = GetPlayerState<AShooterPlayerState>();
-	if (CurrentPlayerState == nullptr) return FString();
-	// Skip stale entries (a top player who disconnected without using the leave menu).
-	TArray<AShooterPlayerState*> ValidPlayers;
-	for (AShooterPlayerState* TopPlayer : Players)
+	const AShooterPlayerState* Mine = GetPlayerState<AShooterPlayerState>();
+	if (bTeams)
 	{
-		if (IsValid(TopPlayer)) ValidPlayers.Add(TopPlayer);
-	}
-	FString InfoTextString;
-	if (ValidPlayers.Num() == 0)
-	{
-		InfoTextString = Announcement::ThereIsNoWinner;
-	}
-	else if (ValidPlayers.Num() == 1 && ValidPlayers[0] == CurrentPlayerState)
-	{
-		InfoTextString = Announcement::YouAreTheWinner;
-	}
-	else if (ValidPlayers.Num() == 1)
-	{
-		InfoTextString = FString::Printf(TEXT("Winner: \n%s"), *ValidPlayers[0]->GetPlayerName());
-	}
-	else
-	{
-		InfoTextString = Announcement::PlayersTiedForTheWin;
-		InfoTextString.Append(FString("\n"));
-		for (AShooterPlayerState* TiedPlayer : ValidPlayers)
+		const int32 Green = FMath::RoundToInt(State->GreenTeamScore), Grey = FMath::RoundToInt(State->GreyTeamScore);
+		if (Green == Grey)
 		{
-			InfoTextString.Append(FString::Printf(TEXT("%s\n"), *TiedPlayer->GetPlayerName()));
+			OutWinner = FString::Printf(TEXT("Both teams  %d - %d"), Green, Grey);
+			return (uint8)EMatchOutcome::Draw;
 		}
+		const ETeam Best = Green > Grey ? ETeam::ET_GreenTeam : ETeam::ET_GreyTeam;
+		OutWinner = FString::Printf(TEXT("%s team wins  %d - %d"), Green > Grey ? TEXT("Green") : TEXT("Grey"), FMath::Max(Green, Grey), FMath::Min(Green, Grey));
+		return (uint8)(Mine && Mine->GetTeam() == Best ? EMatchOutcome::Won : EMatchOutcome::Lost);
 	}
-	return InfoTextString;
+	// A top player can have left without the leave menu
+	TArray<const AShooterPlayerState*> Top;
+	for (const AShooterPlayerState* Each : State->TopScoringPlayers) if (IsValid(Each)) Top.Add(Each);
+	if (Top.Num() == 0)
+	{
+		OutWinner = TEXT("Nobody scored");
+		return (uint8)EMatchOutcome::Draw;
+	}
+	const int32 Kills = FMath::RoundToInt(Top[0]->GetScore());
+	if (Top.Num() == 1)
+	{
+		const bool bMe = Top[0] == Mine;
+		OutWinner = FString::Printf(TEXT("%s with %d %s"), bMe ? TEXT("You win") : *(Top[0]->GetPlayerName() + TEXT(" wins")), Kills, Kills == 1 ? TEXT("kill") : TEXT("kills"));
+		return (uint8)(bMe ? EMatchOutcome::Won : EMatchOutcome::Lost);
+	}
+	OutWinner = Top[0]->GetPlayerName();
+	for (int32 i = 1; i < FMath::Min(Top.Num(), 4); ++i) OutWinner += TEXT(", ") + Top[i]->GetPlayerName();
+	OutWinner += FString::Printf(TEXT(" tied with %d"), Kills);
+	return (uint8)(Top.Contains(Mine) ? EMatchOutcome::Draw : EMatchOutcome::Lost);
 }
 
-FString AShooterPlayerController::GetTeamsInfoText(AShooterGameState* ShooterGameState)
+void AShooterPlayerController::BroadcastElim(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause)
 {
-	if (ShooterGameState == nullptr) return FString();
-	FString InfoTextString;
-
-	const int32 GreenTeamScore = ShooterGameState->GreenTeamScore;
-	const int32 GreyTeamScore = ShooterGameState->GreyTeamScore;
-
-	if (GreenTeamScore == 0 && GreyTeamScore == 0)
-	{
-		InfoTextString = Announcement::ThereIsNoWinner;
-	}
-	else if (GreenTeamScore == GreyTeamScore)
-	{
-		InfoTextString = FString::Printf(TEXT("%s\n"), *Announcement::TeamsTiedForTheWin);
-		InfoTextString.Append(Announcement::GreenTeam);
-		InfoTextString.Append(TEXT("\n"));
-		InfoTextString.Append(Announcement::GreyTeam);
-		InfoTextString.Append(TEXT("\n"));
-	}
-	else if (GreenTeamScore > GreyTeamScore)
-	{
-		InfoTextString = Announcement::GreenTeamWins;
-		InfoTextString.Append(TEXT("\n"));
-		InfoTextString.Append(FString::Printf(TEXT("%s: %d\n"), *Announcement::GreenTeam, GreenTeamScore));
-		InfoTextString.Append(FString::Printf(TEXT("%s: %d\n"), *Announcement::GreyTeam, GreyTeamScore));
-	}
-	else if (GreenTeamScore < GreyTeamScore)
-	{
-		InfoTextString = Announcement::GreyTeamWins;
-		InfoTextString.Append(TEXT("\n"));
-		InfoTextString.Append(FString::Printf(TEXT("%s: %d\n"), *Announcement::GreyTeam, GreyTeamScore));
-		InfoTextString.Append(FString::Printf(TEXT("%s: %d\n"), *Announcement::GreenTeam, GreenTeamScore));
-	}
-	return InfoTextString; 
-}
-
-void AShooterPlayerController::BroadcastElim(AShooterPlayerState* Attacker, AShooterPlayerState* Victim)
-{
-	ClientElimAnnoucement(Attacker, Victim);
+	ClientElimAnnoucement(Attacker, Victim, bHeadShot, Cause);
 }
 void AShooterPlayerController::SetHudDamageIndicator(float Angle)
 {
@@ -306,16 +282,36 @@ void AShooterPlayerController::SetHudDamageIndicator(float Angle)
 		ShooterHUD->CharaterOverlay->DamageIndicator->SetRenderTransformAngle(Angle);
 	}
 }
-void AShooterPlayerController::ClientElimAnnoucement_Implementation(AShooterPlayerState* Attacker, AShooterPlayerState* Victim)
+void AShooterPlayerController::ClientElimAnnoucement_Implementation(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause)
 {
 	APlayerState* Self = GetPlayerState<APlayerState>();
+	if (Victim && Victim == Self)
+	{
+		LastKiller = Attacker && Attacker != Self ? Attacker->GetPlayerName() : FString();
+		bLastHeadShot = bHeadShot;
+	}
 	if (Attacker && Victim && Self)
 	{
 		ShooterHUD = ShooterHUD == nullptr ? ShooterHUD = Cast<AShooterHud>(GetHUD()) : ShooterHUD;
 		if (ShooterHUD)
 		{
+			ShooterHUD->NextElimHeadShot = bHeadShot;
+			ShooterHUD->NextElimCause = Cause;
+			const AShooterPlayerState* Mine = Cast<AShooterPlayerState>(Self);
+			auto SideOf = [&](const AShooterPlayerState* Who)
+			{
+				if (!IsTeamMatch() || Mine == nullptr || Mine->GetTeam() == ETeam::ET_NoTeam) return EFeedSide::None;
+				return Who->GetTeam() == Mine->GetTeam() ? EFeedSide::Friend : EFeedSide::Enemy;
+			};
+			ShooterHUD->NextKillerSide = SideOf(Attacker);
+			ShooterHUD->NextVictimSide = SideOf(Victim);
 			if (Attacker == Self && Victim != Self)
 			{
+				if (bHeadShot)
+				{
+					if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Headshot_Kill"));
+				}
+				ShooterHUD->SetLastKill(Victim->GetPlayerName(), bHeadShot);
 				ShooterHUD->AddElimAnnouncement("You", Victim->GetPlayerName(), true);
 				return;
 			}
@@ -364,33 +360,29 @@ void AShooterPlayerController::ClientFeedMessage_Implementation(const FString& M
 	}
 }
 
-void AShooterPlayerController::ClientShowCooldownAnnouncement_Implementation(const FString& AnnouncementText, const FString& InfoText)
+void AShooterPlayerController::ClientShowResult_Implementation(uint8 Outcome, const FString& Winner)
 {
 	ShooterHUD = ShooterHUD == nullptr ? Cast<AShooterHud>(GetHUD()) : ShooterHUD;
 	if (ShooterHUD == nullptr) return;
-
-	// Remove character overlay
-	if (ShooterHUD->CharaterOverlay)
+	UMatchBoardWidget* Screen = GetBoard();
+	if (Screen == nullptr) return;
+	const bool bAgain = Screen->IsResult();
+	if (!bAgain)
 	{
-		ShooterHUD->CharaterOverlay->RemoveFromParent();
+		Screen->ShowResult((EMatchOutcome)Outcome, Winner);
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface((EMatchOutcome)Outcome == EMatchOutcome::Won ? TEXT("SW_Match_Win") : TEXT("SW_Match_Lose"));
 	}
+	if (ShooterHUD->CharaterOverlay) ShooterHUD->CharaterOverlay->RemoveFromParent();
+	if (ShooterHUD->AnnouncementWidget) ShooterHUD->AnnouncementWidget->SetVisibility(ESlateVisibility::Hidden);
+	if (!Screen->IsInViewport()) Screen->AddToViewport(10);
+}
 
-	// Lazily create the announcement widget if it wasn't created during warmup.
-	// This is the common case on clients that joined after WaitingToStart ended.
-	if (ShooterHUD->AnnouncementWidget == nullptr)
-	{
-		ShooterHUD->AddAnnouncement();
-	}
-
-	// Show announcement widget with match results
-	if (ShooterHUD->AnnouncementWidget &&
-		ShooterHUD->AnnouncementWidget->AnnouncementText &&
-		ShooterHUD->AnnouncementWidget->infoText)
-	{
-		ShooterHUD->AnnouncementWidget->SetVisibility(ESlateVisibility::Visible);
-		ShooterHUD->AnnouncementWidget->AnnouncementText->SetText(FText::FromString(AnnouncementText));
-		ShooterHUD->AnnouncementWidget->infoText->SetText(FText::FromString(InfoText));
-	}
+UMatchBoardWidget* AShooterPlayerController::GetBoard()
+{
+	if (Board == nullptr) Board = CreateWidget<UMatchBoardWidget>(this, UMatchBoardWidget::StaticClass());
+	ShooterHUD = ShooterHUD == nullptr ? Cast<AShooterHud>(GetHUD()) : ShooterHUD;
+	if (Board && ShooterHUD && ShooterHUD->CharaterOverlay && ShooterHUD->CharaterOverlay->WeaponAmmoAmount) Board->SetBaseFont(ShooterHUD->CharaterOverlay->WeaponAmmoAmount->GetFont());
+	return Board;
 }
 
 void AShooterPlayerController::OnPossess(APawn* InPawn)
@@ -443,25 +435,15 @@ void AShooterPlayerController::SetupInputComponent()
 
 void AShooterPlayerController::ShowScoreboard()
 {
-	if (ScoreboardClass == nullptr) return;
-
-	if (ScoreboardWidget == nullptr)
-	{
-		ScoreboardWidget = CreateWidget<UScoreboardWidget>(this, ScoreboardClass);
-	}
-	if (ScoreboardWidget)
-	{
-		ScoreboardWidget->RefreshScoreboard();
-		ScoreboardWidget->AddToViewport(10); // zorder above the game HUD
-	}
+	UMatchBoardWidget* Screen = GetBoard();
+	if (Screen == nullptr || Screen->IsResult() || Screen->IsInViewport()) return;
+	Screen->Open();
+	Screen->AddToViewport(10);   // above the game HUD
 }
 
 void AShooterPlayerController::HideScoreboard()
 {
-	if (ScoreboardWidget && ScoreboardWidget->IsInViewport())
-	{
-		ScoreboardWidget->RemoveFromParent();
-	}
+	if (Board && !Board->IsResult()) Board->RemoveFromParent();
 }
 
 //void AShooterPlayerController::SetHudHealth(float Health, float MaxHealth)
@@ -735,6 +717,10 @@ void AShooterPlayerController::SetHudTime()
 	if (MatchState == MatchState::WaitingToStart) TimeLeft = WarmUpTime - GetServerTime() + LevelStartingTime;
 	else if (MatchState == MatchState::InProgress) TimeLeft = WarmUpTime + MatchTime - GetServerTime() + LevelStartingTime;
 	else if (MatchState == MatchState::Cooldown) TimeLeft = CooldownTime + WarmUpTime + MatchTime - GetServerTime() + LevelStartingTime;
+	const AShooterGameState* Rounds = GetWorld()->GetGameState<AShooterGameState>();
+	const bool bRounds = Rounds && Rounds->IsSearch();   // the rounds have a clock of their own
+	if (bRounds && MatchState != MatchState::WaitingToStart) TimeLeft = FMath::Max(0.f, Rounds->Search.PhaseEnd - GetServerTime());
+	PhaseTimeLeft = TimeLeft;
 	uint32 SecondsLeft = FMath::CeilToInt(TimeLeft);
 	if (HasAuthority())
 	{
@@ -747,9 +733,10 @@ void AShooterPlayerController::SetHudTime()
 			}
 		}
 		ShooterGameMode = ShooterGameMode == nullptr ? Cast<AShooterGameMode>(UGameplayStatics::GetGameMode(this)) : ShooterGameMode;
-		if (ShooterGameMode)
+		if (ShooterGameMode && !(bRounds && MatchState != MatchState::WaitingToStart))
 		{
-			SecondsLeft = FMath::CeilToInt(ShooterGameMode->GetCountdownTime()); // already relative to LevelStartingTime
+			PhaseTimeLeft = ShooterGameMode->GetCountdownTime(); // already relative to LevelStartingTime
+			SecondsLeft = FMath::CeilToInt(PhaseTimeLeft);
 		}
 	}
 	if (CountDownInt != SecondsLeft)
@@ -844,6 +831,11 @@ void AShooterPlayerController::HandleMatchHasStarted(bool bTeamMatch)
 		{
 			ShooterHUD->AddCaracterOverlay();
 		}
+		if (Board)
+		{
+			Board->RemoveFromParent();
+			Board = nullptr;
+		}
 		if (ShooterHUD->AnnouncementWidget)
 		{
 			ShooterHUD->AnnouncementWidget->SetVisibility(ESlateVisibility::Hidden);
@@ -859,6 +851,95 @@ void AShooterPlayerController::HandleMatchHasStarted(bool bTeamMatch)
 			HideTeamScores();
 		}
 	}
+}
+
+AShooterCharacter* AShooterPlayerController::GetWatched() const { return IsValid(Spectator) ? Spectator->GetWatched() : nullptr; }
+
+void AShooterPlayerController::OnSearchChanged(const FSearchRound& Old, const FSearchRound& New)
+{
+	if (Old.Phase == New.Phase && Old.Round == New.Round) return;
+	SearchPhaseSince = FPlatformTime::Seconds();
+	const AShooterPlayerState* Mine = GetPlayerState<AShooterPlayerState>();
+	const bool bMine = Mine && Mine->GetTeam() == New.Winner;
+	UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+	switch (New.Phase)
+	{
+	case ESearchPhase::Prepare:
+		if (New.Round > 1 && PlayerCameraManager) PlayerCameraManager->StartCameraFade(1.f, 0.f, 0.8f, FLinearColor::Black, false, false);
+		break;
+	case ESearchPhase::Live: if (Audio) Audio->PlayInterface(TEXT("SW_Round_Go")); break;
+	case ESearchPhase::Planted: if (Audio) Audio->PlayInterface(TEXT("SW_Bomb_Planted")); break;
+	case ESearchPhase::RoundOver:
+		if (Audio && New.How == ERoundEnd::Defused) Audio->PlayInterface(TEXT("SW_Bomb_Defused"));
+		if (Audio) Audio->PlayInterface(bMine ? TEXT("SW_Round_Won") : TEXT("SW_Round_Lost"), New.How == ERoundEnd::Defused ? 0.6f : 0.9f);
+		break;
+	default: break;
+	}
+}
+
+void AShooterPlayerController::FeelBlast(const FVector& At)
+{
+	const float Away = PlayerCameraManager ? FVector::Dist(PlayerCameraManager->GetCameraLocation(), At) : 0.f;
+	BlastShake = FMath::Clamp(1.2f - Away / 9000.f, 0.12f, 1.f);
+}
+
+void AShooterPlayerController::Dazzle(float Power)
+{
+	if (Power < 0.05f || Power < DazzleNow * 0.8f) return;
+	DazzlePower = Power;
+	DazzleAt = GetWorld()->GetTimeSeconds();
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Flash_Ring"), 0.25f + 0.6f * Power);
+}
+
+void AShooterPlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+	if (DazzlePower > 0.f)
+	{
+		// White for a while, then the world comes back
+		const float T = GetWorld()->GetTimeSeconds() - DazzleAt, Hold = 2.1f * FMath::Square(DazzlePower), Back = 0.7f + 2.3f * DazzlePower;
+		const float Left = 1.f - FMath::Clamp((T - Hold) / Back, 0.f, 1.f);
+		const AShooterCharacter* Mine = Cast<AShooterCharacter>(GetPawn());
+		const bool bOver = Left <= 0.f || ((Mine == nullptr || Mine->IsElimed()) && GetWatched() == nullptr);
+		DazzleNow = bOver ? 0.f : FMath::Pow(Left, 1.5f) * FMath::Min(1.f, 0.35f + DazzlePower);
+		if (PlayerCameraManager)
+		{
+			if (bOver) PlayerCameraManager->StopCameraFade();
+			else PlayerCameraManager->SetManualCameraFade(DazzleNow, FLinearColor(0.95f, 0.95f, 0.92f), false);
+		}
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->SetDeaf(DazzleNow);
+		if (bOver) DazzlePower = 0.f;
+	}
+	if (SideChoice)
+	{
+		if (!SideChoice->Update()) { SideChoice = nullptr; bSideChoiceDone = true; }
+	}
+	else if (!bSideChoiceDone && IsValid(Intro) && !Intro->IsRespawn() && (MatchState == MatchState::WaitingToStart || (MatchState == MatchState::InProgress && GetPawn() == nullptr))) SideChoice = UTeamSelectWidget::Begin(this);
+	// No soldier while a round is running (joined late): somebody to watch, whatever the opening does
+	if (GetPawn() == nullptr && !IsValid(Intro) && !IsValid(Spectator) && GetWorld()->GetTimeSeconds() > 2.f && ASpectateCamera::AnybodyToWatch(this)) ASpectateCamera::Begin(this);
+	// The ground keeps trembling for a moment after the bomb
+	if (BlastShake > 0.f && PlayerCameraManager)
+	{
+		BlastShake = FMath::Max(0.f, BlastShake - DeltaTime * 0.75f);
+		const float T = GetWorld()->GetTimeSeconds(), S = FMath::Square(BlastShake);
+		AddPitchInput(FMath::Sin(T * 47.f) * S * 0.35f);
+		AddYawInput(FMath::Sin(T * 39.f + 1.f) * S * 0.3f);
+	}
+}
+
+void AShooterPlayerController::ServerPickSide_Implementation(ETeam Side)
+{
+	if (ATeamsGameMode* Mode = GetWorld()->GetAuthGameMode<ATeamsGameMode>()) Mode->PickSide(GetPlayerState<AShooterPlayerState>(), Side);
+}
+
+void AShooterPlayerController::ClientWarmUpChanged_Implementation(float WarmUp) { WarmUpTime = WarmUp; }
+
+void AShooterPlayerController::AutoManageActiveCameraTarget(AActor* SuggestedTarget)
+{
+	// The opening hands over the view itself
+	if (IsValid(Intro) && !Intro->IsWithBody()) SetViewTarget(Intro);
+	else if (IsValid(Spectator) && !Spectator->IsWithBody()) SetViewTarget(Spectator);
+	else Super::AutoManageActiveCameraTarget(SuggestedTarget);
 }
 
 void AShooterPlayerController::HighPingWarning()
@@ -901,10 +982,9 @@ void AShooterPlayerController::ClientJoinMidGame_Implementation(FName StateOfMat
 	CooldownTime = Cooldown;
 	OnMatchStateSet(MatchState);
 	ShooterHUD = ShooterHUD == nullptr ? Cast<AShooterHud>(GetHUD()) : ShooterHUD;
-	if (ShooterHUD && MatchState == MatchState::WaitingToStart)
-	{
-		ShooterHUD->AddAnnouncement();
-	}
+	// The level from above until the match starts; whoever joins later dives straight in
+	if (Intro == nullptr && GetWorld() && MatchState != MatchState::Cooldown) Intro = AMatchIntroCamera::Begin(this);
+	FadeFromBlack();
 }
 
 void AShooterPlayerController::ServerCheckMatchState_Implementation()

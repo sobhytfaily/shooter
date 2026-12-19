@@ -10,14 +10,32 @@
 #include "Shooter/CombatState.h"
 #include "Shooter/Team.h"
 #include "Shooter/Weapon/WeaponTypes.h"
+#include "Shooter/Input/AimAssist.h"
+#include "Perception/AISightTargetInterface.h"
+#include "Shooter/ShooterComponent/Ladder.h"
 #include "ShooterCharacter.generated.h"
 
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnLeftGame);
 
 
+/** One member of a team: body, what is on the head, first-person sleeves and the clothes' material */
+USTRUCT(BlueprintType)
+struct FTeamLook
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
+	TObjectPtr<class USkeletalMesh> Body;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
+	TObjectPtr<class UStaticMesh> Headwear;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
+	TObjectPtr<class USkeletalMesh> Arms;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
+	TObjectPtr<class UMaterialInterface> Clothes;
+};
+
 UCLASS()
-class SHOOTER_API AShooterCharacter : public ACharacter, public	IInteractWithCrosshairInterface
+class SHOOTER_API AShooterCharacter : public ACharacter, public	IInteractWithCrosshairInterface, public IAISightTargetInterface
 {
 	GENERATED_BODY()
 
@@ -28,6 +46,14 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void PostInitializeComponents() override;
 	virtual void Landed(const FHitResult& Hit) override;
+	virtual void OnRep_PlayerState() override;
+	virtual void OnRep_Controller() override;
+	/** Also before the player state has arrived, when the base class still says no */
+	virtual bool IsPlayerControlled() const override;
+	/** Bots see any part of the body, not only its middle: indoors that is nearly always behind a window sill, a table or a door frame */
+	virtual UAISense_Sight::EVisibilityResult CanBeSeenFrom(const FCanBeSeenFromContext& Context, FVector& OutSeenLocation, int32& OutNumberOfLoSChecksPerformed, int32& OutNumberOfAsyncLosCheckRequested, float& OutSightStrength, int32* UserData = nullptr, const FOnPendingVisibilityQueryProcessedDelegate* Delegate = nullptr) override;
+	/** First part of the body (chest, head, hips, knees) with nothing between it and that point. False when all of it is hidden */
+	bool GetVisibleSpot(const FVector& From, const AActor* Observer, FVector& OutSpot, bool bHeadFirst = false) const;
 
 	// Fall damage tunables
 	UPROPERTY(EditDefaultsOnly, Category = "FallDamage")
@@ -47,6 +73,8 @@ public:
 	void Elim(bool bPlayerLeftGame);
 
 	void SetTeamColor(ETeam Team);
+	/** The sleeves seen in first person, matching the body */
+	USkeletalMesh* GetFirstPersonArms() const;
 	virtual void Destroyed() override;
 	virtual void CalcCamera(float DeltaTime, struct FMinimalViewInfo& OutResult) override;
 
@@ -57,10 +85,22 @@ public:
 	TObjectPtr<class UFirstPersonRigComponent> FirstPersonRig;
 	/** In first person and not on the way back to third person */
 	bool IsInFirstPersonView() const { return inFirst && !Changefov; }
+	/** Search and Destroy is played in first person, no looking round corners from behind */
+	bool IsFirstPersonOnly() const;
+	UStaticMeshComponent* GetHeadwear() const { return MaskMesh; }
+	ETeam GetLookTeam() const { return LookTeam; }
 	bool IsScoped() const;
 	/** Reload, grenade throw, weapon swap or elimination is playing on the arms */
 	bool IsPlayingHandsAction() const;
 	bool IsPlayingSwap() const;
+	float GetLeanAlpha() const { return LeanAlpha; }
+	/** The controller was touched last, not the mouse */
+	bool IsUsingGamepad() const { return bUsingGamepad; }
+	const FAimAssist& GetAimAssist() const { return AimAssist; }
+	float GetLeanSpeed() const { return LeanSpeed; }
+	/** Cloth rustle when a lean starts */
+	UPROPERTY(EditDefaultsOnly, Category = "Sound")
+	TObjectPtr<class USoundBase> LeanSound;
 	/** Speed of the weapon swap: the montage alone takes 1.7 s */
 	UPROPERTY(EditDefaultsOnly, Category = "Combat")
 	float SwapPlayRate = 1.5f;
@@ -84,6 +124,18 @@ public:
 
 	UFUNCTION(BlueprintImplementableEvent)
 		void ShowHeadShotHitMarker();
+	/** The local player's shot landed: marker, and the crack of a headshot */
+	void NotifyHit(bool bHeadShot, AActor* Victim);
+	/** Server: how the last damage was dealt, for the kill feed. Weapon type, or one of the two below */
+	static constexpr uint8 CauseGrenade = 200;
+	static constexpr uint8 CauseNone = 255;
+	bool bLastHitHead = false;
+	uint8 LastDamageCause = CauseNone;
+	/** A foot touched the ground in the animation */
+	void PlayFootstep();
+	/** World time of the last shot seen on this machine (minimap) */
+	float LastShotTime = -100.f;
+	float GetLastShotTime() const { return LastShotTime; }
 
 	UFUNCTION(BlueprintImplementableEvent)
 		void ShowKillMarker();
@@ -113,7 +165,7 @@ public:
 	bool bIsOnLadder = false;
 
 	UPROPERTY(EditAnywhere, Category = "Movement")
-	float LadderClimbSpeed = 300.f;
+	float LadderClimbSpeed = 220.f;
 
 	// Sprint System
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement|Sprint")
@@ -134,6 +186,9 @@ public:
 
 	UFUNCTION(BlueprintCallable)
 	void SetIsOnLadder(bool bOnLadder);
+	/** A bot on the ladder of its path, until the link lets it go */
+	bool bLinkClimb = false;
+	bool bLinkOver = false;   // stepping over the edge, away from the rungs
 
 	// Sprint functions
 	void SprintButtonPressed();
@@ -155,6 +210,9 @@ public:
 	float GetFallGravityMultiplier() const { return FallGravityMultiplier; }
 	float GetFallGravityFullSpeed() const { return FallGravityFullSpeed; }
 	bool IsOnLadderState() const { return bIsOnLadder; }
+	/** On the rungs, on every machine (other players' soldiers as well) */
+	bool IsClimbing() const { return bClimbs; }
+	const FLadder& GetLadder() const { return Ladder; }
 
 	// Sliding (UShooterMovementComponent::CMOVE_Slide). True on every machine (the mode replicates to other clients).
 	UFUNCTION(BlueprintPure, Category = "Movement")
@@ -202,6 +260,42 @@ protected:
 	void Turn(float Value);
 	void LookUp(float Value);
 	void EquipButtonPressed();
+	void EquipButtonReleased();
+	/** Search and Destroy: planting or defusing while the use key is held */
+	UFUNCTION(Server, Reliable)
+	void ServerUseBomb(bool bUse);
+public:
+	bool IsUsingBomb() const { return bUsingBomb; }
+	/** On the bomb, or the gun is only just coming back up */
+	bool AreHandsBusy() const;
+	bool IsUsingGamepadLook() const { return bLookFromPad; }
+	/** Recoil: pushes the view (X right, Y up, degrees from the hip). Return: the share that comes back once the shooting stops */
+	void KickView(const FVector2D& Kick, float Return, float FireDelay);
+	/** Server, and the own player ahead of it. Kneels down for it */
+	void SetUsingBomb(bool bUse);
+protected:
+	UPROPERTY(ReplicatedUsing = OnRep_UsingBomb)
+	bool bUsingBomb = false;
+	bool bKneltForBomb = false;
+	float BombEye = 0.f;
+	float LookAtBombUntil = 0.f;   // the view goes down to it at the start
+	float HandsFreeAt = 0.f;
+	FLadder Ladder;
+	bool bClimbs = false;
+	float ClimbEye = 0.f;
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float ClimbEyeBack = -4.f;
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float ClimbEyeUp = 14.f;
+	FVector ClimbOut = FVector::ZeroVector;
+	void UpdateClimb();
+	/** Both hands are needed: the gun goes on the back, a pistol out of sight */
+	void StowWeapon(bool bStow);
+	TWeakObjectPtr<class AWeapon> Stowed, StowedBack;
+	float ElimedAt = 0.f;
+	UFUNCTION()
+	void OnRep_UsingBomb();
+	void StopUsingBomb();
 	void CrouchButtonPressed();
 	void CrouchHoldPressed();
 	void CrouchHoldReleased();
@@ -221,9 +315,51 @@ protected:
 	void CalculateYO_Ptich();
 	void AimOffset(float DeltaTime);
 	void ChangeFOV();
+	void FireModeButtonPressed();
 
 	// First-person body visibility
 	void SetFirstPersonBodyVisibility(bool bFirstPerson);
+	/** The rocket in the left hand while the launcher is loaded, as everybody else sees it */
+	void UpdateReloadRound();
+
+	/** Leaning round a corner: -1 left, 0, 1 right. Held by the player */
+	UPROPERTY(Replicated)
+	int8 LeanWish = 0;
+	/** How far the body is leaned now, -1 to 1 */
+	float LeanAlpha = 0.f;
+	float LeanSpeed = 0.f;   // per second
+	bool bLeanLeftHeld = false;
+	bool bLeanRightHeld = false;
+	UFUNCTION(Server, Reliable)
+	void ServerSetLean(int8 NewLean);
+	void SetLean(int8 NewLean);
+	void LeanPressed(int8 Side);
+	void LeanReleased(int8 Side);
+	void LeanLeftPressed() { LeanPressed(-1); }
+	void LeanLeftReleased() { LeanReleased(-1); }
+	void LeanRightPressed() { LeanPressed(1); }
+	void LeanRightReleased() { LeanReleased(1); }
+	bool bLeanClicked = false;
+	void UpdateLean(float DeltaTime);
+	void UpdateRecoil(float DeltaTime);
+	FVector2D RecoilWaiting = FVector2D::ZeroVector;   // still to come
+	FVector2D RecoilToReturn = FVector2D::ZeroVector;  // what the view gives back
+	float RecoilRestAt = 0.f;
+	FRotator ViewAfterRecoil = FRotator::ZeroRotator;
+	/** Look speed while aiming, against the hip */
+	float GetAimLookScale() const;
+	float CachedAimSensitivity = 1.f;
+	float CachedPadSensitivity = 1.f;
+	bool bInvertMouseY = false;
+	bool bInvertPadY = false;
+	bool bSwapSticks = false;
+	bool bLookFromPad = false;
+	bool bUsingGamepad = false;
+	FAimAssist AimAssist;
+	float ScaleLook(float Value, const struct FKey& Stick, const struct FKey& SwappedStick);
+	bool bScopePulledIn = false;
+	UPROPERTY(Transient)
+	TObjectPtr<class UStaticMeshComponent> ReloadRound;
 
 	void SimProxiesTurn(float DeltaTime);
 	void UpdateSeenAim(float DeltaTime);
@@ -235,8 +371,11 @@ protected:
 	void GernadeButtonReleased();
 	void SmokeGernadeButtonPressed();
 	void SmokeGernadeButtonReleased();
+	void SwapTacticalPressed();
 	void DropOrDestroyWeapon(AWeapon* Weapon);
+public:
 	void DropOrDestroyWeapons();
+protected:
 
 
 	UFUNCTION()
@@ -316,6 +455,7 @@ protected:
 	void ValidateLadderState(float DeltaTime);
 	float LadderLostTime = 0.f;
 	float LadderCheckAccum = 0.f;
+	static constexpr float SpawnProtection = 2.f;   // a little longer than the dive to the new soldier
 	float SpawnedAtTime = 0.f;   // world time this pawn began play (self-respawn cooldown)
 	// Actors overlapping us when the climb started (a ladder or the watchtower's ladder volume). Empty when a bot's
 	// nav link started it, which skips the check.
@@ -351,6 +491,7 @@ private:
 	UPROPERTY(Replicated)
 		bool bLastDamageEnvironmental = false;
 	void UpdateSprintFootsteps(float DeltaTime);
+	double LastStepTime = -10.0;
 	/** Clothes, webbing and a little metal, one hit per step */
 	void UpdateGearSounds(float DeltaTime);
 	float GearStepAccum = 0.f;
@@ -549,6 +690,15 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Elim")
 		UMaterialInstance* TeamDesolveMaterialInstance;
+
+	// Each team's own people (same skeleton); every player gets one of them, the same on all screens. Empty: the normal
+	// body in the team's color, which is also what a match without teams uses
+	UPROPERTY(EditDefaultsOnly, Category = "Team Skins")
+	TArray<FTeamLook> GreenTeamLooks;
+	UPROPERTY(EditDefaultsOnly, Category = "Team Skins")
+	TArray<FTeamLook> GreyTeamLooks;
+	const FTeamLook* GetTeamLook(ETeam Team) const;
+	ETeam LookTeam = ETeam::ET_MAX;
 
 	//ElimBot
 	UPROPERTY(EditAnywhere, Category = "Elim")

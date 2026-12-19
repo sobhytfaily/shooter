@@ -3,6 +3,7 @@
 
 #include "ElimAnnouncement.h"
 #include "CharacterOverlay.h"
+#include "HudPaint.h"
 #include "ShooterUITheme.h"
 #include "Components/TextBlock.h"
 #include "Components/CanvasPanelSlot.h"
@@ -20,8 +21,12 @@ namespace ElimFeed
 	const FLinearColor Red(0.95f, 0.30f, 0.29f, 1.f);
 	const FLinearColor White(1.f, 0.97f, 0.92f, 1.f);
 	const FLinearColor Grey(0.72f, 0.72f, 0.72f, 1.f);
-	constexpr float NameGap = 15.f;
-	constexpr float MarkerW = 20.f;
+
+	FLinearColor Side(EFeedSide In, const FLinearColor& Otherwise)
+	{
+		return In == EFeedSide::Friend ? HudColor::Friend : In == EFeedSide::Enemy ? FLinearColor(1.f, 0.16f, 0.12f, 1.f) : Otherwise;
+	}
+	constexpr float NameGap = 12.f;
 	constexpr float PadX = 12.f;
 	constexpr float SlideIn = 0.18f;
 	constexpr float FadeOut = 0.45f;
@@ -104,7 +109,7 @@ int32 UElimAnnouncement::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	if (Alpha <= 0.f) return Base;
 
 	// Row anchor: right edge / top of the (invisible) announcement box, in this widget's local space
-	const FGeometry& BoxGeo = AnnouncementBox->GetCachedGeometry();
+	const FGeometry& BoxGeo = AnnouncementBox->GetPaintSpaceGeometry();   // the cached one is off by the window's place on the desktop
 	const FVector2f BoxTL = FVector2f(AllottedGeometry.AbsoluteToLocal(BoxGeo.GetAbsolutePosition()));
 	const FVector2f BoxSize = FVector2f(BoxGeo.GetLocalSize());
 	const float Right = BoxTL.X + BoxSize.X + (1.f - Ease) * 40.f;   // slides in from the right
@@ -129,6 +134,9 @@ int32 UElimAnnouncement::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	float ContentW;
 	float RowH;
 	FVector2f KS, VS;
+	const FSlateFontInfo HeadFont = FHudPaint::Plain(9);
+	const float HeadW = bHeadShot ? (float)M->Measure(FString(TEXT("HEADSHOT")), HeadFont).X : 0.f;
+	const float MarkerW = 16.f + (bHeadShot ? 6.f + HeadW : 0.f);
 	if (bIsKill)
 	{
 		KS = Measure(Killer);
@@ -143,18 +151,16 @@ int32 UElimAnnouncement::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 		RowH = KS.Y + 6.f;
 	}
 
-	// Accent colour: amber for your kills, red for your deaths, grey otherwise
-	const FLinearColor Accent = bLocalVictim ? Red : (bLocalKiller ? Amber : FLinearColor(1.f, 1.f, 1.f, 0.35f));
+	// Accent colour: amber for your kills, red for your deaths, otherwise the killer's side
+	const FLinearColor Accent = bLocalVictim ? Red : (bLocalKiller ? Amber : Side(KillerSide, FLinearColor(1.f, 1.f, 1.f, 0.35f)));
 
 	// Background strip: fades in from the left, solid towards the right edge
 	const float StripW = ContentW + PadX * 2.f + 30.f;
 	const float StripL = Right - StripW;
-	const int32 Steps = 6;
-	for (int32 i = 0; i < Steps; ++i)
 	{
-		const float T = float(i) / Steps;
-		const float SegW = 30.f / Steps;
-		Box(LBack, FVector2f(StripL + i * SegW, Top), FVector2f(SegW + 0.5f, RowH), FLinearColor(0.03f, 0.03f, 0.045f, 0.55f * T));
+		FHudPaint P(AllottedGeometry, OutDrawElements, RowFont);
+		P.Alpha = Alpha;
+		P.Fade(LBack, FVector2f(StripL, Top), FVector2f(30.f, RowH), FLinearColor(0.03f, 0.03f, 0.045f, 0.55f), { 0.f, 1.f });
 	}
 	Box(LBack, FVector2f(StripL + 30.f, Top), FVector2f(StripW - 30.f, RowH), FLinearColor(0.03f, 0.03f, 0.045f, 0.55f));
 	if (bLocalKiller || bLocalVictim)
@@ -173,35 +179,19 @@ int32 UElimAnnouncement::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 
 	// Victim (right), marker, killer (left)
 	X -= VS.X;
-	Text(LText, FVector2f(X, TextY), Victim, bLocalVictim ? Red : Grey);
+	Text(LText, FVector2f(X, TextY), Victim, bLocalVictim ? (VictimSide == EFeedSide::None ? Red : Amber) : Side(VictimSide, Grey));
 	X -= NameGap + MarkerW;
 
-	// Skull between the names
+	// Skull between the names; a headshot turns it red and says so
 	{
-		const FLinearColor SkullC = Amber;
-		const FLinearColor Hole(0.03f, 0.03f, 0.045f, 0.95f);
-		const float SH = FMath::Min(RowH - 6.f, 16.f);
-		const float SW = SH * 0.9f;
-		const FVector2f O(X + (MarkerW - SW) * 0.5f, Top + (RowH - SH) * 0.5f);
-		FSlateRoundedBoxBrush Cranium(FLinearColor::White, SW * 0.45f);
-		FSlateRoundedBoxBrush Round(FLinearColor::White, 2.f);
-		auto RBox = [&](int32 L, FVector2f Pos, FVector2f Size, const FLinearColor& C, const FSlateBrush* B)
-		{
-			FSlateDrawElement::MakeBox(OutDrawElements, L, AllottedGeometry.ToPaintGeometry(Size, FSlateLayoutTransform(Pos)), B, ESlateDrawEffect::None, A(C));
-		};
-		RBox(LMark, O, FVector2f(SW, SH * 0.72f), SkullC, &Cranium);                                         // cranium
-		RBox(LMark, O + FVector2f(SW * 0.22f, SH * 0.58f), FVector2f(SW * 0.56f, SH * 0.42f), SkullC, &Round);  // jaw
-		const float EyeS = SW * 0.27f;
-		RBox(LText, O + FVector2f(SW * 0.17f, SH * 0.30f), FVector2f(EyeS, EyeS), Hole, &Round);               // eyes
-		RBox(LText, O + FVector2f(SW * 0.83f - EyeS, SH * 0.30f), FVector2f(EyeS, EyeS), Hole, &Round);
-		RBox(LText, O + FVector2f(SW * 0.5f - 1.f, SH * 0.56f), FVector2f(2.f, SH * 0.12f), Hole, &Round);     // nose
-		for (int32 t = 1; t < 3; ++t)                                                                           // teeth
-		{
-			RBox(LText, O + FVector2f(SW * 0.22f + SW * 0.56f * t / 3.f - 0.5f, SH * 0.80f), FVector2f(1.f, SH * 0.20f), Hole, Solid);
-		}
+		FHudPaint P(AllottedGeometry, OutDrawElements, RowFont);
+		P.Alpha = Alpha;
+		const FLinearColor C = bHeadShot ? HudColor::Red : bLocalKiller ? Amber : ElimFeed::White;
+		P.Skull(LMark, FVector2f(X, Top + (RowH - 17.f) * 0.5f), 17.f, C);
+		if (bHeadShot) P.Text(LText, FVector2f(X + 22.f, Top + RowH * 0.5f), TEXT("HEADSHOT"), HeadFont, FLinearColor(1.f, 0.35f, 0.3f), 0.f, 0.5f);
 	}
 
 	X -= NameGap + KS.X;
-	Text(LText, FVector2f(X, TextY), Killer, bLocalKiller ? Amber : ElimFeed::White);
+	Text(LText, FVector2f(X, TextY), Killer, bLocalKiller ? Amber : Side(KillerSide, ElimFeed::White));
 	return LText;
 }

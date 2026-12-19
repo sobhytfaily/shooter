@@ -1,6 +1,5 @@
-// "Multiplayer" panel opened from the main menu's MULTIPLAYER button. Replaces the old mode checkboxes and the
-// player-count text box with the same look as the Play vs Bots panel: a mode selector, a 2-12 player slider, and
-// Host / Find Match buttons. Built entirely in code (no Widget Blueprint). The last choice is saved per user.
+// The hosting page, opened with CREATE MATCH in the server list: mode, player count, public or private (with a code to
+// hand out) and bots for the empty places. Built entirely in code (no Widget Blueprint). The last choice is saved per user.
 
 #pragma once
 
@@ -33,6 +32,12 @@ public:
 	// Saved choice (also used by the menu before the panel is first opened)
 	static FString LoadMatchType();
 	static int32 LoadPlayers();
+	static bool LoadPrivate();
+	// Skill of the bots that fill the empty places of a match I host, -1 = no bots
+	static int32 LoadBotSkill();
+
+	static FString GetModeName(const FString& MatchType);
+	static FString GetModeType(int32 Index);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -50,6 +55,10 @@ private:
 
 	int32 ModeIndex = 0;     // index into the mode table in the .cpp
 	int32 Players = 8;
+	bool bPrivate = false;
+	int32 BotSkill = -1;
+	FString Code;
+	void AddPicker(class UVerticalBox* Column, const FString& Label, TObjectPtr<UTextBlock>& Value, TObjectPtr<UButton>& Prev, TObjectPtr<UButton>& Next, TObjectPtr<UTextBlock>& Hint);
 
 	UPROPERTY() TObjectPtr<UTextBlock> ModeValue;
 	UPROPERTY() TObjectPtr<UTextBlock> ModeHint;
@@ -59,13 +68,23 @@ private:
 	UPROPERTY() TObjectPtr<UButton> ModePrev;
 	UPROPERTY() TObjectPtr<UButton> ModeNext;
 	UPROPERTY() TObjectPtr<UButton> HostButton;
-	UPROPERTY() TObjectPtr<UButton> FindButton;
+	UPROPERTY() TObjectPtr<UTextBlock> AccessValue;
+	UPROPERTY() TObjectPtr<UTextBlock> AccessHint;
+	UPROPERTY() TObjectPtr<UButton> AccessPrev;
+	UPROPERTY() TObjectPtr<UButton> AccessNext;
+	UPROPERTY() TObjectPtr<UTextBlock> BotsValue;
+	UPROPERTY() TObjectPtr<UTextBlock> BotsHint;
+	UPROPERTY() TObjectPtr<UButton> BotsPrev;
+	UPROPERTY() TObjectPtr<UButton> BotsNext;
 	UPROPERTY() TObjectPtr<UButton> BackButton;
 
 	UFUNCTION() void OnModePrev();
 	UFUNCTION() void OnModeNext();
 	UFUNCTION() void OnPlayersChanged(float Value);
 	UFUNCTION() void OnHost();
-	UFUNCTION() void OnFind();
+	UFUNCTION() void OnAccess();
+	UFUNCTION() void OnBotsPrev() { StepBots(-1); }
+	UFUNCTION() void OnBotsNext() { StepBots(1); }
+	void StepBots(int32 Step);
 	UFUNCTION() void OnBack();
 };

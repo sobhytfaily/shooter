@@ -13,6 +13,7 @@ class SHOOTER_API AGrenadePickUp : public APickUp
 public:
 	bool IsSmoke() const { return bSmoke; }
 	int32 GetAmount() const { return Amount; }
+	void SetAmount(int32 New) { Amount = New; }
 
 protected:
 	virtual void OnSphereOverlap(

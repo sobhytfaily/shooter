@@ -31,6 +31,8 @@ public:
 	bool IsShowing() const { return bShowing; }
 	/** 0..1: the sights are up and the gun is held normally */
 	float GetSightAlpha() const;
+	/** Radius of the scope's opening on screen, as a share of the screen height */
+	float GetScopeRadius() const;
 	/** A shot was fired: kick the gun back */
 	void AddRecoil(float Strength);
 	/** Where an effect at this point of the real gun has to spawn to line up with the gun on screen */
@@ -46,6 +48,7 @@ private:
 	};
 
 	void SetShowing(bool bShow);
+	void CheckArms(AShooterCharacter* Character);
 	/** Hands as animated; shoulders fixed under the camera and elbows solved, so the arms always come in from the bottom of the view */
 	void PoseArms(const FTransform& Camera);
 	void FinishCopy(UMeshComponent* Copy, const UMeshComponent* Source);
@@ -83,6 +86,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UMeshComponent>> Owned;
 
 	FCopy Arms;
+	TWeakObjectPtr<class USkeletalMesh> ArmsLook;
 	FCopy Grenade;
 	TArray<FCopy> GunParts;
 	TWeakObjectPtr<AWeapon> GunFor;

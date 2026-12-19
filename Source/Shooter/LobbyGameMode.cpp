@@ -32,6 +32,13 @@ void ALobbyGameMode::BeginPlay()
 	);
 }
 
+void ALobbyGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+{
+	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+	const UMultiplayerSessionsSubsystem* Sessions = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMultiplayerSessionsSubsystem>() : nullptr;
+	if (ErrorMessage.IsEmpty() && Sessions && !Sessions->IsWelcome(Options)) ErrorMessage = TEXT("This match is private");
+}
+
 void ALobbyGameMode::PostLogin(APlayerController* newPlayer)
 {
 	Super::PostLogin(newPlayer);
@@ -80,6 +87,10 @@ void ALobbyGameMode::StartTravelToMatch()
 	if (MatchType == "Teams")
 	{
 		world->ServerTravel(FString("/Game/Maps/Teams?listen"));
+	}
+	else if (MatchType == "SearchAndDestroy")
+	{
+		world->ServerTravel(FString("/Game/Maps/OilTown?listen?game=/Game/BluePrints/GameModes/BP_SearchGameMode.BP_SearchGameMode_C"));
 	}
 	else if (MatchType == "CaptureTheFlag")
 	{

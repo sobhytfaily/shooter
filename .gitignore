@@ -404,3 +404,7 @@ node_modules/
 # git rm -r --cached . && git add . && git commit -m "Apply .gitignore"
 # Then git push origin master
 MapBackups/
+
+# Pictures of the 0.5.0 work (large, kept on this PC)
+docs/wave_0.5.0/**/*.png
+docs/search_map/**/*.png

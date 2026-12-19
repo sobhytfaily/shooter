@@ -290,3 +290,14 @@ void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 		SetMovementMode(MOVE_Falling);
 	}
 }
+
+void UShooterMovementComponent::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
+{
+	Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
+	const AShooterCharacter* Shooter = Cast<AShooterCharacter>(CharacterOwner);
+	if (Shooter == nullptr || MovementMode != MOVE_Flying || !Shooter->IsOnLadderState() || !Shooter->GetLadder().bValid || Shooter->bLinkOver || Acceleration.SizeSquared2D() > 1.f) return;
+	const FVector Way = (Shooter->GetLadder().Stand() - UpdatedComponent->GetComponentLocation()) * FVector(1., 1., 0.);
+	const FVector Pull = (Way * 9.f).GetClampedToMaxSize(260.f);
+	Velocity.X = Pull.X;
+	Velocity.Y = Pull.Y;
+}

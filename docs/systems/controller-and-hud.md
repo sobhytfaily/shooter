@@ -61,6 +61,10 @@ after `ElimAnnouncementTime` 2.5 s, triggers the kill marker only when its `bLoc
 killed someone else; not on suicide or for a player named "You"). Overlay/announcement widgets are never created twice
 and `CreateWidget` results are null-checked. The scoreboard refreshes once per Tab press.
 
+## Out of the round (Search and Destroy)
+`ASpectateCamera` sits on the right side of the watched teammate's helmet (`Mount`, `Tilt`, `LensFov`, `ShakeShare`), follows
+the head bone and is never a third-person view. Playing is first person only too (`AShooterCharacter::IsFirstPersonOnly`). Its picture text is drawn in `MatchHudSearch.cpp`.
+
 ## Crosshair
 `UCombatComponent::SetHudCrosshairs` fills `FHUDPackage` every tick → `AShooterHud::DrawHUD` (:111) draws 5 textures
 offset by `CrosshairSpreadMax * CrosshairSpread`, red when the trace hits an `IInteractWithCrosshairInterface`.

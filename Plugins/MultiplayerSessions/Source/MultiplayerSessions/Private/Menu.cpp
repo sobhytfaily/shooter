@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "Menu.h"
@@ -15,6 +15,7 @@
 #include "ShooterUITheme.h"
 #include "GeneralProjectSettings.h"
 #include "MultiplayerPanel.h"
+#include "ServerListPanel.h"
 #include "Components/CheckBox.h"
 #include "Components/EditableTextBox.h"
 #include "Components/ButtonSlot.h"
@@ -71,9 +72,16 @@ void UMenu::MenuSetup(int32 NumberOfPublicConnections, FString TypeOfMatch, FStr
 		MultiplayerSessionsSubsystem->MultiplayerOnDestroySessionComplete.AddDynamic(this, &ThisClass::OnDestroySession);
 		MultiplayerSessionsSubsystem->MultiplayerOnStartSessionComplete.AddDynamic(this, &ThisClass::OnStartSession);
 
+		MultiplayerSessionsSubsystem->OnInviteReady.RemoveAll(this);
+		MultiplayerSessionsSubsystem->OnInviteReady.AddUObject(this, &ThisClass::TakeInvite);
+
 		if (MultiplayerSessionsSubsystem->IsMigrationPending())
 		{
 			StartHostMigration();
+		}
+		else
+		{
+			TakeInvite();
 		}
 	}
 }
@@ -83,17 +91,20 @@ void UMenu::StartHostMigration()
 	if (!MultiplayerSessionsSubsystem) return;
 	MatchType = MultiplayerSessionsSubsystem->GetMigrationMatchType().IsEmpty() ? MatchType : MultiplayerSessionsSubsystem->GetMigrationMatchType();
 	NumPublicConnections = MultiplayerSessionsSubsystem->GetMigrationNumConnections();
-	OpenMultiplayerPanel();
+	// A private match stays private, with the code everybody in it already has
+	MultiplayerSessionsSubsystem->bDesiredPrivate = MultiplayerSessionsSubsystem->IsMigrationPrivate();
+	MultiplayerSessionsSubsystem->DesiredCode = MultiplayerSessionsSubsystem->JoinCode;
+	OpenServerList();
 	if (MultiplayerSessionsSubsystem->IsLocalPlayerNewHost())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[HostMigration] Hosting the new lobby"));
-		if (MultiplayerPanel) MultiplayerPanel->SetBusy(true, TEXT("HOST LEFT. YOU ARE THE NEW HOST..."));
+		PanelStatus(true, TEXT("HOST LEFT. YOU ARE THE NEW HOST..."));
 		MultiplayerSessionsSubsystem->ClearMigration();
 		MultiplayerSessionsSubsystem->CreateSession(NumPublicConnections, MatchType);
 		return;
 	}
 	const FString HostName = MultiplayerSessionsSubsystem->GetMigrationHostName();
-	if (MultiplayerPanel) MultiplayerPanel->SetBusy(true, FString::Printf(TEXT("HOST LEFT. REJOINING %s..."), *HostName.ToUpper()));
+	PanelStatus(true, FString::Printf(TEXT("HOST LEFT. REJOINING %s..."), *HostName.ToUpper()));
 	MigrationAttempts = 0;
 	// Give the new host a head start to create the lobby
 	if (UWorld* World = GetWorld())
@@ -268,36 +279,7 @@ void UMenu::OnFindSessions(const TArray<FOnlineSessionSearchResult>& SessionResu
 		return;
 	}
 
-	// Among all lobbies matching our MatchType, prefer the lowest ping (closest). Steam tends to
-	// return worldwide results proximity-ordered, so when pings are equal/unknown (9999) the first
-	// match - i.e. the nearest - naturally wins.
-	const FOnlineSessionSearchResult* BestResult = nullptr;
-	int32 BestPing = TNumericLimits<int32>::Max();
-	for (const FOnlineSessionSearchResult& Result : SessionResults)
-	{
-		FString SettingsValue;
-		Result.Session.SessionSettings.Get(FName("MatchType"), SettingsValue);
-		UE_LOG(LogTemp, Warning, TEXT("[MPMenu]   Candidate Owner=%s MatchType=%s Ping=%d (want %s)"), *Result.Session.OwningUserName, *SettingsValue, Result.PingInMs, *MatchType);
-		if (SettingsValue == MatchType && Result.PingInMs < BestPing)
-		{
-			BestPing = Result.PingInMs;
-			BestResult = &Result;
-		}
-	}
-
-	if (BestResult)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[MPMenu]   Joining lowest-ping match Owner=%s Ping=%d"), *BestResult->Session.OwningUserName, BestResult->PingInMs);
-		MultiplayerSessionsSubsystem->JoinSession(*BestResult);
-		return;
-	}
-
-	UE_LOG(LogTemp, Warning, TEXT("[MPMenu] No joinable session found -> re-enabling Join button"));
-	if (JoinButton)
-	{
-		JoinButton->SetIsEnabled(true);
-	}
-	PanelError(TEXT("NO MATCHES FOUND. HOST ONE INSTEAD?"));
+	if (ServerList) ServerList->SetResults(SessionResults);
 }
 
 void UMenu::OnJoinSession(EOnJoinSessionCompleteResult::Type Result)
@@ -337,6 +319,8 @@ void UMenu::OnJoinSession(EOnJoinSessionCompleteResult::Type Result)
 			if (bResolved && PlayerController)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[MPMenu] ClientTravel -> %s"), *Address);
+				// A private match lets nobody in without its code
+				if (MultiplayerSessionsSubsystem && !MultiplayerSessionsSubsystem->JoinCode.IsEmpty()) Address += TEXT("?code=") + MultiplayerSessionsSubsystem->JoinCode;
 				PlayerController->ClientTravel(Address, ETravelType::TRAVEL_Absolute);
 				bTravelled = true;
 			}
@@ -371,16 +355,33 @@ void UMenu::OnStartSession(bool bWasSuccessful)
 
 void UMenu::HostButtonClicked()
 {
-	// The Host button is now the MULTIPLAYER button: it opens the mode / player-count panel
-	OpenMultiplayerPanel();
+	// The Host button is now the MULTIPLAYER button: it opens the server list
+	OpenServerList();
 }
 
-void UMenu::OpenMultiplayerPanel()
+APlayerController* UMenu::GetPlayer() const
 {
 	// The menu Blueprint may be created without an owning player, so fall back to the first local one
 	APlayerController* PC = GetOwningPlayer();
-	if (!PC && GetWorld()) PC = GetWorld()->GetFirstPlayerController();
-	UE_LOG(LogTemp, Log, TEXT("[MPMenu] Open multiplayer panel (PC=%s)"), *GetNameSafe(PC));
+	return PC || !GetWorld() ? PC : GetWorld()->GetFirstPlayerController();
+}
+
+void UMenu::OpenServerList()
+{
+	APlayerController* PC = GetPlayer();
+	if (!PC) return;
+	if (!ServerList)
+	{
+		ServerList = CreateWidget<UServerListPanel>(PC, UServerListPanel::StaticClass());
+		if (!ServerList) return;
+		ServerList->Init(this, GetMenuFont());
+	}
+	if (!ServerList->IsInViewport()) ServerList->Open(PC);
+}
+
+void UMenu::OpenCreatePage()
+{
+	APlayerController* PC = GetPlayer();
 	if (!PC) return;
 	if (!MultiplayerPanel)
 	{
@@ -388,19 +389,30 @@ void UMenu::OpenMultiplayerPanel()
 		if (!MultiplayerPanel) return;
 		MultiplayerPanel->Init(this, GetMenuFont());
 	}
-	if (!MultiplayerPanel->IsInViewport())
-	{
-		MultiplayerPanel->Open(PC);
-	}
+	if (!MultiplayerPanel->IsInViewport()) MultiplayerPanel->Open(PC);
 	MultiplayerPanel->SetBusy(false, FString());
+	if (ServerList) ServerList->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+bool UMenu::IsCreatePageOpen() const
+{
+	return MultiplayerPanel && MultiplayerPanel->IsInViewport();
+}
+
+void UMenu::OnCreatePageClosed()
+{
+	if (ServerList && ServerList->IsInViewport())
+	{
+		ServerList->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		ServerList->Focus(GetPlayer());
+	}
+	else OnMultiplayerPanelClosed();
 }
 
 void UMenu::OnMultiplayerPanelClosed()
 {
 	// Give keyboard / mouse focus back to the main menu
-	APlayerController* PC = GetOwningPlayer();
-	if (!PC && GetWorld()) PC = GetWorld()->GetFirstPlayerController();
-	if (PC)
+	if (APlayerController* PC = GetPlayer())
 	{
 		FInputModeUIOnly Mode;
 		Mode.SetWidgetToFocus(TakeWidget());
@@ -410,15 +422,13 @@ void UMenu::OnMultiplayerPanelClosed()
 	}
 }
 
-void UMenu::PanelError(const FString& Message)
+void UMenu::PanelStatus(bool bBusy, const FString& Message)
 {
-	if (MultiplayerPanel)
-	{
-		MultiplayerPanel->SetBusy(false, Message);
-	}
+	if (MultiplayerPanel) MultiplayerPanel->SetBusy(bBusy, Message);
+	if (ServerList) ServerList->SetBusy(bBusy, Message);
 }
 
-void UMenu::HostFromPanel(const FString& InMatchType, int32 InPlayers)
+void UMenu::HostFromPanel(const FString& InMatchType, int32 InPlayers, const FString& Code)
 {
 	MatchType = InMatchType;
 	NumPublicConnections = FMath::Clamp(InPlayers, UMultiplayerPanel::MinPlayers, UMultiplayerPanel::MaxPlayers);
@@ -427,30 +437,39 @@ void UMenu::HostFromPanel(const FString& InMatchType, int32 InPlayers)
 		PanelError(TEXT("ONLINE SERVICES UNAVAILABLE"));
 		return;
 	}
+	MultiplayerSessionsSubsystem->bDesiredPrivate = !Code.IsEmpty();
+	MultiplayerSessionsSubsystem->DesiredCode = Code;
 	MultiplayerSessionsSubsystem->CreateSession(NumPublicConnections, MatchType);
 }
 
-void UMenu::FindFromPanel(const FString& InMatchType)
+void UMenu::FindFromPanel()
 {
-	MatchType = InMatchType;
+	if (MultiplayerSessionsSubsystem) MultiplayerSessionsSubsystem->FindSessions(500);
+	else PanelError(TEXT("ONLINE SERVICES UNAVAILABLE"));
+}
+
+void UMenu::JoinFromPanel(const FOnlineSessionSearchResult& Result, const FString& Code)
+{
 	if (!MultiplayerSessionsSubsystem)
 	{
 		PanelError(TEXT("ONLINE SERVICES UNAVAILABLE"));
 		return;
 	}
-	MultiplayerSessionsSubsystem->FindSessions(10000);
+	MultiplayerSessionsSubsystem->JoinCode = Code;
+	MultiplayerSessionsSubsystem->JoinSession(Result);
+}
+
+void UMenu::TakeInvite()
+{
+	FOnlineSessionSearchResult Invite;
+	if (!MultiplayerSessionsSubsystem || !MultiplayerSessionsSubsystem->TakeInvite(Invite)) return;
+	OpenServerList();
+	if (ServerList) ServerList->JoinThis(Invite);
 }
 
 void UMenu::JoinButtonClicked()
 {
-	if (JoinButton)
-	{
-		JoinButton->SetIsEnabled(false);
-	}
-	if (MultiplayerSessionsSubsystem)
-	{
-		MultiplayerSessionsSubsystem->FindSessions(10000);
-	}
+	OpenServerList();
 }
 
 void UMenu::PlayVsBotsButtonClicked()
@@ -481,6 +500,7 @@ void UMenu::NativeDestruct()
 	if (MultiplayerSessionsSubsystem)
 	{
 		MultiplayerSessionsSubsystem->MultiplayerOnCreateSessionComplete.RemoveDynamic(this, &ThisClass::OnCreateSession);
+		MultiplayerSessionsSubsystem->OnInviteReady.RemoveAll(this);
 		MultiplayerSessionsSubsystem->MultiplayerOnFindSessionsComplete.RemoveAll(this);
 		MultiplayerSessionsSubsystem->MultiplayerOnJoinSessionComplete.RemoveAll(this);
 		MultiplayerSessionsSubsystem->MultiplayerOnDestroySessionComplete.RemoveDynamic(this, &ThisClass::OnDestroySession);

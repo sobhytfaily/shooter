@@ -1,4 +1,5 @@
 #include "HitScanWeapon.h"
+#include "Shooter/Weapon/HeadshotDamage.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Kismet/GameplayStatics.h"
@@ -34,7 +35,7 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 			PlayerCharacter = PlayerCharacter == nullptr ? Cast<AShooterCharacter>(GetOwner()) : PlayerCharacter;
 			if (PlayerCharacter && PlayerCharacter->IsLocallyControlled() && PlayerCharacter->IsPlayerControlled())
 			{
-				(FireHit.BoneName == FName("head") || FireHit.BoneName == FName("neck_01")) ? PlayerCharacter->ShowHeadShotHitMarker() : PlayerCharacter->ShowHitMarker();
+				PlayerCharacter->NotifyHit(FireHit.BoneName == FName("head") || FireHit.BoneName == FName("neck_01"), FireHit.GetActor());
 			}
 			bool bCauseAuthDamage = !bUseServerSideRewind || OwnerPawn->IsLocallyControlled();
 			if (HasAuthority() && bCauseAuthDamage)
@@ -49,7 +50,7 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 					damageToCause,
 					InstigatorController,
 					this,
-					UDamageType::StaticClass()
+					UHeadshotDamage::Type(bHeadShot)
 				);
 
 
@@ -133,13 +134,19 @@ void AHitScanWeapon::WeaponTraceHit(const FVector& TraceStart, const FVector& Hi
 		{
 			OutHit.ImpactPoint = End;
 		}
-		if (BeamParticle)
+		FVector BeamStart = GetEffectTransform(FTransform(GetMuzzleLocation())).GetLocation();
+		// Aiming, the barrel is right behind the sight: the trail starts further out or it seems to come from the sight
+		const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner());
+		const bool bBehindSight = Holder && Holder->IsAimingConst() && Holder->IsInFirstPersonView() && Holder->IsLocallyControlled() && Holder->IsPlayerControlled();
+		if (bBehindSight) BeamStart += (BeamEnd - BeamStart).GetSafeNormal() * 1200.f;
+		const bool bRoom = !bBehindSight || FVector::DotProduct(BeamEnd - BeamStart, End - TraceStart) > 0.f;
+		if (BeamParticle && bRoom)
 		{
 			UParticleSystemComponent* Beam = UGameplayStatics::SpawnEmitterAtLocation(
 				World,
 				BeamParticle,
 				// The shot starts on the aim line; its smoke has to leave the barrel the shooter sees
-				GetEffectTransform(FTransform(GetMuzzleLocation())).GetLocation(),
+				BeamStart,
 				FRotator::ZeroRotator,
 				true
 			);

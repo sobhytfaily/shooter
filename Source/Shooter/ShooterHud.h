@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "Shooter/HUD/ElimAnnouncement.h"
 #include "ShooterHud.generated.h"
 
 
@@ -29,6 +30,8 @@ public:
 	 bool bDotOnly = false;   // third-person aiming: just the aim point
 	 uint8 WeaponType = 0;
 	 float OpticAlpha = 0.f;   // glowing reticle inside a first-person optic
+	 float ScopeAlpha = 0.f;   // looking through the sniper's scope
+	 float ScopeRadius = 0.f;  // its opening, as a share of the screen height
 	 FVector BlockedLocation = FVector::ZeroVector;
 };
 /**
@@ -58,6 +61,16 @@ public:
 	void AddAnnouncement();
 
 	void AddElimAnnouncement(FString AttackerName, FString VictimName, bool bLocalKill = false);
+	/** About the next elimination line */
+	bool NextElimHeadShot = false;
+	uint8 NextElimCause = 255;
+	EFeedSide NextKillerSide = EFeedSide::None;
+	EFeedSide NextVictimSide = EFeedSide::None;
+	/** The local player's latest kill, for the pop under the aim point */
+	void SetLastKill(const FString& Name, bool bHeadShot);
+	FString LastKillName;
+	bool bLastKillHeadShot = false;
+	double LastKillTime = -100.0;
 	// Plain line in the kill feed ("X joined the match")
 	void AddFeedMessage(const FString& Message);
 protected:

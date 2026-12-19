@@ -3,6 +3,10 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
 #include "RHI.h"
+#include "Features/IModularFeatures.h"
+#if PLATFORM_WINDOWS
+#include "Windows/IDXGISwapchainProvider.h"
+#endif
 
 namespace ShooterUpscaling
 {
@@ -28,11 +32,24 @@ namespace ShooterUpscaling
 		if (IConsoleVariable* V = Find(Name)) V->Set(Value, ECVF_SetByGameSetting);
 	}
 
+	// Frame generation needs the window's swap chain, and the engine lets only one plugin have it: the first that asks.
+	// NVIDIA's asks only on cards that can generate frames, otherwise it is AMD's
+	static bool OwnsSwapChain(const TCHAR* Who)
+	{
+#if PLATFORM_WINDOWS
+		for (const IDXGISwapchainProvider* P : IModularFeatures::Get().GetModularFeatureImplementations<IDXGISwapchainProvider>(IDXGISwapchainProvider::GetModularFeatureName()))
+		{
+			if (P->SupportsRHI(ERHIInterfaceType::D3D12)) return FCString::Stristr(P->GetProviderName(), Who) != nullptr;
+		}
+#endif
+		return false;
+	}
+
 	// The NVIDIA plugins load on every card, but only do something on theirs
 	bool IsDLSSAvailable() { return IsRHIDeviceNVIDIA() && Find(CVarDLSSEnable) != nullptr; }
 	bool IsFSRAvailable() { return Find(CVarFSREnable) != nullptr; }
-	bool IsFSRFrameGenAvailable() { return Find(CVarFSRFrameGen) != nullptr; }
-	bool IsFrameGenAvailable() { return IsRHIDeviceNVIDIA() && Find(CVarFrameGen) != nullptr; }
+	bool IsFSRFrameGenAvailable() { return Find(CVarFSRFrameGen) != nullptr && OwnsSwapChain(TEXT("FSR")); }
+	bool IsFrameGenAvailable() { return IsRHIDeviceNVIDIA() && Find(CVarFrameGen) != nullptr && OwnsSwapChain(TEXT("Streamline")); }
 	bool IsReflexAvailable() { return IsRHIDeviceNVIDIA() && Find(CVarReflex) != nullptr; }
 
 	TArray<FMode> GetModes()
@@ -127,11 +144,12 @@ namespace ShooterUpscaling
 
 		// Frame generation needs DLSS-capable hardware and Reflex to keep input latency down
 		// With an FSR mode it is AMD's frame generation instead; never both
-		SetInt(CVarFSRFrameGen, bFSR && GetSavedFrameGen() ? 1 : 0);
+		SetInt(CVarFSRFrameGen, bFSR && IsFSRFrameGenAvailable() && GetSavedFrameGen() ? 1 : 0);
 		const bool bFrameGen = !bFSR && IsFrameGenAvailable() && GetSavedFrameGen();
 		const bool bReflex = bFrameGen || GetSavedReflex();
 		SetInt(CVarReflex, bReflex ? 1 : 0);
 		SetInt(CVarFrameGen, bFrameGen ? 1 : 0);
+		UE_LOG(LogTemp, Log, TEXT("[Upscaling] %s, frame generation %s (AMD's possible %d, NVIDIA's %d)"), *Mode->Key, bFrameGen ? TEXT("NVIDIA") : bFSR && IsFSRFrameGenAvailable() && GetSavedFrameGen() ? TEXT("AMD") : TEXT("off"), IsFSRFrameGenAvailable(), IsFrameGenAvailable());
 	}
 }
 

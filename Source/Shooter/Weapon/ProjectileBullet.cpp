@@ -2,6 +2,7 @@
 
 
 #include "ProjectileBullet.h"
+#include "Shooter/Weapon/HeadshotDamage.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/Character.h"
 #include "Shooter/ShooterCharacter.h"
@@ -71,7 +72,7 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 		if (Victim && Victim != OwnerCharacter && !Victim->IsElimed())
 		{
 			const bool bHeadMarker = Hit.BoneName == FName("head") || Hit.BoneName == FName("neck_01");
-			bHeadMarker ? OwnerCharacter->ShowHeadShotHitMarker() : OwnerCharacter->ShowHitMarker();
+			OwnerCharacter->NotifyHit(bHeadMarker, Victim);
 		}
 	}
 
@@ -99,7 +100,7 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 					DamageToCause = OwnerWeapon->CalculateDamageWithFalloff(Distance, BaseDamage);
 				}
 
-				UGameplayStatics::ApplyDamage(OtherActor, DamageToCause, OwnerController, this, UDamageType::StaticClass());
+				UGameplayStatics::ApplyDamage(OtherActor, DamageToCause, OwnerController, this, UHeadshotDamage::Type(bHeadShot));
 				Super::OnHit(HitCom, OtherActor, OtherComp, NormalImpulse, Hit);
 				Destroy();
 				return;
@@ -128,7 +129,7 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 			{
 				DamageToCause = FiringWeapon->CalculateDamageWithFalloff((Hit.ImpactPoint - TraceStart).Size(), BaseDamage);
 			}
-			UGameplayStatics::ApplyDamage(OtherActor, DamageToCause, FiringController, this, UDamageType::StaticClass());
+			UGameplayStatics::ApplyDamage(OtherActor, DamageToCause, FiringController, this, UHeadshotDamage::Type(bHeadShot));
 		}
 	}
 

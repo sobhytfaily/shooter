@@ -1,6 +1,7 @@
 
 
 #include "LagCompensationComponent.h"
+#include "Shooter/Weapon/HeadshotDamage.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Components/BoxComponent.h"
@@ -301,7 +302,7 @@ void ULagCompensationComponent::ProjectileServerScoreRequest_Implementation(ASho
 			DamageToApply,
 			Character->Controller,
 			FiringWeapon,
-			UDamageType::StaticClass()
+			UHeadshotDamage::Type(Confirm.bHeadShot)
 		);
 	}
 }
@@ -393,7 +394,7 @@ void ULagCompensationComponent::ServerScoreRequest_Implementation(AShooterCharac
 			DamageToApply,
 			Character->Controller,
 			Character->GetEqiuppedWeapon(),
-			UDamageType::StaticClass()
+			UHeadshotDamage::Type(Confirm.bHeadShot)
 		);
 	}
 }
@@ -466,7 +467,7 @@ void ULagCompensationComponent::ShotgunServerScoreRequest_Implementation(const T
 			TotalDamage,
 			Character->Controller,
 			ShooterWeapon,
-			UDamageType::StaticClass()
+			UHeadshotDamage::Type(Confirm.HeadShots.Contains(HitCharacter))
 		);
 	}
 }

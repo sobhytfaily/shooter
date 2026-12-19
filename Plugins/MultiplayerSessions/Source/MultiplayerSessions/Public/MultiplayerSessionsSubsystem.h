@@ -54,6 +54,30 @@ public:
 	FMultiplayerOnDestroySessionComplete MultiplayerOnDestroySessionComplete;
 	FMultiplayerOnStartSessionComplete MultiplayerOnStartSessionComplete;
 
+	// ---------------- What the server list shows, and private matches
+	// Set these before CreateSession. A private match is listed with a lock and only lets players in who know its code.
+	bool bDesiredPrivate = false;
+	FString DesiredCode;
+	// The code this player typed for the match it is joining; goes along as "?code="
+	FString JoinCode;
+
+	static FString MakeCode();
+	static FString GetMatchType(const FOnlineSessionSearchResult& Result);
+	static bool IsPrivate(const FOnlineSessionSearchResult& Result);
+	// Real players inside, without bots, and how many fit
+	static int32 GetPlayers(const FOnlineSessionSearchResult& Result);
+	static int32 GetCapacity(const FOnlineSessionSearchResult& Result);
+	static bool HasBots(const FOnlineSessionSearchResult& Result);
+	static bool IsCodeRight(const FOnlineSessionSearchResult& Result, const FString& Code);
+	// Host: true if somebody connecting with these URL options may come in (always in a public match)
+	bool IsWelcome(const FString& Options) const;
+	// Host of a private match: its code, otherwise empty
+	FString GetHostedCode() const;
+
+	// A Steam friend's "Join Game" or an accepted invite, waiting for the main menu to pick it up
+	FSimpleMulticastDelegate OnInviteReady;
+	bool TakeInvite(FOnlineSessionSearchResult& Out);
+
 	int32 DesiredNumPublicConnections{};
 	FString DesiredMatchType{};
 
@@ -68,6 +92,7 @@ public:
 	const FString& GetMigrationHostName() const { return NewHostName; }
 	const FString& GetMigrationMatchType() const { return SnapshotMatchType; }
 	int32 GetMigrationNumConnections() const { return SnapshotNumConnections; }
+	bool IsMigrationPrivate() const { return bSnapshotPrivate; }
 	void ClearMigration();
 protected:
 
@@ -116,6 +141,17 @@ private:
 	// Resolves the first local player's net id; false (and no side effects) if the world/player/id isn't ready (BUG-070)
 	bool GetLocalPlayerNetId(FUniqueNetIdRepl& OutNetId) const;
 
+	// Host: keeps the advertised player and bot count right
+	void TickHosting();
+	int32 PublishedPlayers = -1;
+	int32 PublishedBots = -1;
+	double LastPublishTime = 0.0;
+
+	void OnInviteAccepted(const bool bWasSuccessful, const int32 ControllerId, FUniqueNetIdPtr UserId, const FOnlineSessionSearchResult& InviteResult);
+	FDelegateHandle InviteHandle;
+	FOnlineSessionSearchResult Invite;
+	bool bInviteWaiting = false;
+
 	// Host migration state
 	bool TickMatchSnapshot(float DeltaTime);
 	void HandleNetworkFailure(UWorld* World, class UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString);
@@ -124,6 +160,7 @@ private:
 	double LastSnapshotTime = -1000.0;
 	FString SnapshotMatchType;
 	int32 SnapshotNumConnections = 4;
+	bool bSnapshotPrivate = false;
 	TArray<FString> SnapshotSuccessors;     // remaining players' ids (host excluded), sorted
 	TMap<FString, FString> SnapshotNames;   // id -> display name
 	FString LocalIdString;

@@ -1,5 +1,8 @@
 #include "BotAimComponent.h"
+#include "Shooter/AI/BotBrainComponent.h"
 #include "Shooter/AI/ShooterAIController.h"
+#include "Shooter/ShooterCharacter.h"
+#include "Shooter/Weapon.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -33,8 +36,11 @@ void UBotAimComponent::RerollOffset(float Now)
 void UBotAimComponent::AcquireTarget(AActor* NewTarget, float Now)
 {
 	Target = NewTarget;
-	BaseErrorDeg = Preset.InitialAimErrorDeg;
-	ReactionEndTime = Now + FMath::FRandRange(Preset.ReactionTimeMin, FMath::Max(Preset.ReactionTimeMin, Preset.ReactionTimeMax));
+	// Whoever waits with the gun up is quicker than whoever walks in
+	const AShooterAIController* Owner = Cast<AShooterAIController>(GetOwner());
+	const bool bWaiting = Owner && Owner->GetBotBrain() && Owner->GetBotBrain()->IsGuarding() && Owner->GetBotBrain()->IsAtHome() && Owner->GetPawn() && Owner->GetPawn()->GetVelocity().SizeSquared2D() < 60.f * 60.f;
+	BaseErrorDeg = Preset.InitialAimErrorDeg * (bWaiting ? 0.75f : 1.f);
+	ReactionEndTime = Now + FMath::FRandRange(Preset.ReactionTimeMin, FMath::Max(Preset.ReactionTimeMin, Preset.ReactionTimeMax)) * (bWaiting ? 0.65f : 1.f);
 	bAimHead = FMath::FRand() < Preset.HeadshotChance;
 	RerollOffset(Now);
 	OffsetCurrent = OffsetGoal;
@@ -81,6 +87,12 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 			if (Move->IsCrouching()) Effective *= 0.8f;
 		}
 	}
+	// A rifle that kicks harder is harder to hold for them too (a player feels it in the view)
+	if (AShooterCharacter* Me = Cast<AShooterCharacter>(MyPawn))
+	{
+		const AWeapon* Gun = Me->GetEqiuppedWeapon();
+		if (Gun && Gun->bAutomatic) Effective *= 1.f + 0.2f * FMath::Clamp(Gun->FirstPersonRecoil - 1.f, 0.f, 1.5f);
+	}
 	EffectiveErrorDeg = FMath::Min(Effective, 30.f);
 
 	// Slowly wandering offset direction so the error is not a fixed bias
@@ -90,7 +102,7 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 	}
 	OffsetCurrent = FMath::Vector2DInterpTo(OffsetCurrent, OffsetGoal, DeltaTime, 6.f);
 
-	// Chest, or head for the lucky ones
+	// Chest, or head for the lucky ones; behind cover, whatever still sticks out
 	float AimHeight = 40.f;
 	if (bAimHead)
 	{
@@ -106,8 +118,17 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 			AimHeight = 70.f;
 		}
 	}
-	const FVector BasePoint = VisibleTarget->GetActorLocation() + FVector(0.f, 0.f, AimHeight);
 	const FVector Eye = MyPawn->GetPawnViewLocation();
+	const AShooterCharacter* Shooter = Cast<AShooterCharacter>(VisibleTarget);
+	if (Now >= NextSpotTime)
+	{
+		NextSpotTime = Now + 0.15f;
+		FVector Spot;
+		const float Head = AimHeight;
+		SpotOffset = FVector(0.f, 0.f, Head);
+		if (Shooter && Shooter->GetVisibleSpot(Eye, MyPawn, Spot, bAimHead)) SpotOffset.Z = Spot.Z - Shooter->GetActorLocation().Z;
+	}
+	const FVector BasePoint = VisibleTarget->GetActorLocation() + SpotOffset;
 	const FVector ToBase = BasePoint - Eye;
 	const float Distance = ToBase.Size();
 	if (Distance < 1.f)

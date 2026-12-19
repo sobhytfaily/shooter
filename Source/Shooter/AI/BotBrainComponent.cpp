@@ -13,6 +13,8 @@
 #include "Engine/World.h"
 #include "Shooter/TeamsGameMode.h"
 #include "Shooter/CaptureTheFlagGameMode.h"
+#include "Shooter/Search/SearchGameMode.h"
+#include "Shooter/HUD/MatchIntro.h"
 
 namespace
 {
@@ -74,6 +76,7 @@ void UBotBrainComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 	const bool bVisible = bHaveTarget && Target.bCurrentlyVisible;
 
 	// A flag carrier keeps running home: it never stops to fight, chase or fetch (it still shoots from Roam)
+	const bool bUrgent = bSearchMatch && IsBombUrgent(Pawn);
 	const bool bCarrier = bCtfMatch && Pawn->IsHoldingTheFlag();
 	if (bCarrier && State != EBotBrainState::Roam)
 	{
@@ -96,8 +99,9 @@ void UBotBrainComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 	}
 	else if (State == EBotBrainState::Engage && Now - LastVisibleTime > LoseSightGrace)
 	{
-		EnterChase(bHaveTarget ? Target.LastKnownLocation : LastTargetLocation, Now);
+		if (bUrgent) EnterRoam(Now); else if (bGuarding) StayOnGuard(LastTargetLocation, Now); else EnterChase(bHaveTarget ? Target.LastKnownLocation : LastTargetLocation, Now);
 	}
+	else if (bUrgent && !bVisible && (State == EBotBrainState::Chase || State == EBotBrainState::Search || State == EBotBrainState::Fetch)) EnterRoam(Now);
 
 	// Interrupts: being shot, hearing combat
 	if (AI->GetLastDamageTime() > HandledDamageTime)
@@ -105,16 +109,17 @@ void UBotBrainComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		HandledDamageTime = AI->GetLastDamageTime();
 		if (!bCarrier && (State == EBotBrainState::Roam || State == EBotBrainState::Search || (State == EBotBrainState::Fetch && !IsFetchCommitted(Pawn))))
 		{
-			EnterChase(AI->GetLastDamageLocation(), Now);
+			if (bGuarding || bUrgent) StayOnGuard(AI->GetLastDamageLocation(), Now); else EnterChase(AI->GetLastDamageLocation(), Now);
 		}
 	}
 	if (AI->GetLastNoiseTime() > HandledNoiseTime)
 	{
 		HandledNoiseTime = AI->GetLastNoiseTime();
-		if (!bCarrier && State == EBotBrainState::Roam && Now >= NoiseCooldownEnd)
+		const bool bFarOff = bSearchMatch && FVector::Dist(AI->GetLastNoiseLocation(), Pawn->GetActorLocation()) > 2200.f;   // one's place matters more
+		if (!bCarrier && !bUrgent && !bFarOff && State == EBotBrainState::Roam && Now >= NoiseCooldownEnd)
 		{
 			NoiseCooldownEnd = Now + 4.f;
-			EnterChase(AI->GetLastNoiseLocation(), Now);
+			if (bGuarding) StayOnGuard(AI->GetLastNoiseLocation(), Now); else EnterChase(AI->GetLastNoiseLocation(), Now);
 		}
 	}
 
@@ -135,6 +140,13 @@ void UBotBrainComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		break;
 	case EBotBrainState::Fetch:
 		UpdateFetch(Pawn, AI, Now);
+		if (State == EBotBrainState::Fetch && bVisible && GrenadePhase == EGrenadePhase::None)
+		{
+			// Shoot on the way
+			Pawn->SetBotSprint(false);
+			UpdateFiring(Pawn, AI, Target.Actor->GetActorLocation() + FVector(0.f, 0.f, 40.f), Now);
+		}
+		else if (!bVisible) StopFiring(Pawn);
 		break;
 	case EBotBrainState::Cover:
 		UpdateCover(Pawn, AI, bHaveTarget, Target, Now);
@@ -174,6 +186,12 @@ void UBotBrainComponent::ResetForPawn(AShooterCharacter* NewPawn, AShooterAICont
 	bTeamDwelling = false;
 	NextTeamEvalTime = 0.f;
 	bTeamsMatch = GetWorld() && Cast<ATeamsGameMode>(GetWorld()->GetAuthGameMode()) != nullptr;
+	bSearchMatch = GetWorld() && Cast<ASearchGameMode>(GetWorld()->GetAuthGameMode()) != nullptr;
+	SearchHoldUntil = 0.f;
+	SearchThrowUntil = 0.f;
+	SearchNoticedUntil = 0.f;
+	bGuarding = false;
+	SearchWatch = FVector::ZeroVector;
 	bCtfMatch = GetWorld() && Cast<ACaptureTheFlagGameMode>(GetWorld()->GetAuthGameMode()) != nullptr;
 	LastEngageRange = -1.f;
 	NextItemScanTime = Now + FMath::FRandRange(3.f, 8.f); // let the spawn weapon settle, spread the bots' scans
@@ -192,6 +210,7 @@ void UBotBrainComponent::EnterState(EBotBrainState NewState, float Now)
 		bBotCrouching = false;
 		if (AShooterCharacter* Crouched = CachedPawn.Get()) Crouched->UnCrouch();
 	}
+	if (NewState != EBotBrainState::Roam && CachedPawn.IsValid()) CachedPawn->SetUsingBomb(false);   // hands back on the gun
 	State = NewState;
 	StateEnterTime = Now;
 	bHasMoveGoal = false;
@@ -226,8 +245,21 @@ void UBotBrainComponent::EnterChase(const FVector& Goal, float Now)
 	ChaseStartTime = Now;
 }
 
+FString UBotBrainComponent::Describe() const
+{
+	return FString::Printf(TEXT("%s%s%s"), *UEnum::GetValueAsString(State).RightChop(17), bGuarding ? TEXT(" guard") : TEXT(""), State == EBotBrainState::Roam ? bTeamDwelling ? TEXT(" stands") : TEXT(" walks") : TEXT(""));
+}
+
+void UBotBrainComponent::StayOnGuard(const FVector& LookAt, float Now)
+{
+	if (State != EBotBrainState::Roam) EnterRoam(Now);
+	SearchNoticed = LookAt;
+	SearchNoticedUntil = Now + FMath::FRandRange(3.f, 5.f);
+}
+
 void UBotBrainComponent::EnterSearch(const FVector& Center, float Now)
 {
+	if (bSearchMatch) { EnterRoam(Now); return; }   // the round has a clock: back to the objective
 	EnterState(EBotBrainState::Search, Now);
 	StopFiring(CachedPawn.Get());
 	SearchPoints.Reset();
@@ -252,10 +284,10 @@ void UBotBrainComponent::EnterSearch(const FVector& Center, float Now)
 
 void UBotBrainComponent::UpdateRoam(AShooterCharacter* Pawn, AShooterAIController* AI, float Now)
 {
-	if (Now >= NextItemScanTime)
+	if (Now >= NextItemScanTime && !(bSearchMatch && (Pawn->IsUsingBomb() || IsBombUrgent(Pawn))))
 	{
 		NextItemScanTime = Now + FMath::FRandRange(1.5f, 2.5f);
-		if (TryStartFetch(Pawn, AI, Now))
+		if (bSearchMatch ? TryStartFetch(Pawn, AI, Now, 900.f) : TryStartFetch(Pawn, AI, Now))
 		{
 			return;
 		}
@@ -267,7 +299,7 @@ void UBotBrainComponent::UpdateRoam(AShooterCharacter* Pawn, AShooterAIControlle
 	if (bRoamDwelling)
 	{
 		Pawn->SetBotSprint(false);
-		AI->SetLookOverride(Pawn->GetPawnViewLocation() + RoamLookDir * 1000.f);
+		AI->SetLookOverride(Pawn->GetPawnViewLocation() + RoamLookDir.RotateAngleAxis(bOnLookout ? FMath::Sin(Now * 0.45f) * 50.f : 0.f, FVector::UpVector) * 1000.f);
 		if (Now >= RoamDwellEnd)
 		{
 			bRoamDwelling = false;
@@ -296,7 +328,7 @@ void UBotBrainComponent::UpdateRoam(AShooterCharacter* Pawn, AShooterAIControlle
 	if (HasArrived(Pawn, AI, ArriveRadius))
 	{
 		bRoamDwelling = true;
-		RoamDwellEnd = Now + FMath::FRandRange(1.f, 3.f);
+		RoamDwellEnd = Now + (bOnLookout ? FMath::FRandRange(10.f, 20.f) : FMath::FRandRange(1.f, 3.f));
 		StopMoving(AI);
 	}
 }
@@ -320,7 +352,8 @@ void UBotBrainComponent::UpdateEngage(AShooterCharacter* Pawn, AShooterAIControl
 		int32 Mag1 = 0, Cap1 = 0, Carried1 = 0; bool bAuto1 = true, bSecUsable1 = false;
 		Pawn->GetBotWeaponStatus(Mag1, Cap1, Carried1, bAuto1, bSecUsable1);
 		const bool bDry = Mag1 + Carried1 <= 0 && !bSecUsable1;   // nothing to shoot with: go anywhere for a gun or ammo
-		const float GrabRadius = bDry ? 100000.f : (IsUnderArmed(Pawn) ? 1200.f : (bOneGun ? 700.f : 0.f));
+		// Never turn away from somebody close by to pick something up
+		const float GrabRadius = bDry ? 100000.f : (LastEngageRange < 900.f ? 0.f : (IsUnderArmed(Pawn) ? 1200.f : (bOneGun ? 700.f : 0.f)));
 		if (GrabRadius > 0.f && TryStartFetch(Pawn, AI, Now, GrabRadius))
 		{
 			return;
@@ -473,7 +506,10 @@ void UBotBrainComponent::UpdateFiring(AShooterCharacter* Pawn, AShooterAIControl
 	const UBotAimComponent* Aim = AI->GetBotAim();
 	const FBotDifficultyPreset Preset = Aim ? Aim->GetPreset() : FBotDifficultyPreset();
 	const float ToleranceDeg = (Distance < 500.f ? 20.f : 10.f) + (Aim ? Aim->GetErrorDegrees() : 0.f);
-	const bool bReacted = Aim == nullptr || Aim->IsReadyToFire();
+	// Nobody is shot while the opening still dives down to them
+	const AShooterGameMode* Mode = GetWorld()->GetAuthGameMode<AShooterGameMode>();
+	const bool bOpening = Mode && Mode->MatchTime - Mode->GetCountdownTime() < AMatchIntroCamera::DiveSeconds + 0.5f;
+	const bool bReacted = !bOpening && (Aim == nullptr || Aim->IsReadyToFire());
 	const bool bAligned = bReacted && Distance > 1.f && Distance < MaxFireRange
 		&& FVector::DotProduct(ToTarget / Distance, AI->GetControlRotation().Vector()) >= FMath::Cos(FMath::DegreesToRadians(FMath::Min(ToleranceDeg, 60.f)))
 		&& !(bTeamsMatch && IsAllyInLineOfFire(Pawn, AI, TargetLocation)); // never shoot through a teammate
@@ -667,6 +703,10 @@ bool UBotBrainComponent::PickRoamGoal(AShooterCharacter* Pawn, FVector& OutGoal,
 	const FVector MyLocation = Pawn->GetActorLocation();
 	OutLookDir = FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f).Vector();
 
+	// Now and then up a ladder, to look around from there for a while
+	bOnLookout = !bSearchMatch && FMath::FRand() < 0.16f && PickLookout(Pawn, MyLocation, 6000.f, OutGoal, OutLookDir);
+	if (bOnLookout) return true;
+
 	// Mostly go to a hand-placed hint, sometimes just wander
 	if (FMath::FRand() < 0.7f)
 	{
@@ -724,9 +764,19 @@ void UBotBrainComponent::PickStrafeDestination(AShooterCharacter* Pawn, AShooter
 	float Forward = FMath::FRandRange(-100.f, 150.f);
 	if (Distance > MaxRange) Forward = 500.f;
 	else if (Distance < MinRange) Forward = -400.f;
+	if (bGuarding) Forward = FMath::FRandRange(-120.f, 60.f);
 	if (Now < RetreatUntil) Forward = -450.f; // just threw a smoke: back off behind it
 
 	NextStrafeTime = Now + FMath::FRandRange(0.8f, 1.6f);
+	if (bGuarding && Distance > 900.f && FMath::FRand() < 0.45f && Now >= RetreatUntil)
+	{
+		// Down on one knee and steady, instead of dancing about
+		bBotCrouching = true;
+		CrouchUntil = NextStrafeTime;
+		Pawn->Crouch();
+		StopMoving(AI);
+		return;
+	}
 	const bool bFlanking = Now < FlankUntil;
 	if (!bFlanking && FMath::FRand() < 0.6f)
 	{
@@ -750,7 +800,7 @@ void UBotBrainComponent::PickStrafeDestination(AShooterCharacter* Pawn, AShooter
 
 	for (int32 Attempt = 0; Attempt < 2; ++Attempt)
 	{
-		const float Lateral = bFlanking ? FMath::FRandRange(700.f, 1100.f) : FMath::FRandRange(250.f, 450.f);
+		const float Lateral = bFlanking ? FMath::FRandRange(700.f, 1100.f) : bGuarding ? FMath::FRandRange(120.f, 280.f) : FMath::FRandRange(250.f, 450.f);
 		const FVector Wanted = MyLocation + Right * StrafeSign * Lateral + ToTarget * Forward;
 		FVector OnNav;
 		if (ProjectToNav(Wanted, OnNav) && MoveTo(AI, OnNav, 40.f))

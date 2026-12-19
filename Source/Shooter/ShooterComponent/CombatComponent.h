@@ -30,18 +30,44 @@ public:
 	void AttachActorToRightHand(AActor* ActorToAttach);
 	void AttachActorToLeftHand(AActor* ActorToAttach);
 	void AttachActorToBackPack(AActor* ActorToAttach);
+	/** Pistols and submachine guns sit on the right thigh, everything longer on the back */
+	static bool GoesOnThigh(const AWeapon* Weapon);
+	/** The empty case on the thigh, same measures */
+	UPROPERTY(EditAnywhere, Category = "Holster")
+	FVector HolsterCase = FVector(6.f, 1.f, -6.f);
+	UPROPERTY()
+	TObjectPtr<class UStaticMeshComponent> Holster;
+	UPROPERTY()
+	TObjectPtr<class UStaticMesh> HolsterMesh;
+	void UpdateHolster();
+	/** A place on the standing figure, as it lies on the right thigh bone */
+	bool OnThigh(const FQuat& Turn, const FVector& Place, FTransform& Out) const;
+	/** Muzzle down, grip to the rear: from the thigh bone, out to the side / forward / up, in cm and the standing pose */
+	UPROPERTY(EditAnywhere, Category = "Holster")
+	FVector HolsterPistol = FVector(10.f, -8.f, -8.f);
+	UPROPERTY(EditAnywhere, Category = "Holster")
+	FVector HolsterSmg = FVector(9.5f, -2.f, -8.f);
+	/** Muzzle a little to the back, and the gun following the thigh outwards */
+	UPROPERTY(EditAnywhere, Category = "Holster")
+	FVector2D HolsterTilt = FVector2D(10.f, -3.f);
 	void AttachFlagToLeftHand(AWeapon* Flag);
 
 	void DropEquippedWeapon();
 	void Reload();
 	void FireButtonPressed(bool bPressed);
+	/** Auto, burst, single, auto: rifles only */
+	void NextFireMode();
 	UFUNCTION(BlueprintCallable)
 	void ShotgunShellReload();
+	void LoopShellReload();
 	void JumpToShotgunEnd();
 	/** Server: adds carried ammo. Returns false (nothing added) for an untracked type or when already at MaxCarriedAmmo. */
 	bool PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount);
 	/** Server: add frags / smokes up to the carry limit. False when already full. */
 	bool PickUpGrenades(bool bSmoke, int32 Amount);
+
+	/** Server: the rifle a round starts with goes into the hands, the pistol moves to the back */
+	void TakeStartRifle(class AWeapon* Rifle);
 
 	bool bLocallyReloading = false;
 
@@ -125,6 +151,10 @@ protected:
 		void UpdateBotHitTarget();
 		// True when the pawn is driven by a human with a screen (HUD, crosshair, camera FOV)
 		bool IsHumanControlled() const;
+public:
+		/** Crosshair, aim point and zoom run only for the player's own pawn. Called whenever controller or player state arrive, in any order */
+		void RefreshLocalControl();
+protected:
 
 		void SetHudCrosshairs(float DeltaTime);
 
@@ -146,6 +176,16 @@ protected:
 		void ServerThrowSmokeGernade();
 		UPROPERTY(EditAnywhere)
 		TSubclassOf<class AProjectile> SmokeGernadeClass;
+		UPROPERTY(EditAnywhere)
+		TSubclassOf<class AProjectile> FlashClass;
+		/** What the second grenade slot holds: smoke, or flashbangs instead */
+		UPROPERTY(Replicated)
+		bool bFlash = false;
+		UFUNCTION(Server, Reliable)
+		void ServerSetFlash(bool bNew);
+		/** The player's choice of the last time, sent to the server once per life */
+		bool bFlashKnown = false;
+		TSubclassOf<class AProjectile> GetSlotClass(bool bSlot) const;
 
 			// Track which grenade type is being thrown
 				bool bThrowingSmokeGernade = false;
@@ -168,6 +208,13 @@ protected:
 				UFUNCTION(Server, Reliable)
 				void ServerReleaseGrenade(const FVector_NetQuantize& Target);
 				void SpawnGrenade(const FVector_NetQuantize& Target, bool bSmoke);
+				/** Cooking: the frag's fuse burns from the moment the pin is pulled. Seconds it has left, or a full fuse when none is held */
+				float FragPulledAt = 0.f;
+				float GetFragFuse() const;
+				float GetFragFuseLeft() const;
+				/** Server: how long this grenade may be held. A frag goes off in the hand, a smoke is thrown */
+				void StartMaxHoldTimer(bool bSmoke);
+				FTimerHandle GrenadeLaunchTimer;
 				// Server only: spawns the projectile actor. Returns false if nothing was spawned (caller refunds).
 				bool SpawnGrenadeProjectile(const FVector_NetQuantize& Target, bool bSmoke);
 				void FinishGrenadeThrow();
@@ -265,6 +312,9 @@ protected:
 	float AimWalkSpeed;
 
 	bool bFireButtonPressed;
+	int32 BurstLeft = 0;                  // shots the running burst still has to fire
+	TWeakObjectPtr<AWeapon> BurstGun;
+	EFireMode GetFireMode() const;
 
 	// HUD and Crosshairs
 
@@ -394,8 +444,16 @@ public:
 public:
 	/** Local player: the throw is wound up and waiting for the button to be released */
 	FORCEINLINE bool IsHoldingGrenade() const { return bGrenadeHeld; }
+	/** Held frag, for the HUD: seconds until it goes off and the length of a whole fuse. False when none is cooking */
+	bool GetCooking(float& OutLeft, float& OutFuse) const;
+	int32 LastCookBeat = -1;
 	FORCEINLINE int32 GetGernades() const { return Gerandes; }
 	FORCEINLINE int32 GetSmokeGernades() const { return SmokeGerandes; }
+	bool HasFlash() const { return bFlash; }
+	/** Smoke or flash. Not while one is in the hand */
+	void SetFlash(bool bNew);
+	void SwitchTactical();
+	double TacticalChanged = -10.0;   // for the HUD
 	// Read-only access for the match HUD (UMatchHudWidget)
 	FORCEINLINE AWeapon* GetHudEquippedWeapon() const { return EquippedWeapon; }
 	FORCEINLINE AWeapon* GetHudSecondaryWeapon() const { return SecondaryWeapon; }

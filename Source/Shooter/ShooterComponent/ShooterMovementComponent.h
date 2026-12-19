@@ -50,6 +50,8 @@ public:
 
 	virtual bool IsMovingOnGround() const override;
 	virtual float GetMaxBrakingDeceleration() const override;
+	/** On a ladder: drawn to its middle, unless the player steps aside */
+	virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
 
 protected:
 	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;

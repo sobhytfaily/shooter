@@ -37,3 +37,9 @@ Combat anim-notify callbacks are listed in combat.md.
 
 ## Open issues
 PERF-007 (empty ticks on `APickUp`, `APickUpSpawnPoint`, `UBuffComponent`), DEBT items in KNOWN_ISSUES.md.
+
+## Loading screens (`HUD/LoadingScreens`)
+`ULoadingScreens` (game instance subsystem) draws one Slate screen in two stages: the movie player while `LoadMap` blocks the game thread, then the same screen over the viewport until a player is there and shaders and textures are in (at most 7 s in a match, 3 s in the menu). Seamless travel starts with the second stage. Off in the editor and in `-Playtest` runs unless `-PlaytestLoading` is given. Whatever it draws must exist before loading starts: no new UObjects in `OnPaint`.
+
+## Poses made in code (`ShooterAnimInstance`)
+After the graph: stride, pistol hold, lean, bomb work (`WorkOnBomb`), ladder (`Climb`), toes. They need no clips, only the ladder's base clip `climbingLadder`.

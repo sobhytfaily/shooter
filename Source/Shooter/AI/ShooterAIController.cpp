@@ -16,6 +16,7 @@
 #include "TimerManager.h"
 #include "Engine/World.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 
 AShooterAIController::AShooterAIController()
@@ -96,6 +97,8 @@ void AShooterAIController::OnPossess(APawn* InPawn)
 	if (InPawn)
 	{
 		InPawn->OnTakeAnyDamage.AddUniqueDynamic(this, &AShooterAIController::HandlePawnDamaged);
+		if (AShooterCharacter* Soldier = Cast<AShooterCharacter>(InPawn); Soldier && Soldier->GetCombatComponent()) Soldier->GetCombatComponent()->SetFlash(bCarriesFlash);
+		DazzledUntil = 0.f;
 		// Path following must accelerate like a player: by default it sets velocity directly with zero acceleration,
 		// and the anim blueprint keys idle/run off "is accelerating", so bots slid across the floor (moonwalk)
 		if (ACharacter* BotCharacter = Cast<ACharacter>(InPawn))
@@ -259,7 +262,20 @@ bool AShooterAIController::GetBestTarget(FBotTargetMemory& OutTarget) const
 	}
 	if (Best == nullptr) return false;
 	OutTarget = *Best;
+	if (IsDazzled()) OutTarget.bCurrentlyVisible = false;
 	return true;
+}
+
+void AShooterAIController::Dazzle(float Power)
+{
+	if (Power < 0.12f || GetWorld() == nullptr) return;
+	DazzledUntil = FMath::Max(DazzledUntil, GetWorld()->GetTimeSeconds() + 0.5f + 2.9f * Power);
+	if (AShooterCharacter* Soldier = Cast<AShooterCharacter>(GetPawn()))
+	{
+		if (Soldier->GetCombatComponent()) Soldier->GetCombatComponent()->FireButtonPressed(false);
+		Soldier->SetUsingBomb(false);
+	}
+	UE_LOG(LogTemp, Log, TEXT("[Flash] %s dazzled %.2f"), *GetNameSafe(GetPlayerState<APlayerState>()), Power);
 }
 
 void AShooterAIController::SetLookOverride(const FVector& Point)

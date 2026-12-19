@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Navigation/NavLinkProxy.h"
+#include "Shooter/ShooterComponent/Ladder.h"
 #include "ShooterNavLinkProxy.generated.h"
 
 /**
@@ -30,7 +31,7 @@ public:
 
 	// Give up after this long (blocked ladder) and let path following repath
 	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "1.0"))
-	float MaxClimbTime = 8.f;
+	float MaxClimbTime = 14.f;
 
 	// Going up: climb until the feet are this far above the top point before stepping off
 	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "0.0"))
@@ -42,7 +43,7 @@ public:
 
 	// How often the climb is updated while a bot is on the link (seconds). No cost when nobody climbs.
 	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "0.01"))
-	float UpdateInterval = 0.05f;
+	float UpdateInterval = 0.01f;
 
 protected:
 	virtual void BeginPlay() override;
@@ -58,8 +59,10 @@ private:
 		double StartTime = 0.0;
 		bool bGoingUp = true;
 		bool bAtHeight = false;
+		bool bAtLadder = false;   // going down: over the rungs
 	};
 	TMap<TWeakObjectPtr<class AShooterCharacter>, FClimb> Climbers;
+	FLadder Ladder;
 	FTimerHandle ClimbTimer;
 
 	void UpdateClimbers();

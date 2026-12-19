@@ -35,9 +35,13 @@ public:
 	// Font of the Host button's label, so panels opened from the menu can match its look
 	FSlateFontInfo GetMenuFont() const;
 
-	// Called by the MULTIPLAYER panel
-	void HostFromPanel(const FString& InMatchType, int32 InPlayers);
-	void FindFromPanel(const FString& InMatchType);
+	// Called by the server list and the hosting page. Code: empty for a public match
+	void HostFromPanel(const FString& InMatchType, int32 InPlayers, const FString& Code);
+	void FindFromPanel();
+	void JoinFromPanel(const FOnlineSessionSearchResult& Result, const FString& Code);
+	void OpenCreatePage();
+	bool IsCreatePageOpen() const;
+	void OnCreatePageClosed();
 	void OnMultiplayerPanelClosed();
 	
 protected:
@@ -95,11 +99,18 @@ private:
 
 	void MenuTearDown();
 
-	// MULTIPLAYER panel (mode + player count) that replaced the Blueprint's checkboxes and text box
+	// Server list behind the MULTIPLAYER button
+	UPROPERTY()
+	TObjectPtr<class UServerListPanel> ServerList;
+	void OpenServerList();
+	class APlayerController* GetPlayer() const;
+	// A friend's match from Steam (Join Game, or an accepted invite)
+	void TakeInvite();
+	// Hosting page
 	UPROPERTY()
 	TObjectPtr<class UMultiplayerPanel> MultiplayerPanel;
-	void OpenMultiplayerPanel();
-	void PanelError(const FString& Message);
+	void PanelStatus(bool bBusy, const FString& Message);
+	void PanelError(const FString& Message) { PanelStatus(false, Message); }
 
 	// Host migration: host a new lobby, or keep searching for the new host's lobby
 	void StartHostMigration();

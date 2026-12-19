@@ -1,5 +1,3 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
 #pragma once
 
 #include "CoreMinimal.h"
@@ -7,7 +5,7 @@
 #include "ProjectileSmokeGranade.generated.h"
 
 /**
- * Smoke grenade that creates a smoke cloud instead of explosion
+ * Smoke grenade: no damage, leaves a cloud (ASmokeCloud) where it comes to rest
  */
 UCLASS()
 class SHOOTER_API AProjectileSmokeGranade : public AProjectileGranade
@@ -19,22 +17,6 @@ public:
 	virtual void Destroyed() override;
 
 protected:
-	// Smoke effect settings
-	UPROPERTY(EditAnywhere, Category = "Smoke")
-	class UParticleSystem* SmokeEffect;
-
-	UPROPERTY(EditAnywhere, Category = "Smoke")
-	class UNiagaraSystem* SmokeFogSystem;
-
-	UPROPERTY(EditAnywhere, Category = "Smoke")
-	float SmokeDuration = 10.f;  // How long smoke lasts
-
-	UPROPERTY(EditAnywhere, Category = "Smoke")
-	float SmokeRadius = 500.f;   // Radius of smoke cloud
-
 	UPROPERTY(EditAnywhere, Category = "Smoke")
 	class USoundCue* SmokeDeploySound;
-
-private:
-	void DeploySmokeCloud();
 };

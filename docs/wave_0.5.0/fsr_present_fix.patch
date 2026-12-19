@@ -1,0 +1,148 @@
+--- a/Plugins/FSR/Source/FFXFrameInterpolation/Private/FFXFrameInterpolation.cpp	2026-12-19 17:21:43.308463500 +0200
++++ b/Plugins/FSR/Source/FFXFrameInterpolation/Private/FFXFrameInterpolation.cpp	2026-12-19 17:21:43.477485100 +0200
+@@ -221,6 +221,8 @@
+ 	{
+ 		if (Result->InitSwapChain(Backend, Flags, RenderSize, DisplaySize, RawSwapChain, Queue, Format, Api))
+ 		{
++			// Shooter: hold on to it. The viewport drops it when Streamline installs its own, and SwapChains would keep a dead pointer
++			Result->AddRef();
+ 			SwapChains.Add(RawSwapChain, Result);
+ 		}
+ 	}
+@@ -237,7 +239,7 @@
+ 	auto Viewport = GameViewport ? GameViewport->Viewport : nullptr;
+ 	
+ 	FViewportRHIRef ViewportRHI = GetRHIViewport(Viewport);
+-	FFXFrameInterpolationCustomPresent* Presenter = ViewportRHI.IsValid() ? (FFXFrameInterpolationCustomPresent*)ViewportRHI->GetCustomPresent() : nullptr;
++	FFXFrameInterpolationCustomPresent* Presenter = ViewportRHI.IsValid() ? FFXFrameInterpolationCustomPresent::From(ViewportRHI->GetCustomPresent()) : nullptr;
+ 	if (Presenter)
+ 	{
+ 		if ((Presenter->GetMode() == EFFXFrameInterpolationPresentModeNative) || Presenter->GetUseFFXSwapchain())
+@@ -276,12 +278,21 @@
+ 	if (GEngine && GEngine->GameViewport)
+ 	{
+ 		FViewportRHIRef ViewportRHI = GetRHIViewport(GEngine->GameViewport->Viewport);
+-		if (ViewportRHI.IsValid() && ViewportRHI->GetCustomPresent() == nullptr)
++		// Shooter: also take over from another plugin's custom present (Streamline leaves its own behind) while our frame generation is on
++		FRHICustomPresent* InPlace = ViewportRHI.IsValid() ? ViewportRHI->GetCustomPresent() : nullptr;
++		const bool bForeign = InPlace && FFXFrameInterpolationCustomPresent::From(InPlace) == nullptr;
++		if (ViewportRHI.IsValid() && (InPlace == nullptr || (bForeign && CVarEnableFFXFI.GetValueOnAnyThread() != 0)))
+ 		{
+ 			void* NativeSwapChain = ViewportRHI->GetNativeSwapChain();
+ 			FFXFrameInterpolationCustomPresent** PresentHandler = SwapChains.Find(NativeSwapChain);
+ 			if (PresentHandler)
+ 			{
++				if (bForeign)
++				{
++					// Nothing may still be presenting through it, and it lets go of its back buffers
++					FlushRenderingCommands();
++					InPlace->OnBackBufferResize();
++				}
+ 				(*PresentHandler)->InitViewport(GEngine->GameViewport->Viewport, ViewportRHI);
+ 			}
+ 		}
+@@ -295,7 +306,7 @@
+ 	auto Viewport = GameViewport ? GameViewport->Viewport : nullptr;
+ 	
+ 	FViewportRHIRef ViewportRHI = GetRHIViewport(Viewport);
+-	FFXFrameInterpolationCustomPresent* Presenter = ViewportRHI.IsValid() ? (FFXFrameInterpolationCustomPresent*)ViewportRHI->GetCustomPresent() : nullptr;
++	FFXFrameInterpolationCustomPresent* Presenter = ViewportRHI.IsValid() ? FFXFrameInterpolationCustomPresent::From(ViewportRHI->GetCustomPresent()) : nullptr;
+ 	if (CVarEnableFFXFI.GetValueOnAnyThread() != 0 && Presenter && Presenter->GetMode() == EFFXFrameInterpolationPresentModeRHI)
+ 	{
+ 		double CurrentTime = FPlatformTime::Seconds();
+@@ -885,7 +896,7 @@
+ 	auto GameViewport = Engine ? Engine->GameViewport : nullptr;
+ 	auto Viewport = GameViewport ? GameViewport->Viewport : nullptr;
+ 	auto ViewportRHI = GetRHIViewport(Viewport);
+-	FFXFrameInterpolationCustomPresent* Presenter = ViewportRHI.IsValid() ? (FFXFrameInterpolationCustomPresent*)ViewportRHI->GetCustomPresent() : nullptr;
++	FFXFrameInterpolationCustomPresent* Presenter = ViewportRHI.IsValid() ? FFXFrameInterpolationCustomPresent::From(ViewportRHI->GetCustomPresent()) : nullptr;
+ 	FTextureRHIRef BackBuffer = Viewport ? Viewport->GetRenderTargetTexture() : nullptr;
+ 	bool bAllowed =
+ 		CVarEnableFFXFI.GetValueOnAnyThread() != 0
+@@ -1058,7 +1069,7 @@
+ 	check(Viewport == nullptr || Viewport == *(FViewportRHIRef*)ViewportRHIPtr);
+ #endif
+ 
+-	FFXFrameInterpolationCustomPresent* PresentHandler = Viewport.IsValid() ? (FFXFrameInterpolationCustomPresent*)Viewport->GetCustomPresent() : nullptr;
++	FFXFrameInterpolationCustomPresent* PresentHandler = Viewport.IsValid() ? FFXFrameInterpolationCustomPresent::From(Viewport->GetCustomPresent()) : nullptr;
+ 
+ 	if (IsInGameThread() && PresentHandler && PresentHandler->Enabled() && CVarEnableFFXFI.GetValueOnAnyThread())
+ 	{
+@@ -1093,7 +1104,7 @@
+ #else
+ 						FTextureRHIRef BackBuffer = RHICmdList.GetViewportBackBuffer(Viewport);
+ #endif
+-						FFXFrameInterpolationCustomPresent* Presenter = (FFXFrameInterpolationCustomPresent*)Viewport->GetCustomPresent();
++						FFXFrameInterpolationCustomPresent* Presenter = FFXFrameInterpolationCustomPresent::From(Viewport->GetCustomPresent());
+ 						if (Presenter && BackBufferRT.IsValid())
+ 						{
+ 							this->CalculateFPSTimings();
+@@ -1147,7 +1158,7 @@
+ 		ENQUEUE_RENDER_COMMAND(UpdateWindowBackBufferCommand)(
+ 			[Viewport](FRHICommandListImmediate& RHICmdList)
+ 			{
+-				FFXFrameInterpolationCustomPresent* Presenter = (FFXFrameInterpolationCustomPresent*)Viewport->GetCustomPresent();
++				FFXFrameInterpolationCustomPresent* Presenter = FFXFrameInterpolationCustomPresent::From(Viewport->GetCustomPresent());
+ 				if (Presenter)
+ 				{
+ 					Presenter->SetCustomPresentStatus(FFXFrameInterpolationCustomPresentStatus::PresentRT);
+@@ -1169,7 +1180,7 @@
+ {
+     /** Callback for when a backbuffer is ready for reading (called on render thread) */
+ 	FViewportRHIRef Viewport = GetRHIViewport(SlateWindow);
+-    FFXFrameInterpolationCustomPresent* Presenter = Viewport ? (FFXFrameInterpolationCustomPresent*)Viewport->GetCustomPresent() : nullptr;
++    FFXFrameInterpolationCustomPresent* Presenter = Viewport ? FFXFrameInterpolationCustomPresent::From(Viewport->GetCustomPresent()) : nullptr;
+ 
+ #if UE_VERSION_AT_LEAST(5, 8, 0)
+ 	FTextureRHIRef BackBuffer = ViewportProvider.GetBackBufferResource();
+--- a/Plugins/FSR/Source/FFXFrameInterpolation/Private/FFXFrameInterpolationCustomPresent.cpp	2026-12-19 17:21:43.313464700 +0200
++++ b/Plugins/FSR/Source/FFXFrameInterpolation/Private/FFXFrameInterpolationCustomPresent.cpp	2026-12-19 17:21:43.476487200 +0200
+@@ -233,6 +233,20 @@
+ 	return Resource;
+ }
+ 
++// Shooter: every custom present of ours that is alive, so that others can be told apart
++static FCriticalSection GFFXPresentsLock;
++static TSet<FRHICustomPresent*> GFFXPresents;
++
++FFXFrameInterpolationCustomPresent* FFXFrameInterpolationCustomPresent::From(FRHICustomPresent* Present)
++{
++	if (Present == nullptr)
++	{
++		return nullptr;
++	}
++	FScopeLock Lock(&GFFXPresentsLock);
++	return GFFXPresents.Contains(Present) ? static_cast<FFXFrameInterpolationCustomPresent*>(Present) : nullptr;
++}
++
+ FFXFrameInterpolationCustomPresent::FFXFrameInterpolationCustomPresent()
+ : Backend(nullptr)
+ , RHIViewport(nullptr)
+@@ -250,10 +264,14 @@
+ , LastRequestedFIProvider(0)
+ {
+ 	FMemory::Memzero(Desc);
++	FScopeLock Lock(&GFFXPresentsLock);
++	GFFXPresents.Add(this);
+ }
+ 
+ FFXFrameInterpolationCustomPresent::~FFXFrameInterpolationCustomPresent()
+ {
++	FScopeLock Lock(&GFFXPresentsLock);
++	GFFXPresents.Remove(this);
+ }
+ 
+ void FFXFrameInterpolationCustomPresent::InitViewport(FViewport* InViewport, FViewportRHIRef ViewportRHI)
+--- a/Plugins/FSR/Source/FFXFrameInterpolation/Private/FFXFrameInterpolationCustomPresent.h	2026-12-19 17:21:43.318465700 +0200
++++ b/Plugins/FSR/Source/FFXFrameInterpolation/Private/FFXFrameInterpolationCustomPresent.h	2026-12-19 17:21:43.475484800 +0200
+@@ -112,6 +112,10 @@
+ 	FFXFrameInterpolationCustomPresent();
+ 	virtual ~FFXFrameInterpolationCustomPresent();
+ 
++	// Shooter: the viewport may hold another plugin's custom present (NVIDIA Streamline installs its own for DLSS-G).
++	// Returns null for those; casting them blindly corrupts memory.
++	static FFXFrameInterpolationCustomPresent* From(FRHICustomPresent* Present);
++
+     // Called by our custom code for intialising the swap chain.
+     bool InitSwapChain(IFFXSharedBackend* InBackend, uint32_t Flags, FIntPoint RenderSize, FIntPoint DisplaySize, FfxSwapchain RawSwapChain, FfxCommandQueue Queue, FfxApiSurfaceFormat Format, EFFXBackendAPI Api);
+ 

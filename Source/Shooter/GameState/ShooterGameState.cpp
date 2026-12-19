@@ -3,6 +3,7 @@
 
 #include "ShooterGameState.h"
 #include "Net/UnrealNetwork.h"
+#include "Shooter/Search/Bomb.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 
@@ -12,6 +13,22 @@ void AShooterGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(AShooterGameState, TopScoringPlayers);
 	DOREPLIFETIME(AShooterGameState, GreenTeamScore);
 	DOREPLIFETIME(AShooterGameState, GreyTeamScore);
+	DOREPLIFETIME(AShooterGameState, Search);
+	DOREPLIFETIME(AShooterGameState, Bomb);
+}
+
+void AShooterGameState::SetSearch(const FSearchRound& New)
+{
+	const FSearchRound Old = Search;
+	Search = New;
+	OnRep_Search(Old);
+	if (Old.Phase != New.Phase) ForceNetUpdate();
+}
+
+void AShooterGameState::OnRep_Search(FSearchRound Old)
+{
+	AShooterPlayerController* Player = Cast<AShooterPlayerController>(GetWorld()->GetFirstPlayerController());
+	if (Player && Player->IsLocalController()) Player->OnSearchChanged(Old, Search);
 }
 
 void AShooterGameState::UpdateTopScore(AShooterPlayerState* ScoringPlayer)

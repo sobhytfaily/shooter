@@ -17,6 +17,7 @@ public:
 	/** Server: a bot standing at the pickup collects it (same rules as walking into the sphere) */
 	void BotTouch(AActor* Toucher);
 	bool IsConsumed() const { return bConsumed; }
+	UStaticMeshComponent* GetPickUpMesh() const { return PickUpMesh; }
 protected:
 	virtual void BeginPlay() override;
 	UFUNCTION()

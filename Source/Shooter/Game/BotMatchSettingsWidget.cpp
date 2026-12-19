@@ -35,6 +35,7 @@ namespace BotUI
 		{
 		case EBotMatchMode::Teams: return TEXT("TEAM DEATHMATCH");
 		case EBotMatchMode::CaptureTheFlag: return TEXT("CAPTURE THE FLAG");
+		case EBotMatchMode::SearchAndDestroy: return TEXT("SEARCH AND DESTROY");
 		default: return TEXT("FREE FOR ALL");
 		}
 	}
@@ -45,6 +46,7 @@ namespace BotUI
 		case EBotDifficulty::Recruit: return TEXT("RECRUIT");
 		case EBotDifficulty::Veteran: return TEXT("VETERAN");
 		case EBotDifficulty::Elite: return TEXT("ELITE");
+		case EBotDifficulty::Mixed: return TEXT("MIXED");
 		default: return TEXT("REGULAR");
 		}
 	}
@@ -205,7 +207,11 @@ void UBotMatchSettingsWidget::BuildTree()
 void UBotMatchSettingsWidget::Refresh()
 {
 	if (!ModeValue) return;
-	ModeValue->SetText(FText::FromString(BotUI::ModeName(Settings.Mode)));
+	const FString ModeLabel = BotUI::ModeName(Settings.Mode);
+	ModeValue->SetText(FText::FromString(ModeLabel));
+	FSlateFontInfo ModeFont = BotsValue ? BotsValue->GetFont() : ModeValue->GetFont();
+	if (ModeLabel.Len() > 16) ModeFont.Size *= 0.86f;   // has to fit between the arrows
+	ModeValue->SetFont(ModeFont);
 	MapValue->SetText(FText::FromString(Settings.Map.ToString().ToUpper()));
 	BotsValue->SetText(FText::AsNumber(Settings.BotCount));
 	DifficultyValue->SetText(FText::FromString(BotUI::DifficultyName(Settings.Difficulty)));
@@ -228,8 +234,9 @@ void UBotMatchSettingsWidget::Apply()
 
 void UBotMatchSettingsWidget::StepMode(int32 Dir)
 {
-	const int32 Count = 3;
-	Settings.Mode = static_cast<EBotMatchMode>((static_cast<int32>(Settings.Mode) + Dir + Count) % Count);
+	const int32 Count = 4;
+	do Settings.Mode = static_cast<EBotMatchMode>((static_cast<int32>(Settings.Mode) + Dir + Count) % Count);
+	while (!UBotMatchSubsystem::IsModeOffered(Settings.Mode));
 	if (UBotMatchSubsystem* Sub = GetSubsystem())
 	{
 		const TArray<FName> Maps = Sub->GetMapsForMode(Settings.Mode);
@@ -254,7 +261,7 @@ void UBotMatchSettingsWidget::StepMap(int32 Dir)
 
 void UBotMatchSettingsWidget::StepDifficulty(int32 Dir)
 {
-	const int32 Count = 4;
+	const int32 Count = 5;
 	Settings.Difficulty = static_cast<EBotDifficulty>((static_cast<int32>(Settings.Difficulty) + Dir + Count) % Count);
 	Apply();
 }

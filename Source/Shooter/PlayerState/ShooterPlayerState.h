@@ -39,5 +39,11 @@ public:
 	FORCEINLINE ETeam GetTeam() const { return Team; }
 	void SetTeam(ETeam TeamToSet);
 	FORCEINLINE int32 GetDeaths() const { return Deaths; }
+	/** The player whose machine runs the match */
+	UPROPERTY(Replicated)
+	bool bIsHost = false;
+	/** Chose a side before the match, instead of being put on one */
+	UPROPERTY(Replicated)
+	bool bPickedSide = false;
 
 };

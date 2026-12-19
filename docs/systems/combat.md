@@ -44,6 +44,13 @@ LocalFire (:419): only when CombatState == Unoccupied → PlayFireMontage + Equi
 `CanFire` (:1050): not empty, `bCanFire`, `Unoccupied`, not `bLocallyReloading` — **except** shotgun may fire
 while `Reloading` (interrupts shell reload).
 
+Fire modes (`AWeapon::HasFireModes`, `EFireMode`): `NextFireMode` on B. Burst counts down `BurstLeft` for `BurstGun`; a pause
+of 0.14 s follows. `CanFire` is also false while sprinting or with the hands on the bomb (`IsUsingBomb`).
+
+Recoil: `AWeapon::TakeRecoil` (degrees by weapon type, or `RecoilUpDeg`/`RecoilSideDeg`/`RecoilReturn` on the Blueprint) →
+`AShooterCharacter::KickView` → `UpdateRecoil`, which gives a share back after the shooting minus what the player pulled.
+Only the local human; bots use `FirstPersonRecoil` in their aim.
+
 ## Reload
 `Reload` (:676) (client or server) → `ServerReload` sets `CombatState=Reloading` + `HandleReload` (montage).
 Montage anim-notify (Blueprint) calls `FinishReloading` (:861) → server `UpdateAmmoValues` (:806) moves

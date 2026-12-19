@@ -5,8 +5,15 @@
 #include "Shooter/AI/BotHintPoint.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/Flag.h"
+#include "Shooter/PlayerStart/TeamPlayerStart.h"
 #include "Shooter/CaptureTheFlag/FlagZone.h"
+#include "Shooter/GameState/ShooterGameState.h"
+#include "Shooter/Search/Bomb.h"
+#include "Shooter/Search/BombSite.h"
+#include "Shooter/Search/SearchGameMode.h"
 #include "EngineUtils.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Engine/World.h"
 
 namespace
@@ -43,11 +50,29 @@ namespace
 	{
 		return Flag ? Cast<AShooterCharacter>(Flag->GetOwner()) : nullptr;
 	}
+	/** Where the other team starts, roughly */
+	FVector EnemyBase(UWorld* World, ETeam Mine)
+	{
+		static TWeakObjectPtr<UWorld> Of;
+		static FVector Sum[2];
+		if (Of.Get() != World)
+		{
+			Of = World;
+			int32 Count[2] = { 0, 0 };
+			Sum[0] = Sum[1] = FVector::ZeroVector;
+			for (TActorIterator<ATeamPlayerStart> It(World); It; ++It) { const int32 i = It->Team == ETeam::ET_GreenTeam ? 0 : 1; Sum[i] += It->GetActorLocation(); ++Count[i]; }
+			for (int32 i = 0; i < 2; ++i) if (Count[i]) Sum[i] /= Count[i];
+		}
+		const AShooterGameMode* Mode = World->GetAuthGameMode<AShooterGameMode>();
+		return Sum[(Mode ? Mode->GetBaseOf(Mine) : Mine) == ETeam::ET_GreenTeam ? 1 : 0];
+	}
 	bool FlagAtHome(const AFlag* Flag)
 	{
 		return Flag && FlagCarrier(Flag) == nullptr && FVector::DistSquared(Flag->GetActorLocation(), Flag->GetIntialTransform().GetLocation()) < 250.f * 250.f;
 	}
 }
+
+const TArray<TWeakObjectPtr<AShooterCharacter>>& UBotBrainComponent::GetSoldiers(UWorld* World, double Now) { return GetChars(World, Now); }
 
 bool UBotBrainComponent::IsAllyInLineOfFire(AShooterCharacter* Pawn, AShooterAIController* AI, const FVector& TargetLocation) const
 {
@@ -83,6 +108,16 @@ bool UBotBrainComponent::IsAllyNear(AShooterCharacter* Pawn, AShooterAIControlle
 	return false;
 }
 
+namespace
+{
+	/** For comparing: -SearchSimple=1 the attackers, 2 the defenders, 3 both */
+	bool IsSimpleSide(ETeam Team)
+	{
+		static const int32 Sides = [] { int32 S = 0; FParse::Value(FCommandLine::Get(), TEXT("SearchSimple="), S); return S; }();
+		return (Sides & (Team == AShooterGameState::Attackers ? 1 : 2)) != 0;
+	}
+}
+
 bool UBotBrainComponent::UpdateTeamObjective(AShooterCharacter* Pawn, AShooterAIController* AI, float Now)
 {
 	UWorld* World = GetWorld();
@@ -90,9 +125,9 @@ bool UBotBrainComponent::UpdateTeamObjective(AShooterCharacter* Pawn, AShooterAI
 
 	if (Now >= NextTeamEvalTime)
 	{
-		NextTeamEvalTime = Now + 1.2f;
+		NextTeamEvalTime = Now + (bSearchMatch ? 0.5f : 1.2f);
 		bHasTeamGoal = false;
-		bool bGoal = bCtfMatch && EvaluateCtf(Pawn, AI, Now);
+		bool bGoal = (bCtfMatch && EvaluateCtf(Pawn, AI, Now)) || (bSearchMatch && (AI->GetBotDifficulty() == EBotDifficulty::Recruit || IsSimpleSide(Pawn->GetTeam()) ? EvaluateSearch(Pawn, AI, Now) : EvaluateSearchTeam(Pawn, AI, Now)));
 		if (!bGoal)
 		{
 			// Callout: a teammate sees an enemy this bot has not noticed
@@ -281,8 +316,174 @@ bool UBotBrainComponent::EvaluateCtf(AShooterCharacter* Pawn, AShooterAIControll
 	return true;
 }
 
+bool UBotBrainComponent::IsBombUrgent(const AShooterCharacter* Pawn) const
+{
+	const ABomb* Bomb = ABomb::Get(this);
+	const AShooterGameState* GS = GetWorld()->GetGameState<AShooterGameState>();
+	if (Bomb == nullptr || GS == nullptr) return false;
+	const ETeam Team = const_cast<AShooterCharacter*>(Pawn)->GetTeam();
+	if (Team == AShooterGameState::Attackers)
+	{
+		if (Bomb->GetState() != EBombState::Dropped) return Bomb->GetCarrier() == Pawn;
+		// It lies around: the nearest two
+		int32 Nearer = 0;
+		for (const TWeakObjectPtr<AShooterCharacter>& Weak : GetChars(GetWorld(), GetWorld()->GetTimeSeconds()))
+		{
+			AShooterCharacter* C = Weak.Get();
+			if (C && C != Pawn && !C->IsElimed() && !C->IsPlayerControlled() && C->GetTeam() == Team && C->GetSquaredDistanceTo(Bomb) < Pawn->GetSquaredDistanceTo(Bomb)) ++Nearer;
+		}
+		return Nearer < 2;
+	}
+	return Bomb->IsPlanted();
+}
+
+// Search and Destroy. Attackers: the carrier goes to the planned site and plants, the others go ahead or stay close;
+// afterwards they guard the bomb. Defenders: half at each site; once it is planted all go there and one defuses.
+bool UBotBrainComponent::EvaluateSearch(AShooterCharacter* Pawn, AShooterAIController* AI, float Now)
+{
+	UWorld* World = GetWorld();
+	const AShooterGameState* GS = World->GetGameState<AShooterGameState>();
+	ASearchGameMode* Mode = World->GetAuthGameMode<ASearchGameMode>();
+	const ABomb* Bomb = ABomb::Get(this);
+	if (GS == nullptr || Mode == nullptr || Bomb == nullptr) return false;
+	const ESearchPhase Phase = GS->Search.Phase;
+	if (Phase != ESearchPhase::Live && Phase != ESearchPhase::Planted) return false;
+
+	const FVector MyLocation = Pawn->GetActorLocation();
+	const bool bAttacker = Pawn->GetTeam() == AShooterGameState::Attackers;
+	const bool bPlanted = Phase == ESearchPhase::Planted;
+
+	// Busy with the bomb: go on
+	if (Pawn->IsUsingBomb()) { TeamGoal = MyLocation; bHasTeamGoal = true; return true; }
+
+	// Place among the living bots of the team, and how many of them are nearer to a spot
+	TArray<const AShooterCharacter*> Mates;
+	for (const TWeakObjectPtr<AShooterCharacter>& Weak : GetChars(World, Now))
+	{
+		AShooterCharacter* C = Weak.Get();
+		if (C && !C->IsElimed() && !C->IsPlayerControlled() && C->GetTeam() == Pawn->GetTeam()) Mates.Add(C);
+	}
+	Mates.Sort([](const AShooterCharacter& A, const AShooterCharacter& B) { return A.GetUniqueID() < B.GetUniqueID(); });
+	const int32 Rank = FMath::Max(0, Mates.IndexOfByKey(Pawn));
+	auto Nearer = [&](const FVector& To) { int32 N = 0; for (const AShooterCharacter* C : Mates) if (C != Pawn && FVector::DistSquared(C->GetActorLocation(), To) < FVector::DistSquared(MyLocation, To)) ++N; return N; };
+
+	auto GoTo = [&](const FVector& Spot)
+	{
+		FVector OnNav;
+		if (!ProjectToNav(Spot, OnNav)) return false;
+		TeamGoal = OnNav;
+		bHasTeamGoal = true;
+		return true;
+	};
+	// Takes a place near a spot and stays for a while before choosing the next one
+	auto Hold = [&](const FVector& Around, float Reach, float Least, float Most)
+	{
+		if (Now < SearchHoldUntil && FVector::Dist2D(TeamGoal, Around) < Reach * 1.6f) { bHasTeamGoal = true; return true; }
+		FVector Spot;
+		bool bFound = false;
+		for (int32 i = 0; i < 6 && !bFound; ++i) bFound = RandomNavPoint(Around, Reach, Spot) && !IsAllyNear(Pawn, AI, Spot, 260.f) && FVector::Dist2D(Spot, Around) > Reach * 0.3f;
+		if (!bFound) return GoTo(Around);
+		SearchHoldUntil = Now + FVector::Dist2D(MyLocation, Spot) / 500.f + FMath::FRandRange(Least, Most);
+		TeamGoal = Spot;
+		bHasTeamGoal = true;
+		return true;
+	};
+
+	bTeamDwelling = bTeamDwelling && Now < TeamDwellEnd;
+	const ABombSite* Plan = Mode->GetPlan();
+	if (bAttacker)
+	{
+		if (bPlanted) return Hold(Bomb->GetActorLocation(), 950.f, 5.f, 10.f);
+		if (Bomb->GetState() == EBombState::Dropped)
+		{
+			// The nearest two go and get it, the rest closes up
+			return Nearer(Bomb->GetActorLocation()) < 2 ? GoTo(Bomb->GetActorLocation()) : Hold(Bomb->GetActorLocation(), 900.f, 3.f, 6.f);
+		}
+		const AShooterCharacter* Carrier = Bomb->GetCarrier();
+		if (Carrier == Pawn)
+		{
+			if (Plan == nullptr) return false;
+			bTeamDwelling = false;
+			FBotTargetMemory Seen;
+			const bool bThreat = AI->GetBestTarget(Seen) && Seen.bCurrentlyVisible;
+			if (!bThreat && Plan->Contains(MyLocation) && FVector::Dist2D(MyLocation, Plan->GetActorLocation()) < Plan->Radius * 0.75f && Bomb->WhatCanDo(Pawn) == EBombUse::Plant)
+			{
+				StopMoving(AI);
+				StopFiring(Pawn);
+				Pawn->SetUsingBomb(true);
+				TeamGoal = MyLocation;
+				bHasTeamGoal = true;
+				return true;
+			}
+			return GoTo(Plan->GetActorLocation());
+		}
+		// Every third stays with the carrier, the others clear the site. A human carrier is followed by more of them
+		const bool bHuman = Carrier && Carrier->IsPlayerControlled();
+		if (Carrier && (Rank % 3 == 0 || (bHuman && Rank % 2 == 1)))
+		{
+			const float Angle = FMath::DegreesToRadians(Rank * 120.f + 40.f);
+			if (FVector::Dist2D(MyLocation, Carrier->GetActorLocation()) < 420.f && Carrier->GetVelocity().SizeSquared2D() < 100.f * 100.f) return Hold(Carrier->GetActorLocation(), 500.f, 2.f, 4.f);
+			return GoTo(Carrier->GetActorLocation() + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.f) * 330.f);
+		}
+		// One in three makes trouble at the other site, so the defenders cannot all stand at the right one
+		if (Rank % 3 == 2 && GS->Search.Round % 3 != 0)
+		{
+			for (TActorIterator<ABombSite> It(World); It; ++It) if (*It != Plan) return Hold(It->GetActorLocation(), 1000.f, 5.f, 10.f);
+		}
+		return Plan ? Hold(Plan->GetActorLocation(), 900.f, 4.f, 8.f) : false;
+	}
+
+	if (bPlanted)
+	{
+		const FVector At = Bomb->GetActorLocation();
+		const float Left = GS->Search.PhaseEnd - Now;
+		// Too late to save it: get away
+		const bool bMeDefusing = Bomb->GetUser() == Pawn;
+		if (!bMeDefusing && Left < Mode->DefuseSeconds - 0.3f && FVector::Dist2D(MyLocation, At) < ABomb::KillReach + 300.f)
+		{
+			const FVector Away = MyLocation + (MyLocation - At).GetSafeNormal2D() * 2600.f;
+			bTeamDwelling = false;
+			return GoTo(Away) || Hold(Away, 900.f, 2.f, 3.f);
+		}
+		if (Nearer(At) == 0 && Bomb->GetUser() == nullptr)
+		{
+			bTeamDwelling = false;
+			FBotTargetMemory Seen;
+			const bool bThreat = AI->GetBestTarget(Seen) && Seen.bCurrentlyVisible;
+			// With the last chance to make it, under fire as well
+			if ((!bThreat || Left < Mode->DefuseSeconds + 5.f) && FVector::Dist2D(MyLocation, At) < ABomb::DefuseReach * 0.7f && Bomb->WhatCanDo(Pawn) == EBombUse::Defuse)
+			{
+				StopMoving(AI);
+				StopFiring(Pawn);
+				Pawn->SetUsingBomb(true);
+				TeamGoal = MyLocation;
+				bHasTeamGoal = true;
+				return true;
+			}
+			return GoTo(At);
+		}
+		return Hold(At, 800.f, 3.f, 6.f);
+	}
+
+	// Before that: half of them at each site
+	TArray<const ABombSite*> Sites;
+	for (TActorIterator<ABombSite> It(World); It; ++It) Sites.Add(*It);
+	if (Sites.Num() == 0) return false;
+	Sites.Sort([](const ABombSite& A, const ABombSite& B) { return A.Index < B.Index; });
+	const ABombSite* Post = Sites[(Rank + GS->Search.Round) % Sites.Num()];
+	FBotTargetMemory Enemy;
+	if (AI->GetBestTarget(Enemy) && Enemy.bCurrentlyVisible)
+	{
+		for (const ABombSite* Site : Sites) if (FVector::Dist2D(Enemy.LastKnownLocation, Site->GetActorLocation()) < 4200.f) Mode->RaiseAlarm(Site);
+	}
+	// They are coming at the other one: go and help, but one stays
+	if (const ABombSite* Alarm = Mode->GetAlarm(); Alarm && Alarm != Post && Rank >= Sites.Num()) return Hold(Alarm->GetActorLocation(), 1000.f, 4.f, 8.f);
+	return Hold(Post->GetActorLocation(), 1100.f, 6.f, 14.f);
+}
+
 bool UBotBrainComponent::PursueTeamGoal(AShooterCharacter* Pawn, AShooterAIController* AI, float Now)
 {
+	UWorld* World = GetWorld();
 	const FVector MyLocation = Pawn->GetActorLocation();
 	const float Dist2D = FVector::Dist2D(MyLocation, TeamGoal);
 
@@ -295,18 +496,41 @@ bool UBotBrainComponent::PursueTeamGoal(AShooterCharacter* Pawn, AShooterAIContr
 		}
 	}
 
+	// Hands on the bomb: stand still until it is done
+	if (Pawn->IsUsingBomb())
+	{
+		Pawn->SetBotSprint(false);
+		StopMoving(AI);
+		return true;
+	}
+
 	if (bTeamDwelling)
 	{
 		Pawn->SetBotSprint(false);
-		if (Now < TeamDwellEnd) return true;
+		if (Now < TeamDwellEnd)
+		{
+			// Holding a place: the eyes go back and forth over where the others come from
+			const ASearchGameMode* Mode = bSearchMatch && !SearchWatch.IsZero() ? World->GetAuthGameMode<ASearchGameMode>() : nullptr;
+			if (Mode)
+			{
+				// Over the place that matters; where somebody of the team has just fallen first
+				const bool bFell = Now - Mode->Tactics.FellTime < 4.f && Mode->Tactics.FellTeam == Pawn->GetTeam() && FVector::Dist2D(Mode->Tactics.FellAt, MyLocation) < 2600.f;
+				const bool bNoticed = Now < SearchNoticedUntil;
+				const FVector Eye = Pawn->GetPawnViewLocation(), Way = ((bNoticed ? SearchNoticed : bFell ? Mode->Tactics.FellAt : SearchWatch + FVector(0.f, 0.f, 90.f)) - Eye).GetSafeNormal();
+				AI->SetLookOverride(Eye + Way.RotateAngleAxis(FMath::Sin(Now * 0.7f + Pawn->GetUniqueID() % 7) * (bNoticed || bFell ? 8.f : 24.f), FVector::UpVector) * 1000.f);
+			}
+			else if (bSearchMatch) AI->SetLookOverride(Pawn->GetPawnViewLocation() + (EnemyBase(World, Pawn->GetTeam()) - MyLocation).GetSafeNormal2D().RotateAngleAxis(FMath::Sin(Now * 0.8f + Pawn->GetUniqueID() % 7) * 50.f, FVector::UpVector) * 1000.f);
+			return true;
+		}
 		bTeamDwelling = false;
+		if (bSearchMatch) AI->ClearLookOverride();
 	}
 
 	if (Dist2D < 130.f)
 	{
 		Pawn->SetBotSprint(false);
 		StopMoving(AI);
-		if (!bCtfMatch || CtfGrabFlag.IsValid())
+		if ((!bCtfMatch && !bSearchMatch) || CtfGrabFlag.IsValid())
 		{
 			return true; // wait at the objective
 		}
@@ -324,7 +548,7 @@ bool UBotBrainComponent::PursueTeamGoal(AShooterCharacter* Pawn, AShooterAIContr
 			return false;
 		}
 	}
-	Pawn->SetBotSprint(Dist2D > 600.f && !Pawn->IsHoldingTheFlag());
+	Pawn->SetBotSprint(Dist2D > 600.f && !Pawn->IsHoldingTheFlag() && !(bSearchMatch && bSearchCareful));
 
 	// A carrier shoots back while running (the controller already aims at a visible enemy)
 	if (Pawn->IsHoldingTheFlag())

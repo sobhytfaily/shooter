@@ -13,7 +13,8 @@ enum class EBotMatchMode : uint8
 {
 	FreeForAll UMETA(DisplayName = "Free For All"),
 	Teams UMETA(DisplayName = "Team Deathmatch"),
-	CaptureTheFlag UMETA(DisplayName = "Capture The Flag")
+	CaptureTheFlag UMETA(DisplayName = "Capture The Flag"),
+	SearchAndDestroy UMETA(DisplayName = "Search And Destroy")
 };
 
 // Order matters: saved games store the index. Append new values at the end only.
@@ -23,7 +24,9 @@ enum class EBotDifficulty : uint8
 	Recruit,
 	Regular,
 	Veteran,
-	Elite
+	Elite,
+	// Not a level of its own: the bot manager gives every bot one of the four above
+	Mixed
 };
 
 USTRUCT(BlueprintType)
@@ -51,6 +54,7 @@ struct FBotMatchSettings
 	// Team modes only: add bots until both teams have the same size
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
 	bool bFillTeams = true;
+
 };
 
 UCLASS()
@@ -78,6 +82,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Bot Match")
 	FBotMatchSettings GetSettings() const { return Settings; }
+	/** True from the moment the match is opened */
+	bool IsStartingOrInBotMatch() const { return bBotMatchActive; }
 
 	// Clamps and fixes the values (bot count, map valid for the mode), then saves them
 	UFUNCTION(BlueprintCallable, Category = "Bot Match")
@@ -86,6 +92,8 @@ public:
 	// Maps that can host the mode (CTF needs flags, team modes need team starts)
 	UFUNCTION(BlueprintPure, Category = "Bot Match")
 	TArray<FName> GetMapsForMode(EBotMatchMode Mode) const;
+	// Capture the Flag is switched off for now; its code and map stay
+	static bool IsModeOffered(EBotMatchMode Mode) { return Mode != EBotMatchMode::CaptureTheFlag; }
 
 	// Opens the map standalone with the mode's game mode. Returns false if the settings can't be launched.
 	UFUNCTION(BlueprintCallable, Category = "Bot Match")
@@ -94,6 +102,14 @@ public:
 	// True while a bot match started from this subsystem is running (standalone world)
 	UFUNCTION(BlueprintPure, Category = "Bot Match")
 	bool IsInBotMatch() const;
+
+	// True on the host of an online match that is filled up with bots
+	UFUNCTION(BlueprintPure, Category = "Bot Match")
+	bool ShouldFillOnline() const;
+	// Skill of the bots on the match map: the hosting page's choice online, the Play vs Bots choice offline
+	EBotDifficulty GetBotSkill() const;
+	// Players plus bots such a match has in total
+	int32 GetOnlineSize() const;
 
 	// Leaves the bot match and opens the main menu. Never touches online sessions.
 	UFUNCTION(BlueprintCallable, Category = "Bot Match")
@@ -110,6 +126,8 @@ protected:
 	FSoftClassPath TeamsGameMode = FSoftClassPath(TEXT("/Game/BluePrints/GameModes/BP_TeamsGameMode.BP_TeamsGameMode_C"));
 	UPROPERTY(Config)
 	FSoftClassPath CaptureTheFlagGameMode = FSoftClassPath(TEXT("/Game/BluePrints/GameModes/BP_CTFGameMode.BP_CTFGameMode_C"));
+	UPROPERTY(Config)
+	FSoftClassPath SearchGameMode = FSoftClassPath(TEXT("/Game/BluePrints/GameModes/BP_SearchGameMode.BP_SearchGameMode_C"));
 	UPROPERTY(Config)
 	FString MainMenuMap = TEXT("/Game/Maps/StartGameMap");
 

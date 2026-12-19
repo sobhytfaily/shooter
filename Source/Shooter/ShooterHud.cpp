@@ -69,6 +69,13 @@ void AShooterHud::AddFeedMessage(const FString& Message)
 	}
 }
 
+void AShooterHud::SetLastKill(const FString& Name, bool bHeadShot)
+{
+	LastKillName = Name;
+	bLastKillHeadShot = bHeadShot;
+	LastKillTime = FPlatformTime::Seconds();
+}
+
 void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, bool bLocalKill)
 {
 	OwningPlayer = OwningPlayer == nullptr ? GetOwningPlayerController() : OwningPlayer;
@@ -78,6 +85,10 @@ void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, 
 		if (ElimAnnouncementWidget)
 		{
 			ElimAnnouncementWidget->SetElimAnnouncementText(AttackerName, VictimName);
+			ElimAnnouncementWidget->SetHeadShot(NextElimHeadShot);
+			NextElimHeadShot = false;
+			ElimAnnouncementWidget->SetSides(NextKillerSide, NextVictimSide);
+			NextKillerSide = NextVictimSide = EFeedSide::None;
 			ElimAnnouncementWidget->SetLifetime(ElimAnnouncementTime);
 			ElimAnnouncementWidget->AddToViewport();
 			AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(OwningPlayer->GetPawn());
@@ -132,7 +143,7 @@ void AShooterHud::DrawHUD()
 		if (OwningPlayer == nullptr) OwningPlayer = GetOwningPlayerController();
 
 		// Shot blocked by something in front of the gun: mark where the bullet will actually land
-		if (HUDPackage.bShotBlocked && HUDPackage.bShowCrosshair && OwningPlayer)
+		if (HUDPackage.bShotBlocked && HUDPackage.bShowCrosshair && OwningPlayer && OwningPlayer->GetViewTarget() == OwningPlayer->GetPawn())
 		{
 			FVector2D Screen;
 			if (OwningPlayer->ProjectWorldLocationToScreen(HUDPackage.BlockedLocation, Screen, true))

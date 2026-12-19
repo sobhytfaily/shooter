@@ -12,12 +12,12 @@ public class Shooter : ModuleRules
 			// Bot mode (T-0018). StateTree / GameplayStateTree plugins must also be enabled in Shooter.uproject.
 			"AIModule", "NavigationSystem", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule"});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "RHI" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "RHI", "MoviePlayer" });
 
 		// Editor-only helpers (UShooterEditorUtils): anim blueprint asset retargeting
 		if (Target.bBuildEditor)
 		{
-			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "AnimGraph", "BlueprintGraph", "Kismet", "MeshDescription", "SkeletalMeshDescription" });
+			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "AnimGraph", "BlueprintGraph", "Kismet", "MeshDescription", "StaticMeshDescription", "SkeletalMeshDescription" });
 		}
 
 		// Uncomment if you are using Slate UI

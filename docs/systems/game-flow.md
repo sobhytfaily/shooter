@@ -58,6 +58,11 @@ A disconnect without leaving goes through `Logout`, which also recomputes the to
 - `AssignTeam(AShooterPlayerState*)` puts an `ET_NoTeam` player state on the smaller team
   (`RedTeam`⇔Green, `BlueTeam`⇔Grey — see GLOSSARY). Called from `PostLogin` and `HandleMatchHasStarted`, and by the
   bot spawner (bots never go through `PostLogin`) (T-0018).
+- Choosing a side: `UTeamSelectWidget` over the opening view → `ServerPickSide` → `PickSide` (six at most per side). The
+  warm-up is at least 20 s and drops to 4 s once every human has picked. Joining a running match: `HandleStartingNewPlayer`
+  holds the soldier back for up to 10 s (`Choosing`, `LetIn`); without bots only the side with room can be picked.
+- Search and Destroy: `AShooterGameState::Attackers` = green, `Defenders` = grey. Maps without their own `ABombSite` swap the
+  bases (`GetBaseOf`), so the defenders start at the sites.
 - `CalculateDamage` returns 0 for friendly fire (self-damage still allowed).
 - `PlayerEliminated` adds 1 to the attacker's team score via `GreenTeamScores()/GreyTeamScores()` — only while
   `InProgress` and never for a self-kill (T-0013).

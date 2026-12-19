@@ -2,6 +2,8 @@
 
 
 #include "CharacterOverlay.h"
+#include "Shooter/PlayerController/ShooterPlayerController.h"
+#include "Shooter/Search/SpectateCamera.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Styling/CoreStyle.h"
 #include "Rendering/DrawElements.h"
@@ -58,6 +60,12 @@ namespace
 void UCharacterOverlay::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	// The blood is the player's own: not over a teammate's shoulder
+	if (LowHealth)
+	{
+		const AShooterPlayerController* PC = Cast<AShooterPlayerController>(GetOwningPlayer());
+		LowHealth->SetRenderOpacity(PC && IsValid(PC->Spectator) && !PC->Spectator->IsWithBody() ? 0.f : 1.f);
+	}
 	if (UCanvasPanelSlot* HudSlot = MatchHud ? Cast<UCanvasPanelSlot>(MatchHud->Slot) : nullptr)
 	{
 		const float Inset = SideInset(MyGeometry.GetLocalSize());
@@ -68,20 +76,6 @@ void UCharacterOverlay::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 int32 UCharacterOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
 	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
-	// The sniper scope's black picture is 3087 wide: beyond that (32:9) the world showed on both sides
-	const AShooterCharacter* Character = Cast<AShooterCharacter>(GetOwningPlayerPawn());
-	const FVector2D Size = AllottedGeometry.GetLocalSize();
-	const float Bar = float(Size.X * 0.5 - 1515.);
-	if (Bar > 0.f && Character && Character->IsScoped())
-	{
-		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
-		for (const float X : { 0.f, float(Size.X) - Bar })
-		{
-			FSlateDrawElement::MakeBox(OutDrawElements, LayerId, AllottedGeometry.ToPaintGeometry(FVector2D(Bar, Size.Y), FSlateLayoutTransform(FVector2D(X, 0.f))),
-				White, ESlateDrawEffect::None, FLinearColor::Black);
-		}
-		++LayerId;
-	}
 	return Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
 }
 
@@ -93,7 +87,8 @@ void UCharacterOverlay::NativeConstruct()
 	if (GreenTeamScore) GreenTeamScore->SetColorAndOpacity(FSlateColor(FShooterUITheme::Green));
 	if (GreyTeamScore) GreyTeamScore->SetColorAndOpacity(FSlateColor(FShooterUITheme::Grey));
 
-	FShooterUITheme::AddFadeBehind(this, { MatchCountDownText }, FMargin(90.f, 4.f, 90.f, 6.f), EUIFade::Center, true);
+	// Time and team scores are painted by the match HUD
+	for (UTextBlock* Old : { MatchCountDownText, GreenTeamScore, GreyTeamScore, ScoreSpacerText }) { if (Old) Old->SetVisibility(ESlateVisibility::Collapsed); }
 
 	// The code-drawn HUD (magazine, weapon, grenades, kills / deaths) replaces these readouts. They stay bound and keep
 	// being updated by the controller, just hidden.

@@ -2,6 +2,7 @@
 
 
 #include "ShooterAnimInstance.h"
+#include "Shooter/Search/Bomb.h"
 #include "ShooterCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -9,27 +10,54 @@
 #include "Shooter/CombatState.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
+#include "Sound/SoundAttenuation.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Animation/AnimNotifies/AnimNotify_PlaySound.h"
 #include "TwoBoneIK.h"
+#include "Animation/AnimSequence.h"
+#include "UObject/ConstructorHelpers.h"
 
 bool UShooterAnimInstance::HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent)
 {
 	const UAnimNotify_PlaySound* Play = Cast<UAnimNotify_PlaySound>(AnimNotifyEvent.Notify);
 	const APawn* Pawn = TryGetPawnOwner();
-	// Bots are locally controlled on the host and must stay in 3D
-	if (Play == nullptr || Play->Sound == nullptr || Pawn == nullptr || !Pawn->IsLocallyControlled() || !Pawn->IsPlayerControlled())
+	if (Play == nullptr || Play->Sound == nullptr || Pawn == nullptr) return Super::HandleNotify(AnimNotifyEvent);
+	if (Play->Sound->GetName().StartsWith(TEXT("SCue_FS_")))
 	{
-		return Super::HandleNotify(AnimNotifyEvent);
+		// Every foot on the ground goes through one place, which knows the surface, the pace and who is listening
+		if (ShooterCharacter && ShooterCharacter->GetWorld() && ShooterCharacter->GetWorld()->IsGameWorld()) ShooterCharacter->PlayFootstep();
+		return true;
+	}
+	// Bots are locally controlled on the host and must stay in 3D
+	if (!Pawn->IsLocallyControlled() || !Pawn->IsPlayerControlled())
+	{
+		// Without a distance model the pins, clothes and magazines of everybody would be heard across the whole map
+		UShooterAudioSubsystem* Audio = Play->Sound->GetAttenuationSettingsToApply() == nullptr ? UShooterAudioSubsystem::Get(Pawn) : nullptr;
+		if (Audio == nullptr) return Super::HandleNotify(AnimNotifyEvent);
+		UGameplayStatics::PlaySoundAtLocation(Pawn, Play->Sound, Pawn->GetActorLocation(), FRotator::ZeroRotator, Play->VolumeMultiplier, Play->PitchMultiplier, 0.f, Audio->GetBodyAttenuation());
+		return true;
 	}
 	UGameplayStatics::PlaySound2D(Pawn, Play->Sound, Play->VolumeMultiplier * OwnSoundVolume, Play->PitchMultiplier);
 	return true;
 }
+
+static constexpr float BombBend = 48.f;   // degrees, over the bomb
 
 void FShooterAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 {
 	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
 	const UShooterAnimInstance* Shooter = Cast<UShooterAnimInstance>(InAnimInstance);
 	HandsPush = Shooter ? Shooter->GetHandsPush() : FVector::ZeroVector;
+	StrideScale = Shooter ? Shooter->GetStrideScale() : 1.f;
+	StrideDirection = Shooter ? Shooter->GetStrideDirection() : FVector::ForwardVector;
+	LeanAngle = 0.f;
+	if (Shooter) Rungs = Shooter->GetClimb();
+	if (Shooter) Work = Shooter->GetBombWork();
+	if (const AShooterCharacter* Character = InAnimInstance ? Cast<AShooterCharacter>(InAnimInstance->TryGetPawnOwner()) : nullptr)
+	{
+		LeanAngle = FMath::DegreesToRadians(32.f) * Character->GetLeanAlpha();
+		LeanAxis = InAnimInstance->GetSkelMeshComponent()->GetComponentTransform().InverseTransformVectorNoScale(FRotator(0.f, Character->GetBaseAimRotation().Yaw, 0.f).Vector());
+	}
 }
 
 void FShooterAnimInstanceProxy::PushHands(FPoseContext& Output) const
@@ -75,10 +103,90 @@ void FShooterAnimInstanceProxy::PushHands(FPoseContext& Output) const
 	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
 }
 
+void FShooterAnimInstanceProxy::ScaleStride(FPoseContext& Output) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	static const FName Names[2][3] = { { TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l") }, { TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r") } };
+	const int32 PelvisPose = Bones.GetPoseBoneIndexForBoneName(TEXT("pelvis"));
+	if (PelvisPose == INDEX_NONE) return;
+	const FCompactPoseBoneIndex Pelvis = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PelvisPose));
+	if (!Pelvis.IsValid()) return;
+
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	FTransform PelvisNow = Pose.GetComponentSpaceTransform(Pelvis);
+	FCompactPoseBoneIndex Index[2][3] = { { FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE) }, { FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE) } };
+	FTransform Leg[2][3];
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		for (int32 i = 0; i < 3; ++i)
+		{
+			const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Names[Side][i]);
+			if (PoseIndex == INDEX_NONE) return;
+			Index[Side][i] = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+			if (!Index[Side][i].IsValid()) return;   // dropped at this level of detail
+			Leg[Side][i] = Pose.GetComponentSpaceTransform(Index[Side][i]);
+		}
+	}
+	const FVector Hips = (Leg[0][0].GetLocation() + Leg[1][0].GetLocation()) * 0.5;
+	// Longer steps need lower hips. Steady over the whole step: following the legs frame by frame makes the body shake
+	const FVector Lower(0., 0., -6.5 * FMath::Clamp((StrideScale - 1.f) / 0.4f, 0.f, 1.f));
+	FVector Target[2];
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const FVector Hip = Leg[Side][0].GetLocation() + Lower, Foot = Leg[Side][2].GetLocation();
+		Target[Side] = Foot + StrideDirection * FVector::DotProduct(Foot - Hips, StrideDirection) * (StrideScale - 1.f);
+		// Nearly out of reach: ease towards the full length of the leg instead of snapping straight
+		const double Length = FVector::Dist(Leg[Side][0].GetLocation(), Leg[Side][1].GetLocation()) + FVector::Dist(Leg[Side][1].GetLocation(), Foot);
+		const FVector Way = Target[Side] - Hip;
+		const double Far = Way.Size(), Soft = Length * 0.07, Free = Length * 0.995 - Soft;
+		if (Far > Free) Target[Side] = Hip + Way / Far * (Free + Soft * (1. - FMath::Exp(-(Far - Free) / Soft)));
+	}
+	PelvisNow.AddToTranslation(Lower);
+	TArray<FBoneTransform> Moved;
+	Moved.Emplace(Pelvis, PelvisNow);
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		for (FTransform& Bone : Leg[Side]) Bone.AddToTranslation(Lower);
+		const FQuat FootRotation = Leg[Side][2].GetRotation();
+		// The knee keeps bending the way it bends in the clip
+		const FVector Middle = (Leg[Side][0].GetLocation() + Leg[Side][2].GetLocation()) * 0.5;
+		FVector Knee = Leg[Side][1].GetLocation() - Middle;
+		Knee += FVector::YAxisVector * 10.;   // knees point ahead; without this a straight leg has no direction and flips about
+		AnimationCore::SolveTwoBoneIK(Leg[Side][0], Leg[Side][1], Leg[Side][2], Leg[Side][1].GetLocation() + Knee.GetSafeNormal() * 60., Target[Side], false, 1., 1.);
+		Leg[Side][2].SetRotation(FootRotation);
+		for (int32 i = 0; i < 3; ++i) Moved.Emplace(Index[Side][i], Leg[Side][i]);
+	}
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
+}
+
+void FShooterAnimInstanceProxy::LeanSideways(FPoseContext& Output, const FVector& Axis, float Angle) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	static const FName Spine[] = { TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03") };
+	const FQuat Turn(Axis, -Angle / UE_ARRAY_COUNT(Spine));
+	for (const FName& Name : Spine)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+		if (PoseIndex == INDEX_NONE) continue;
+		const FCompactPoseBoneIndex Joint = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+		if (!Joint.IsValid()) continue;
+		FQuat Parent = FQuat::Identity;
+		for (FCompactPoseBoneIndex Bone = Bones.GetParentBoneIndex(Joint); Bone.IsValid(); Bone = Bones.GetParentBoneIndex(Bone)) Parent = Output.Pose[Bone].GetRotation() * Parent;
+		Output.Pose[Joint].SetRotation((Parent.Inverse() * Turn * Parent * Output.Pose[Joint].GetRotation()).GetNormalized());
+	}
+}
+
 bool FShooterAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
+	if (!FMath::IsNearlyEqual(StrideScale, 1.f, 0.01f)) ScaleStride(Output);
 	if (!HandsPush.IsNearlyZero(0.05)) PushHands(Output);
+	if (FMath::Abs(LeanAngle) > 0.002f) LeanSideways(Output, LeanAxis, LeanAngle);
+	if (Work.Alpha > 0.f) WorkOnBomb(Output);
+	if (Rungs.Alpha > 0.f && Rungs.Clip) Climb(Output);
 
 	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
 	const FVector Up = GetComponentTransform().InverseTransformVectorNoScale(FVector::UpVector);
@@ -105,6 +213,215 @@ bool FShooterAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNod
 		Output.Pose[Toe] = FTransform((Bend * Rest.GetRotation()).GetNormalized(), Rest.GetTranslation(), Rest.GetScale3D());
 	}
 	return true;
+}
+
+UShooterAnimInstance::UShooterAnimInstance()
+{
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Clip(TEXT("/Game/BluePrints/Characters/Animation/Animations/climbingLadder"));
+	ClimbClip = Clip.Object;
+}
+
+void UShooterAnimInstance::UpdateClimb(float DeltaTime)
+{
+	const FLadder& Ladder = ShooterCharacter->GetLadder();
+	const bool bOn = ShooterCharacter->IsClimbing() && Ladder.bValid && GetSkelMeshComponent();
+	Rungs.Alpha = FMath::FInterpConstantTo(Rungs.Alpha, bOn ? 1.f : 0.f, DeltaTime, bOn ? 6.f : 8.f);
+	Rungs.Clip = ClimbClip;
+	if (!bOn) return;
+
+	const FTransform& Mesh = GetSkelMeshComponent()->GetComponentTransform();
+	const FVector Out = Ladder.Out, Up = FVector::UpVector, Right = FVector::CrossProduct(Up, -Out);   // as the climber sees it
+	const float Step = FMath::Max(Ladder.Step, 10.f), Feet = Mesh.GetLocation().Z;
+	const float Speed = ShooterCharacter->GetVelocity().Z;
+	ClimbRest = FMath::FInterpConstantTo(ClimbRest, FMath::Abs(Speed) < 15.f ? 1.f : 0.f, DeltaTime, 6.f);
+
+	// The height alone decides which rung each hand and foot is on: up, down and stopping all come out right.
+	// Over two rungs of climbing every limb holds on for one and reaches past the other for the next. Left hand goes with right foot.
+	const float Cycle = (Feet - Ladder.Rung.Z) / (2.f * Step);
+	const int32 HandRung = FMath::Max(FMath::FloorToInt32(184.f / Step), 2);
+	for (int32 i = 0; i < 4; ++i)
+	{
+		const bool bHand = i < 2, bLeft = i == 0 || i == 2;
+		const float Offset = i == 0 || i == 3 ? 0.f : 0.5f;
+		const float C = Cycle + Offset, Whole = FMath::FloorToFloat(C);
+		float Reach = FMath::Clamp((C - Whole - 0.5f) / 0.5f, 0.f, 1.f);
+		Reach = FMath::Lerp(Reach, Reach < 0.5f ? 0.f : 1.f, FMath::SmoothStep(0.f, 1.f, ClimbRest));
+		const float Rung = 2.f * (Whole - Offset) + (bHand ? HandRung : 1) + 2.f * FMath::SmoothStep(0.f, 1.f, Reach);
+		// Below the first rung stands the ground, above the last one is nothing to hold
+		const float Z = FMath::Clamp(Ladder.Rung.Z + Rung * Step, Ladder.Rung.Z - 8.f, bHand ? Ladder.Top : Ladder.Top + 60.f);
+		const float Away = FMath::Sin(UE_PI * Reach);
+		const FVector Point = FVector(Ladder.Rung.X, Ladder.Rung.Y, Z) + Right * (bLeft ? -1.f : 1.f) * (bHand ? 17.f : 12.f)
+			+ Out * (bHand ? 7.f + 7.f * Away : 15.f + 9.f * Away) + Up * (bHand ? -4.f : 10.f);
+		Rungs.Limb[i] = Mesh.InverseTransformPosition(Point);
+	}
+	const float Beat = Cycle - FMath::FloorToFloat(Cycle);
+	Rungs.Time = Beat;
+	// The weight goes over the foot that stands
+	const FVector Body = FVector(Ladder.Rung.X, Ladder.Rung.Y, Feet + 93.f) + Out * 47.f + Right * 3.f * FMath::Sin(UE_TWO_PI * Beat) * (1.f - ClimbRest);
+	Rungs.Pelvis = Mesh.InverseTransformPosition(Body);
+	Rungs.Out = Mesh.InverseTransformVectorNoScale(Out);
+	Rungs.Turn = FQuat(FVector::UpVector, FMath::Atan2(Rungs.Out.Y, Rungs.Out.X) - UE_HALF_PI);   // the clip has its ladder at -Y
+
+	const int32 Now = FMath::FloorToInt32(Cycle * 2.f);
+	if (Now != ClimbStep && Rungs.Alpha > 0.5f) ShooterCharacter->PlayFootstep();
+	ClimbStep = Now;
+}
+
+void FShooterAnimInstanceProxy::Climb(FPoseContext& Output)
+{
+	FPoseContext Clip(Output);
+	{
+		FAnimationPoseData Data(Clip);
+		Rungs.Clip->GetAnimationPose(Data, FAnimExtractContext(double(Rungs.Time * Rungs.Clip->GetPlayLength()), false));
+	}
+	const FBoneContainer& Bones = Clip.Pose.GetBoneContainer();
+	auto Find = [&](const FName& Name)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+		return PoseIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+	};
+	const FCompactPoseBoneIndex Pelvis = Find(TEXT("pelvis"));
+	if (!Pelvis.IsValid()) return;
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Clip.Pose);
+	TArray<FBoneTransform> Moved;
+	FTransform Hips = Pose.GetComponentSpaceTransform(Pelvis);
+	Hips.SetRotation((Rungs.Turn * Hips.GetRotation()).GetNormalized());
+	Hips.SetLocation(Rungs.Pelvis);
+	Moved.Emplace(Pelvis, Hips);
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+
+	static const FName Names[4][3] = { { TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l") }, { TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r") },
+		{ TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l") }, { TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r") } };
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, -Rungs.Out);
+	Moved.Reset();
+	for (int32 i = 0; i < 4; ++i)
+	{
+		FCompactPoseBoneIndex Index[3] = { Find(Names[i][0]), Find(Names[i][1]), Find(Names[i][2]) };
+		if (!Index[0].IsValid() || !Index[1].IsValid() || !Index[2].IsValid()) return;   // dropped at this level of detail
+		FTransform Part[3];
+		for (int32 k = 0; k < 3; ++k) Part[k] = Pose.GetComponentSpaceTransform(Index[k]);
+		const FQuat End = Part[2].GetRotation();
+		const float Side = i == 0 || i == 2 ? -1.f : 1.f;
+		const FVector Middle = (Part[0].GetLocation() + Rungs.Limb[i]) * 0.5;
+		// Elbows hang down and out, knees go out past the rungs
+		const FVector Pole = i < 2 ? Middle + Right * Side * 32.f + Rungs.Out * 14.f - FVector::UpVector * 40.f : Middle - Rungs.Out * 34.f + Right * Side * 34.f;
+		AnimationCore::SolveTwoBoneIK(Part[0], Part[1], Part[2], Pole, Rungs.Limb[i], false, 1., 1.);
+		Part[2].SetRotation(End);
+		for (int32 k = 0; k < 3; ++k) Moved.Emplace(Index[k], Part[k]);
+	}
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Clip.Pose);
+	const float Alpha = FMath::SmoothStep(0.f, 1.f, Rungs.Alpha);
+	for (const FCompactPoseBoneIndex Bone : Output.Pose.ForEachBoneIndex())
+	{
+		const FTransform From = Output.Pose[Bone];
+		Output.Pose[Bone].Blend(From, Clip.Pose[Bone], Alpha);
+	}
+}
+
+void UShooterAnimInstance::UpdateBombWork(float DeltaTime)
+{
+	const bool bOn = ShooterCharacter->IsUsingBomb() && !bElimed && GetSkelMeshComponent();
+	Work.Alpha = FMath::FInterpConstantTo(Work.Alpha, bOn ? 1.f : 0.f, DeltaTime, bOn ? 3.2f : 5.f);
+	if (!bOn) return;
+	const FTransform& Mesh = GetSkelMeshComponent()->GetComponentTransform();
+	// Not on the ground yet on this machine: where it is going to be
+	FVector At = FVector(0.f, 38.f, 0.f);
+	float Top = 20.f;
+	if (const ABomb* Bomb = ABomb::Get(this); Bomb && Bomb->GetAttachParentActor() == nullptr)
+	{
+		At = Mesh.InverseTransformPosition(Bomb->GetActorLocation());
+		Top = Mesh.InverseTransformPosition(Bomb->GetComponentsBoundingBox(true).GetCenter()).Z * 2.f - At.Z;
+	}
+	Work.Ahead = At.GetSafeNormal2D(UE_SMALL_NUMBER, FVector::YAxisVector);
+	const float Far = FMath::Clamp(At.Size2D(), 34.f, 58.f);
+	const FVector Left(Work.Ahead.Y, -Work.Ahead.X, 0.f);   // the mesh looks along +Y and has its left at +X
+	const FVector Middle = Work.Ahead * Far + FVector(0.f, 0.f, FMath::Clamp(Top, 5.f, 60.f));
+	// The left hand holds it, the right one types: a few quick taps, then a short look
+	const float T = GetWorld()->GetTimeSeconds() + ShooterCharacter->GetUniqueID() % 10;
+	const float Beat = FMath::Fmod(T, 1.9f);
+	Work.Tap = Beat < 1.25f ? FMath::Max(0.f, FMath::Sin(Beat * UE_TWO_PI * 4.f)) : 0.f;
+	const float Key = FMath::Floor(T * 4.f);
+	const FVector Drift = Left * FMath::Sin(Key * 2.4f) * 3.f + Work.Ahead * FMath::Cos(Key * 1.7f) * 2.f;
+	TypeAt = FMath::VInterpTo(TypeAt, Drift, DeltaTime, 14.f);
+	Work.Hand[0] = Middle + Left * (13.f + FMath::Sin(T * 1.3f)) - Work.Ahead * 9.f + FVector(0.f, 0.f, 4.f);
+	Work.Hand[1] = Middle - Left * 6.f - Work.Ahead * 13.f + FVector(0.f, 0.f, 8.f - 3.f * Work.Tap) + TypeAt;
+}
+
+void FShooterAnimInstanceProxy::WorkOnBomb(FPoseContext& Output) const
+{
+	const float Alpha = FMath::SmoothStep(0.f, 1.f, Work.Alpha);
+	const FVector Left(Work.Ahead.Y, -Work.Ahead.X, 0.f);
+	LeanSideways(Output, -Left, FMath::DegreesToRadians(-BombBend) * Alpha);
+
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	auto Find = [&](const FName& Name)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+		return PoseIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+	};
+	static const FName Names[2][4] = { { TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), TEXT("index_01_l") }, { TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), TEXT("index_01_r") } };
+	FCompactPose Wanted;
+	Wanted.CopyBonesFrom(Output.Pose);
+	// Open fingers instead of a fist round a grip that is not there
+	for (const FCompactPoseBoneIndex Bone : Wanted.ForEachBoneIndex())
+	{
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const FCompactPoseBoneIndex Hand = Find(Names[Side][2]);
+			if (Hand.IsValid() && Bone != Hand && Bones.BoneIsChildOf(Bone, Hand)) Wanted[Bone] = Bones.GetRefPoseTransform(Bone);
+		}
+	}
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Wanted);
+	TArray<FBoneTransform> Moved;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		FCompactPoseBoneIndex Index[3] = { Find(Names[Side][0]), Find(Names[Side][1]), Find(Names[Side][2]) };
+		if (!Index[0].IsValid() || !Index[1].IsValid() || !Index[2].IsValid()) return;   // dropped at this level of detail
+		FTransform Part[3];
+		for (int32 k = 0; k < 3; ++k) Part[k] = Pose.GetComponentSpaceTransform(Index[k]);
+		// At rest the fingers hang down the arm with the thumb to the front: turned over, so that the palm lies on the case
+		FTransform Rest = Bones.GetRefPoseTransform(Index[2]);
+		for (FCompactPoseBoneIndex Bone = Bones.GetParentBoneIndex(Index[2]); Bone.IsValid(); Bone = Bones.GetParentBoneIndex(Bone)) Rest = Rest * Bones.GetRefPoseTransform(Bone);
+		const FCompactPoseBoneIndex Finger = Find(Names[Side][3]);
+		const FVector Fingers = Finger.IsValid() ? Rest.TransformVectorNoScale(Bones.GetRefPoseTransform(Finger).GetTranslation()).GetSafeNormal() : -FVector::UpVector;
+		const FVector In = Left * (Side == 0 ? -1.f : 1.f);
+		const FVector Along = (Work.Ahead + In * 0.35f - FVector::UpVector * (Side == 0 ? 0.35f : 0.45f + 0.15f * Work.Tap)).GetSafeNormal();
+		const FQuat Turn = FRotationMatrix::MakeFromXY(Along, In).ToQuat() * FRotationMatrix::MakeFromXY(Fingers, FVector::YAxisVector).ToQuat().Inverse();
+		const FVector Pole = (Part[0].GetLocation() + Work.Hand[Side]) * 0.5 - In * 40.f - Work.Ahead * 12.f;
+		AnimationCore::SolveTwoBoneIK(Part[0], Part[1], Part[2], Pole, Work.Hand[Side], false, 1., 1.);
+		Part[2].SetRotation((Turn * Rest.GetRotation()).GetNormalized());
+		for (int32 k = 0; k < 3; ++k) Moved.Emplace(Index[k], Part[k]);
+	}
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Wanted);
+	for (const FCompactPoseBoneIndex Bone : Output.Pose.ForEachBoneIndex())
+	{
+		const FTransform From = Output.Pose[Bone];
+		Output.Pose[Bone].Blend(From, Wanted[Bone], Alpha);
+	}
+}
+
+void UShooterAnimInstance::UpdateStride(float DeltaTime, const FVector& Velocity)
+{
+	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();
+	const bool bWalks = bWeaponEquipped && isAccerlating && !IsInAir && !bIsSprinting && !bElimed && !bHoldingTheFlag && !bOwnFirstPerson && speed > 20.f;
+	float Wanted = 1.f;
+	if (bWalks)
+	{
+		const float ClipSpeed = bIsCrouched ? (bAiming ? CrouchAimClipSpeed : CrouchClipSpeed) : (bAiming ? AimWalkClipSpeed : JogClipSpeed);
+		Wanted = FMath::Clamp(speed / FMath::Max(ClipSpeed, 1.f), 0.4f, 1.45f);
+		if (GetSkelMeshComponent())
+		{
+			const FVector Local = GetSkelMeshComponent()->GetComponentTransform().InverseTransformVectorNoScale(Velocity).GetSafeNormal2D();
+			if (!Local.IsNearlyZero()) StrideDirection = FMath::VInterpTo(StrideDirection, Local, DeltaTime, 12.f).GetSafeNormal(UE_SMALL_NUMBER, Local);
+		}
+	}
+	StrideScale = FMath::FInterpTo(StrideScale, Wanted, DeltaTime, 12.f);
 }
 
 void UShooterAnimInstance::UpdateHandsPush(float DeltaTime)
@@ -167,6 +484,8 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		// Sprint animation (ground only: jumping / falling plays the normal jump states)
 		bIsSprinting = ShooterCharacter->IsSprinting() && !IsInAir;
 		SprintAnimPlayRate = bIsSprinting ? ShooterCharacter->SprintAnimationPlayRate : 1.0f;
+
+		UpdateStride(DeltaTime, Velocity);
 
 		//Offset Yaw for Strafing
 		FRotator AimRotation = ShooterCharacter->GetSeenAimRotation();
@@ -241,6 +560,8 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		}
 
 		UpdateHandsPush(DeltaTime);
+		UpdateClimb(DeltaTime);
+		UpdateBombWork(DeltaTime);
 
 		// Safe checks for Combat component access
 		ECombatState CombatState = ShooterCharacter->GetCombatState();
@@ -255,6 +576,12 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		}
 			bUseAimOffsets = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
 			bTransformRightHand = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
+			if (ShooterCharacter->IsUsingBomb())
+			{
+				bUseFabrick = false;
+				bUseAimOffsets = false;
+				bTransformRightHand = false;
+			}
 			if (bIsSprinting)
 			{
 				// Weapon in the run-carry pose: no aim offset / hand-to-target rotation while sprinting

@@ -2,6 +2,7 @@
 
 
 #include "CombatComponent.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "FirstPersonRigComponent.h"
 #include "Shooter/Weapon.h"
 #include "Shooter/ShooterCharacter.h"
@@ -15,9 +16,15 @@
 #include "Shooter/ShooterHUD.h"
 #include "Camera/CameraComponent.h"
 #include "TimerManager.h"
+#include "AnimationRuntime.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Components/StaticMeshComponent.h"
 #include "Shooter/ShooterAnimInstance.h"
 #include "Sound/SoundCue.h"
 #include "Shooter/Weapon/Projectile.h"
+#include "Shooter/Input/ShooterBindings.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Shooter/Weapon/Shotgun.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "Shooter/Interfaces/BotAimInterface.h"
@@ -25,6 +32,7 @@
 #include "Components/SplineMeshComponent.h"
 #include "Components/DecalComponent.h"
 #include "Kismet/GameplayStaticsTypes.h"
+#include "Shooter/Weapon/SmokeCloud.h"
 
 
 
@@ -34,6 +42,10 @@ UCombatComponent::UCombatComponent()
 	// PERF-011: only the locally controlled pawn needs the tick; enabled on possession changes
 	PrimaryComponentTick.bStartWithTickEnabled = false;
 	SetIsReplicatedByDefault(true);
+	static ConstructorHelpers::FClassFinder<AProjectile> Flash(TEXT("/Game/BluePrints/Weapon/Projectile/BP_FlashGrenade"));
+	if (Flash.Succeeded()) FlashClass = Flash.Class;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Case(TEXT("/Game/MilitaryPolygon/Models/SM_Chr_Attach_Holster_01_SM_Chr_Attach_Holster_01"));
+	HolsterMesh = Case.Object;
 }
 
 void UCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -47,6 +59,7 @@ void UCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(UCombatComponent, CombatState);
 	DOREPLIFETIME(UCombatComponent, Gerandes);
 	DOREPLIFETIME(UCombatComponent, SmokeGerandes);
+	DOREPLIFETIME(UCombatComponent, bFlash);
 	DOREPLIFETIME(UCombatComponent, bHoldingTheFlag);
 
 }
@@ -87,6 +100,12 @@ void UCombatComponent::OnPawnControllerChanged(APawn* Pawn, AController* OldCont
 	}
 }
 
+void UCombatComponent::RefreshLocalControl()
+{
+	const bool bWanted = IsHumanControlled();
+	if (IsComponentTickEnabled() != bWanted) SetComponentTickEnabled(bWanted);
+}
+
 bool UCombatComponent::IsHumanControlled() const
 {
 	return Character && Character->IsLocallyControlled() && Character->IsPlayerControlled();
@@ -115,8 +134,23 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		SetHudCrosshairs(DeltaTime);
 		InterpFov(DeltaTime);
 
+		if (!bFlashKnown && Character->IsPlayerControlled())
+		{
+			bFlashKnown = true;
+			if (ShooterBindings::GetFlag(TEXT("UseFlash")) != bFlash) SetFlash(!bFlash);
+		}
 		// Update grenade trajectory while aiming
 		UpdateGrenadeTrajectory();
+
+		// The fuse can be heard: once a second, then faster when it is time to let go
+		float Left = 0.f, Fuse = 0.f;
+		const bool bCooking = GetCooking(Left, Fuse);
+		const int32 Beat = !bCooking ? -1 : Left > 1.2f ? FMath::FloorToInt(Fuse - Left) : 100 + FMath::FloorToInt((1.2f - Left) / 0.2f);
+		if (Beat > LastCookBeat && Beat > 0)
+		{
+			if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"), Beat >= 100 ? 0.8f : 0.6f, Beat >= 100 ? 1.25f : 1.f);
+		}
+		LastCookBeat = Beat;
 	}
 }
 
@@ -148,9 +182,12 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 			}
 			// Aiming: in first person the gun's own sights do the job, and the sniper has its scope. Over the shoulder keeps only the dot.
 			const bool bOwnSights = bAiming && (Character->IsInFirstPersonView() || Character->IsScoped());
-			HUDPackage.bShowCrosshair = EquippedWeapon && !Character->IsSprinting() && !Character->IsElimed() && !bOwnSights;
+			HUDPackage.bShowCrosshair = EquippedWeapon && !Character->IsSprinting() && !Character->IsElimed() && !Character->IsUsingBomb() && !Character->IsClimbing() && !bOwnSights;
 			HUDPackage.bDotOnly = bAiming;
 			HUDPackage.OpticAlpha = EquippedWeapon && EquippedWeapon->bOpticReticle && Character->FirstPersonRig ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
+			const bool bThrough = Character->IsScoped() && Character->FirstPersonRig && EquippedWeapon->FirstPersonScopeRadius > 0.f;
+			HUDPackage.ScopeAlpha = bThrough ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
+			HUDPackage.ScopeRadius = bThrough ? Character->FirstPersonRig->GetScopeRadius() : 0.f;
 			HUDPackage.WeaponType = EquippedWeapon ? (uint8)EquippedWeapon->GetWeaponType() : 0;
 			//Calculate Crosshair Spread
 			FVector2D WalkSpeedRange(0.f, FMath::Max(Character->GetCharacterMovement()->GetMaxSpeed(), 1.f)); // predicted sprint/aim speed (T-0012)
@@ -193,14 +230,8 @@ void UCombatComponent::InterpFov(float DeltaTime)
 	if (EquippedWeapon == nullptr || Character == nullptr) return;
 	if (bAiming)
 	{
-		if (!Character->inFirst)
-		{
-			CurrentFov = FMath::FInterpTo(CurrentFov, EquippedWeapon->GetZoomedFov(), DeltaTime, EquippedWeapon->GetZoomInterpSpeed());
-		}
-		if (Character->inFirst && EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle)
-		{
-			CurrentFov = FMath::FInterpTo(CurrentFov, EquippedWeapon->GetZoomedFov(), DeltaTime, EquippedWeapon->GetZoomInterpSpeed());
-		}
+		// Never wider than the player's own field of view
+		CurrentFov = FMath::FInterpTo(CurrentFov, FMath::Min(EquippedWeapon->GetZoomedFov(), DefualtFov), DeltaTime, EquippedWeapon->GetZoomInterpSpeed());
 	}
 	else
 	{
@@ -235,7 +266,14 @@ void UCombatComponent::FireTimerFinished()
 
 	if (EquippedWeapon == nullptr || Character == nullptr) return;
 
-	if (bFireButtonPressed && EquippedWeapon->bAutomatic)
+	if (BurstLeft > 0)
+	{
+		// The burst goes on by itself, whether or not the trigger is still held
+		const int32 Before = BurstLeft;
+		if (BurstGun.Get() == EquippedWeapon && !EquippedWeapon->IsEmpty()) Fire();
+		if (BurstLeft == Before) BurstLeft = 0;   // sprinting, swapping or out of rounds: over
+	}
+	else if (bFireButtonPressed && EquippedWeapon->bAutomatic && GetFireMode() == EFireMode::Auto)
 	{
 		Fire();
 	}
@@ -248,8 +286,22 @@ void UCombatComponent::StartFireTimer()
 		FireTimer,
 		this,
 		&UCombatComponent::FireTimerFinished,
-		EquippedWeapon->FireDelay
+		// A breath after each burst
+		EquippedWeapon->FireDelay + (GetFireMode() == EFireMode::Burst && BurstLeft == 0 ? 0.14f : 0.f)
 	);
+}
+EFireMode UCombatComponent::GetFireMode() const
+{
+	// Bots hold the trigger as long as they like
+	return EquippedWeapon && EquippedWeapon->HasFireModes() && IsHumanControlled() ? EquippedWeapon->FireMode : EFireMode::Auto;
+}
+void UCombatComponent::NextFireMode()
+{
+	if (EquippedWeapon == nullptr || !EquippedWeapon->HasFireModes() || bHoldingTheFlag) return;
+	BurstLeft = 0;
+	EquippedWeapon->FireMode = EquippedWeapon->FireMode == EFireMode::Auto ? EFireMode::Burst : EquippedWeapon->FireMode == EFireMode::Burst ? EFireMode::Single : EFireMode::Auto;
+	EquippedWeapon->FireModeChanged = FPlatformTime::Seconds();
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"));
 }
 void UCombatComponent::OnRep_EuippedWeapon()
 {
@@ -315,6 +367,9 @@ void UCombatComponent::Fire()
 			TraceUnderCrosshairs(AimHit);
 			HitTarget = AimHit.ImpactPoint;
 		}
+		if (GetFireMode() != EFireMode::Burst) BurstLeft = 0;
+		else if (BurstLeft > 0) --BurstLeft;
+		else { BurstLeft = 2; BurstGun = EquippedWeapon; }
 		if (EquippedWeapon)
 		{
 			// This shot uses the cone as it is now; then the spray blooms for the next one
@@ -385,8 +440,26 @@ void UCombatComponent::FireButtonPressed(bool bPressed)
 		Fire();
 	}
 }
+void UCombatComponent::LoopShellReload()
+{
+	// The clip puts in four shells; a bigger magazine goes round again from the first one
+	UAnimInstance* Anim = Character && Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
+	const UAnimMontage* Montage = Character ? Character->GetReloadMontage() : nullptr;
+	if (Anim == nullptr || Montage == nullptr || EquippedWeapon == nullptr || !Anim->Montage_IsPlaying(Montage)) return;
+	if (EquippedWeapon->GetAmmo() + 1 >= EquippedWeapon->GetMagCapacity() || CarriedAmmo <= 1) return;
+	float First = TNumericLimits<float>::Max(), Last = 0.f;
+	for (const FAnimNotifyEvent& Event : Montage->Notifies)
+	{
+		if (!Event.NotifyName.ToString().Contains(TEXT("Shell"))) continue;
+		First = FMath::Min(First, Event.GetTriggerTime());
+		Last = FMath::Max(Last, Event.GetTriggerTime());
+	}
+	if (Last > First && Anim->Montage_GetPosition(Montage) > Last - 0.1f) Anim->Montage_SetPosition(Montage, First + 0.03f);
+}
+
 void UCombatComponent::ShotgunShellReload()
 {
+	LoopShellReload();
 	if (Character && Character->HasAuthority())
 	{
 		UpdateShotgunAmmoValues();
@@ -480,7 +553,7 @@ void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 			ECollisionChannel::ECC_Visibility,
 			Params
 		);
-		if (TraceHitResult.GetActor() && TraceHitResult.GetActor()->Implements<UInteractWithCrosshairInterface>())
+		if (TraceHitResult.GetActor() && TraceHitResult.GetActor()->Implements<UInteractWithCrosshairInterface>() && !ASmokeCloud::Hides(GetWorld(), Start, TraceHitResult.ImpactPoint))
 		{
 			HUDPackage.CrosshairColor = FLinearColor::Red;
 		}
@@ -566,6 +639,7 @@ void UCombatComponent::LocalFire(const FVector_NetQuantize& TraceHitTarget)
 	if (Character && (CombatState == ECombatState::ECS_Unoccupied || Character->GetLocalRole() == ROLE_SimulatedProxy))
 	{
 		Character->PlayFireMontage(bAiming);
+		Character->LastShotTime = GetWorld()->GetTimeSeconds();
 		EquippedWeapon->Fire(TraceHitTarget);
 	}
 }
@@ -574,6 +648,7 @@ void UCombatComponent::LocalShotgunFire(const TArray<FVector_NetQuantize>& Trace
 {
 	Ashotgun* Shotgun = Cast<Ashotgun>(EquippedWeapon);
 	if (Shotgun == nullptr || Character == nullptr) return;
+	Character->LastShotTime = GetWorld()->GetTimeSeconds();
 	if (CombatState == ECombatState::ECS_Reloading || CombatState == ECombatState::ECS_Unoccupied || Character->GetLocalRole() == ROLE_SimulatedProxy)
 	{
 		bLocallyReloading = false;
@@ -593,19 +668,17 @@ void UCombatComponent::SetAiming(bool bisAiming)
 	// Releasing aim must always work (even with no weapon) so the aim state can't stick
 	if (Character == nullptr || (EquippedWeapon == nullptr && bisAiming)) return;
 	if (bisAiming && (Character->IsElimed() || Character->getDisabledGameplay())) return;   // no scope / ADS while dead
+	const bool bWasAiming = bAiming;
 	bAiming = bisAiming;
 	SeverSetAiming(bisAiming);
 	if (Character->IsLocallyControlled())
 	{
 		Character->SetAimMoveFlag(bisAiming); // predicted by the CMC (NET-012)
 	}
-	if (IsHumanControlled() && !bisAiming)
+	if (IsHumanControlled() && bWasAiming != bisAiming && EquippedWeapon)
 	{
-		Character->SetSniperScopeVisible(false);
-	}
-	else if (IsHumanControlled() && (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle))
-	{
-		Character->SetSniperScopeVisible(bisAiming && EquippedWeapon != nullptr && !Character->IsElimed());
+		// The scope itself is drawn by the first-person rig
+		UGameplayStatics::PlaySound2D(this, bisAiming ? EquippedWeapon->ScopeInSound : EquippedWeapon->ScopeOutSound);
 	}
 	if (Character->IsLocallyControlled())
 	{
@@ -648,6 +721,21 @@ void UCombatComponent::EquipWeapon(AWeapon* WeaponToEquip)
 	}
 
 }
+void UCombatComponent::TakeStartRifle(AWeapon* Rifle)
+{
+	if (Character == nullptr || Rifle == nullptr || SecondaryWeapon) return;
+	Rifle->bRespawnAfterPickup = false;
+	AWeapon* Pistol = EquippedWeapon;
+	EquippedWeapon = nullptr;
+	EquipPrimaryWeapon(Rifle);
+	if (Pistol) EquipSecondayWeapon(Pistol);
+	PickUpAmmo(Rifle->GetWeaponType(), Rifle->GetMagCapacity() * 2);
+	UpdateCarriedAmmo();
+	UpdateAmmoValues();
+	Character->GetCharacterMovement()->bOrientRotationToMovement = false;
+	Character->bUseControllerRotationYaw = true;
+}
+
 void UCombatComponent::SwapWeapon()
 {
 	if (CombatState != ECombatState::ECS_Unoccupied || Character == nullptr || EquippedWeapon == nullptr || SecondaryWeapon == nullptr) return;
@@ -796,6 +884,20 @@ void UCombatComponent::AttachActorToLeftHand(AActor* ActorToAttach)
 void UCombatComponent::AttachActorToBackPack(AActor* ActorToAttach)
 {
 	if (Character == nullptr || ActorToAttach == nullptr || Character->GetMesh() == nullptr) return;
+	const AWeapon* Gun = Cast<AWeapon>(ActorToAttach);
+	if (GoesOnThigh(Gun))
+	{
+		const FVector Place = Gun->GetWeaponType() == EWeaponType::EWT_SMG ? HolsterSmg : HolsterPistol;
+		// Guns point along +Y with their top at +Z: muzzle down, top to the front
+		FTransform OnBone;
+		if (OnThigh(FRotationMatrix::MakeFromYZ(-FVector::UpVector, FVector::YAxisVector).ToQuat(), Place, OnBone))
+		{
+			ActorToAttach->AttachToComponent(Character->GetMesh(), FAttachmentTransformRules(EAttachmentRule::KeepRelative, EAttachmentRule::KeepRelative, EAttachmentRule::KeepWorld, true), TEXT("thigh_r"));
+			ActorToAttach->SetActorRelativeLocation(OnBone.GetLocation());
+			ActorToAttach->SetActorRelativeRotation(OnBone.GetRotation());
+			return;
+		}
+	}
 	const USkeletalMeshSocket* BackPackSocket = Character->GetMesh()->GetSocketByName(FName("BackSocket"));
 	if (BackPackSocket)
 	{
@@ -803,6 +905,49 @@ void UCombatComponent::AttachActorToBackPack(AActor* ActorToAttach)
 	}
 
 }
+bool UCombatComponent::OnThigh(const FQuat& Turn, const FVector& Place, FTransform& Out) const
+{
+	const USkeletalMesh* Body = Character && Character->GetMesh() ? Character->GetMesh()->GetSkeletalMeshAsset() : nullptr;
+	const int32 Bone = Body ? Body->GetRefSkeleton().FindBoneIndex(TEXT("thigh_r")) : INDEX_NONE;
+	if (Bone == INDEX_NONE) return false;
+	// Placed on the standing figure (it faces +Y, its right is -X); from there it moves with the leg
+	const FTransform Leg = FAnimationRuntime::GetComponentSpaceTransformRefPose(Body->GetRefSkeleton(), Bone);
+	const FQuat Tilt = FQuat(FVector::YAxisVector, FMath::DegreesToRadians(HolsterTilt.Y)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-HolsterTilt.X));
+	Out = FTransform(Tilt * Turn, Leg.GetLocation() + FVector(-Place.X, Place.Y, Place.Z)).GetRelativeTransform(Leg);
+	return true;
+}
+
+void UCombatComponent::UpdateHolster()
+{
+	USkeletalMeshComponent* Body = Character ? Character->GetMesh() : nullptr;
+	if (Body == nullptr || HolsterMesh == nullptr || GetNetMode() == NM_DedicatedServer) return;
+	if (Holster == nullptr)
+	{
+		FTransform At;
+		// The case is made with its front at +X and its outside at +Y
+		if (!OnThigh(FQuat(FVector::UpVector, UE_HALF_PI), HolsterCase, At)) return;
+		Holster = NewObject<UStaticMeshComponent>(Character, NAME_None, RF_Transient);
+		Holster->SetMobility(EComponentMobility::Movable);
+		Holster->SetStaticMesh(HolsterMesh);
+		Holster->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Holster->SetCanEverAffectNavigation(false);
+		Holster->SetupAttachment(Body, TEXT("thigh_r"));
+		Holster->SetRelativeTransform(At);
+		Holster->RegisterComponent();
+	}
+	// Painted like the soldier; an SMG hangs there without it
+	if (Holster->GetMaterial(0) != Body->GetMaterial(0)) Holster->SetMaterial(0, Body->GetMaterial(0));
+	const AWeapon* Big = SecondaryWeapon && SecondaryWeapon->GetWeaponType() == EWeaponType::EWT_SMG ? SecondaryWeapon : (Character->IsClimbing() || Character->IsUsingBomb()) && EquippedWeapon && EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SMG ? EquippedWeapon : nullptr;
+	const bool bSeen = Body->IsVisible() && !Big;
+	if (Holster->IsVisible() != bSeen) Holster->SetVisibility(bSeen);
+	if (Holster->bOwnerNoSee != Body->bOwnerNoSee) Holster->SetOwnerNoSee(Body->bOwnerNoSee);
+}
+
+bool UCombatComponent::GoesOnThigh(const AWeapon* Weapon)
+{
+	return Weapon && (Weapon->GetWeaponType() == EWeaponType::EWT_Pistol || Weapon->GetWeaponType() == EWeaponType::EWT_SMG);
+}
+
 void UCombatComponent::AttachFlagToLeftHand(AWeapon* Flag)
 {
 	if (Character == nullptr || Flag == nullptr || Character->GetMesh() == nullptr) return;
@@ -876,6 +1021,7 @@ void UCombatComponent::ThrowGernade()
 		AttachActorToLeftHand(EquippedWeapon);
 		ShowAttachedGernade(true);
 	}
+	FragPulledAt = GetWorld()->GetTimeSeconds();
 	StartGrenadeHoldTimer();
 	if (Character && !Character->HasAuthority())
 	{
@@ -885,7 +1031,7 @@ void UCombatComponent::ThrowGernade()
 	{
 		Gerandes = FMath::Clamp(Gerandes - 1, 0, MaxGerandes);
 		UpdateHudGerandes();
-		Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, FMath::Max(MaxGrenadeHoldTime, 0.5f), false);
+		StartMaxHoldTimer(false);
 	}
 
 }
@@ -908,7 +1054,9 @@ void UCombatComponent::ServerThrowGernade_Implementation()
 	ShowAttachedGernade(true);
 	Gerandes = FMath::Clamp(Gerandes - 1, 0, MaxGerandes);
 	UpdateHudGerandes();
-	Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, FMath::Max(MaxGrenadeHoldTime, 0.5f), false);
+	FragPulledAt = GetWorld()->GetTimeSeconds();
+	StartGrenadeHoldTimer();
+	StartMaxHoldTimer(false);
 }
 void UCombatComponent::UpdateHudGerandes()
 {
@@ -937,8 +1085,11 @@ void UCombatComponent::OnRep_CombatState()
 	case ECombatState::ECS_Unoccupied:
 		ClearStaleLocalReloading();
 		// Remote view of a grenade thrown on release: cut the throw montage short like the owner did.
-		if (Character && !Character->IsLocallyControlled() && Character->StopGrenadeMontage())
+		if (Character && !Character->IsLocallyControlled() && bGrenadeHeld)
 		{
+			bGrenadeHeld = false;
+			Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
+			Character->StopGrenadeMontage();
 			ShowAttachedGernade(false);
 			AttachActorToRightHand(EquippedWeapon);
 		}
@@ -956,9 +1107,12 @@ void UCombatComponent::OnRep_CombatState()
 		case ECombatState::ECS_ThrowingGernade:
 			if (Character && !Character->IsLocallyControlled())
 			{
+				// Others hold the wind-up too, or the throw plays to its end and the gun hangs in the wrong hand
+				bGrenadeHeld = true;
 				Character->PlayGernadeMontage();
 				AttachActorToLeftHand(EquippedWeapon);	
 				ShowAttachedGernade(true);
+				StartGrenadeHoldTimer();
 			}
 		break;
 		case ECombatState::ECS_SwapingWeapons:
@@ -1013,6 +1167,13 @@ void UCombatComponent::ShowAttachedGernade(bool bShowGerande)
 {
 	if (Character && Character->GetAttachedGernade())
 	{
+		// The one in the hand is the one that flies
+		const AProjectile* Thrown = bShowGerande && GetSlotClass(bThrowingSmokeGernade) ? GetSlotClass(bThrowingSmokeGernade)->GetDefaultObject<AProjectile>() : nullptr;
+		if (Thrown && Thrown->GetMesh() && Thrown->GetMesh()->GetStaticMesh()) 
+		{
+			Character->GetAttachedGernade()->SetStaticMesh(Thrown->GetMesh()->GetStaticMesh());
+			Character->GetAttachedGernade()->SetMaterial(0, Thrown->GetMesh()->GetMaterial(0));
+		}
 		Character->GetAttachedGernade()->SetVisibility(bShowGerande);
 	}
 }
@@ -1024,6 +1185,33 @@ bool UCombatComponent::PickUpGrenades(bool bSmoke, int32 Amount)
 	Count = FMath::Min(Count + Amount, Max);
 	if (bSmoke) UpdateHudSmokeGerandes(); else UpdateHudGerandes();
 	return true;
+}
+
+TSubclassOf<AProjectile> UCombatComponent::GetSlotClass(bool bSlot) const
+{
+	return !bSlot ? GernadeClass : bFlash && FlashClass ? FlashClass : SmokeGernadeClass;
+}
+
+void UCombatComponent::SetFlash(bool bNew)
+{
+	if (bFlash == bNew || CombatState == ECombatState::ECS_ThrowingGernade || bGrenadeHeld) return;
+	bFlash = bNew;
+	if (Character && !Character->HasAuthority()) ServerSetFlash(bNew);
+}
+
+void UCombatComponent::ServerSetFlash_Implementation(bool bNew)
+{
+	if (CombatState != ECombatState::ECS_ThrowingGernade) bFlash = bNew;
+}
+
+void UCombatComponent::SwitchTactical()
+{
+	const bool bWas = bFlash;
+	SetFlash(!bFlash);
+	if (bWas == bFlash) return;
+	TacticalChanged = FPlatformTime::Seconds();
+	ShooterBindings::SetFlag(TEXT("UseFlash"), bFlash);
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"));
 }
 
 void UCombatComponent::OnRep_Gernades()
@@ -1198,7 +1386,7 @@ void UCombatComponent::ThrowSmokeGernade()
 	{
 		SmokeGerandes = FMath::Clamp(SmokeGerandes - 1, 0, MaxSmokeGerandes);
 		UpdateHudSmokeGerandes();
-		Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, FMath::Max(MaxGrenadeHoldTime, 0.5f), false);
+		StartMaxHoldTimer(true);
 	}
 }
 
@@ -1220,7 +1408,8 @@ void UCombatComponent::ServerThrowSmokeGernade_Implementation()
 	ShowAttachedGernade(true);
 	SmokeGerandes = FMath::Clamp(SmokeGerandes - 1, 0, MaxSmokeGerandes);
 	UpdateHudSmokeGerandes();
-	Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, FMath::Max(MaxGrenadeHoldTime, 0.5f), false);
+	StartGrenadeHoldTimer();
+	StartMaxHoldTimer(true);
 }
 
 bool UCombatComponent::CanFire()
@@ -1228,6 +1417,7 @@ bool UCombatComponent::CanFire()
 	if (EquippedWeapon == nullptr) return false;
 	// No shooting while sprinting (local check only: the server's sprint state lags the client's by a round trip)
 	if (Character && Character->IsLocallyControlled() && Character->IsSprinting()) return false;
+	if (Character && Character->IsUsingBomb()) return false;
 	if (!EquippedWeapon->IsEmpty() &&
 		bCanFire &&
 		CombatState == ECombatState::ECS_Reloading &&
@@ -1325,8 +1515,9 @@ void UCombatComponent::SmokeGrenadeButtonReleased()
 
 void UCombatComponent::StartGrenadeHoldTimer()
 {
-	// Owner only: freeze the wind-up at GrenadeHoldPoseTime while the button is held.
-	if (Character == nullptr || !Character->IsLocallyControlled()) return;
+	// On every machine: freeze the wind-up at GrenadeHoldPoseTime while the button is held. Left running, the clip starts its
+	// blend-out before the release frame, can no longer be paused, and its last notify ends the throw: the server then refused the release.
+	if (Character == nullptr) return;
 	Character->GetWorldTimerManager().SetTimer(GrenadeHoldTimer, this, &UCombatComponent::GrenadeHoldTimerFinished, FMath::Max(GrenadeHoldPoseTime, 0.01f), false);
 }
 
@@ -1348,13 +1539,18 @@ void UCombatComponent::ReleaseGrenade()
 	if (!Character->ResumeGrenadeMontage(GrenadeReleasePlayRate))
 	{
 		LaunchGrenadeNow(); // montage missing/ended: don't lose the throw
+		return;
 	}
+	// The notify launches it at the right frame; if that frame never comes (another clip took over), the grenade still leaves
+	Character->GetWorldTimerManager().SetTimer(GrenadeLaunchTimer, this, &UCombatComponent::LaunchGrenadeNow, 0.75f, false);
 }
 
 void UCombatComponent::LaunchGrenadeNow()
 {
 	// Owner only. Spawns on the server and cuts the rest of the montage so the player can act right away.
-	if (Character == nullptr || bGrenadeLaunched) return;
+	if (Character == nullptr) return;
+	Character->GetWorldTimerManager().ClearTimer(GrenadeLaunchTimer);
+	if (bGrenadeLaunched || CombatState != ECombatState::ECS_ThrowingGernade) return;
 	bGrenadeLaunched = true;
 	UpdateBotHitTarget();
 	if (Character->HasAuthority())
@@ -1393,7 +1589,7 @@ void UCombatComponent::SpawnGrenade(const FVector_NetQuantize& Target, bool bSmo
 
 bool UCombatComponent::SpawnGrenadeProjectile(const FVector_NetQuantize& Target, bool bSmoke)
 {
-	TSubclassOf<AProjectile> ProjectileClass = bSmoke ? SmokeGernadeClass : GernadeClass;
+	TSubclassOf<AProjectile> ProjectileClass = GetSlotClass(bSmoke);
 	UWorld* World = GetWorld();
 	if (Character == nullptr || World == nullptr || ProjectileClass == nullptr || Character->GetAttachedGernade() == nullptr) return false;
 
@@ -1403,11 +1599,45 @@ bool UCombatComponent::SpawnGrenadeProjectile(const FVector_NetQuantize& Target,
 
 	// Spawn grenade with forward offset to clear character's body
 	FVector SpawnLocation = StartingLocation + FVector(0.f, 0.f, 20.f) + (ThrowDirection * 50.f);
+	// Standing against a wall: not on its far side
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GrenadeStart), false, Character);
+	Params.AddIgnoredActor(EquippedWeapon);
+	FHitResult Wall;
+	const FVector Eye = Character->GetPawnViewLocation();
+	if (World->LineTraceSingleByChannel(Wall, Eye, SpawnLocation, ECC_Visibility, Params)) SpawnLocation = Wall.Location + (Eye - Wall.Location).GetSafeNormal() * 15.f;
 
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.Owner = Character;
-	SpawnParams.Instigator = Character;
-	return World->SpawnActor<AProjectile>(ProjectileClass, SpawnLocation, ToTarget.Rotation(), SpawnParams) != nullptr;
+	const FTransform At(ToTarget.Rotation(), SpawnLocation);
+	AProjectile* Grenade = World->SpawnActorDeferred<AProjectile>(ProjectileClass, At, Character, Character, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Grenade == nullptr) return false;
+	const float FuseLeft = bSmoke ? 0.f : GetFragFuseLeft();
+	if (!bSmoke) Grenade->SetFuse(FMath::Max(FuseLeft, 0.05f));
+	Grenade->FinishSpawning(At);
+	if (!bSmoke && FuseLeft <= 0.05f) Grenade->Destroy();   // held too long: goes off right here
+	return true;
+}
+
+float UCombatComponent::GetFragFuse() const
+{
+	const AProjectile* Frag = GernadeClass ? GernadeClass->GetDefaultObject<AProjectile>() : nullptr;
+	return Frag ? FMath::Max(Frag->GetFuse(), 0.5f) : 3.f;
+}
+
+float UCombatComponent::GetFragFuseLeft() const
+{
+	return GetFragFuse() - (GetWorld() ? GetWorld()->GetTimeSeconds() - FragPulledAt : 0.f);
+}
+
+bool UCombatComponent::GetCooking(float& OutLeft, float& OutFuse) const
+{
+	OutFuse = GetFragFuse();
+	OutLeft = FMath::Clamp(GetFragFuseLeft(), 0.f, OutFuse);
+	return CombatState == ECombatState::ECS_ThrowingGernade && !bThrowingSmokeGernade && !bGrenadeLaunched;
+}
+
+void UCombatComponent::StartMaxHoldTimer(bool bSmoke)
+{
+	const float Limit = bSmoke ? FMath::Max(MaxGrenadeHoldTime, 0.5f) : GetFragFuse();
+	Character->GetWorldTimerManager().SetTimer(GrenadeMaxHoldTimer, this, &UCombatComponent::GrenadeMaxHoldTimerFinished, Limit, false);
 }
 
 void UCombatComponent::RefundGrenade(bool bSmoke)
@@ -1429,9 +1659,9 @@ void UCombatComponent::GrenadeMaxHoldTimerFinished()
 {
 	// Server only: the owner held the grenade too long (or never sent a release) - throw it so it is never lost.
 	if (Character == nullptr || !Character->HasAuthority()) return;
-	if (!bGrenadeHeld || bGrenadeLaunched || CombatState != ECombatState::ECS_ThrowingGernade) return;
+	if (bGrenadeLaunched || CombatState != ECombatState::ECS_ThrowingGernade) return;
 
-	if (Character->IsLocallyControlled())
+	if (Character->IsLocallyControlled() && bThrowingSmokeGernade)
 	{
 		// Host: same path as releasing the button
 		bIsAimingGrenade = false;
@@ -1444,11 +1674,13 @@ void UCombatComponent::GrenadeMaxHoldTimerFinished()
 	// Remote owner: aim along the pawn's view rotation, since the owner's crosshair target is not known here
 	const FVector Start = Character->GetAttachedGernade() ? Character->GetAttachedGernade()->GetComponentLocation() : Character->GetActorLocation();
 	const FVector Target = Start + Character->GetBaseAimRotation().Vector() * 5000.f;
+	bIsAimingGrenade = false;
 	bGrenadeHeld = false;
 	bGrenadeLaunched = true;
-	SpawnGrenade(Target, bThrowingSmokeGernade);
+	SpawnGrenade(Target, bThrowingSmokeGernade);   // a frag's fuse has run out: it goes off in the hand
+	if (Character == nullptr || Character->IsElimed()) return;
 	FinishGrenadeThrow();
-	ClientCancelGrenade();
+	if (!Character->IsLocallyControlled()) ClientCancelGrenade();
 }
 
 void UCombatComponent::ClientCancelGrenade_Implementation()
@@ -1480,6 +1712,7 @@ void UCombatComponent::CancelGrenade()
 	const bool bWasHolding = (bGrenadeHeld || CombatState == ECombatState::ECS_ThrowingGernade) && !bGrenadeLaunched;
 	Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
 	Character->GetWorldTimerManager().ClearTimer(GrenadeMaxHoldTimer);
+	Character->GetWorldTimerManager().ClearTimer(GrenadeLaunchTimer);
 	bIsAimingGrenade = false;
 	bIsAimingSmokeGrenade = false;
 	ShowGrenadeTrajectory(false);
@@ -1506,6 +1739,8 @@ void UCombatComponent::FinishGrenadeThrow()
 	if (Character)
 	{
 		Character->GetWorldTimerManager().ClearTimer(GrenadeMaxHoldTimer);
+		Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
+		Character->GetWorldTimerManager().ClearTimer(GrenadeLaunchTimer);
 	}
 	ShowAttachedGernade(false);
 	if (Character)
@@ -1624,7 +1859,7 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 	FVector AxisX, AxisY;
 	Normal.FindBestAxisVectors(AxisX, AxisY);
 
-	TSubclassOf<AProjectile> ThrownClass = bSmoke ? SmokeGernadeClass : GernadeClass;
+	TSubclassOf<AProjectile> ThrownClass = GetSlotClass(bSmoke);
 	const AProjectile* ThrownCDO = ThrownClass ? ThrownClass->GetDefaultObject<AProjectile>() : nullptr;
 	const float BlastRadius = (ThrownCDO && ThrownCDO->GetDamageOuterRadius() > 0.f) ? ThrownCDO->GetDamageOuterRadius() : (bSmoke ? 350.f : 500.f);
 

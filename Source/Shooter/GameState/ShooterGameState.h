@@ -4,7 +4,33 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameState.h"
+#include "Shooter/Team.h"
 #include "ShooterGameState.generated.h"
+
+UENUM()
+enum class ESearchPhase : uint8 { None, Prepare, Live, Planted, RoundOver, Done };
+
+UENUM()
+enum class ERoundEnd : uint8 { None, Eliminated, Exploded, Defused, TimeUp };
+
+/** Search and Destroy: where the match stands. Phase None in every other mode */
+USTRUCT()
+struct FSearchRound
+{
+	GENERATED_BODY()
+
+	UPROPERTY() ESearchPhase Phase = ESearchPhase::None;
+	UPROPERTY() ERoundEnd How = ERoundEnd::None;
+	UPROPERTY() ETeam Winner = ETeam::ET_NoTeam;
+	UPROPERTY() uint8 Round = 0;          // counts from 1
+	UPROPERTY() uint8 RoundsToWin = 4;
+	UPROPERTY() uint8 AliveGreen = 0;
+	UPROPERTY() uint8 AliveGrey = 0;
+	UPROPERTY() bool bSwitched = false;   // the sides have just been switched
+	UPROPERTY() float PhaseEnd = 0.f;     // server clock
+
+	int32 AliveOf(ETeam Team) const { return Team == ETeam::ET_GreenTeam ? AliveGreen : AliveGrey; }
+};
 
 /**
  * 
@@ -18,6 +44,19 @@ public:
 	void UpdateTopScore(class AShooterPlayerState* ScoringPlayer);
 	// Server only: rebuilds TopScore/TopScoringPlayers from PlayerArray, skipping ExcludedPlayer (a leaving player)
 	void RecomputeTopScore(class AShooterPlayerState* ExcludedPlayer = nullptr);
+	// ---- Search and Destroy ----
+	static constexpr ETeam Attackers = ETeam::ET_GreenTeam;   // the soldiers come for the oil
+	static constexpr ETeam Defenders = ETeam::ET_GreyTeam;    // the locals keep it
+	UPROPERTY(ReplicatedUsing = OnRep_Search)
+	FSearchRound Search;
+	UPROPERTY(Replicated)
+	TObjectPtr<class ABomb> Bomb;
+	bool IsSearch() const { return Search.Phase != ESearchPhase::None; }
+	/** Server: changes it and tells the player on this machine */
+	void SetSearch(const FSearchRound& New);
+	UFUNCTION()
+	void OnRep_Search(FSearchRound Old);
+
 	UPROPERTY(Replicated)
 		TArray<AShooterPlayerState*> TopScoringPlayers;
 	

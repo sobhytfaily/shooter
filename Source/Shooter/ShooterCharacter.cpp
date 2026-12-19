@@ -2,6 +2,15 @@
 
 
 #include "ShooterCharacter.h"
+#include "Shooter/Spawn/SpawnDrone.h"
+#include "Shooter/Search/Bomb.h"
+#include "Shooter/Search/SpectateCamera.h"
+#include "Shooter/HUD/MatchIntro.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
+#include "Shooter/Weapon/HeadshotDamage.h"
+#include "Shooter/Input/ShooterBindings.h"
+#include "Shooter/Weapon/Projectile.h"
+#include "Sound/SoundAttenuation.h"
 #include "GameFramework/InputSettings.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
@@ -34,6 +43,7 @@
 #include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 #include "Misc/ScopeExit.h"
 #include "Perception/AISense_Hearing.h"
+#include "Shooter/Weapon/SmokeCloud.h"
 
 AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer.SetDefaultSubobjectClass<UShooterMovementComponent>(ACharacter::CharacterMovementComponentName))
@@ -204,7 +214,9 @@ void AShooterCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME_CONDITION(AShooterCharacter, OverlappingWeapon, COND_OwnerOnly);
 	DOREPLIFETIME(AShooterCharacter, Health);
 	DOREPLIFETIME(AShooterCharacter, bDisableGameplay);
+	DOREPLIFETIME(AShooterCharacter, bUsingBomb);
 	DOREPLIFETIME_CONDITION(AShooterCharacter, bIsSprinting, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(AShooterCharacter, LeanWish, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(AShooterCharacter, bSlideFx, COND_SkipOwner);
 	DOREPLIFETIME(AShooterCharacter, bLastDamageEnvironmental);
 }
@@ -233,6 +245,12 @@ void AShooterCharacter::PostInitializeComponents()
 void AShooterCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	if (FollowCamera)
+	{
+		// The level's lens blur put everything close to the eye out of focus, the sights above all
+		FollowCamera->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
+		FollowCamera->PostProcessSettings.DepthOfFieldFocalDistance = 0.f;
+	}
 	SpawnedAtTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
 
 	// One-time read (not gated on IsLocallyControlled: the controller may not be possessed yet on clients)
@@ -275,15 +293,7 @@ void AShooterCharacter::BeginPlay()
 	{
 		OnTakeAnyDamage.AddDynamic(this, &AShooterCharacter::RecieveDamage);
 	}
-	if (ElimBotEffect)
-	{
-		FVector ElimBotSpawnPoint(GetActorLocation().X, GetActorLocation().Y, GetActorLocation().Z + 100.f);
-		ElimBotComponent = UGameplayStatics::SpawnEmitterAtLocation(
-			GetWorld(),
-			ElimBotEffect,
-			ElimBotSpawnPoint
-		);
-	}
+	ASpawnDrone::Send(this, true);
 	if (ElimBotSoundSpawn)
 	{
 		UGameplayStatics::SpawnSoundAtLocation(
@@ -292,6 +302,8 @@ void AShooterCharacter::BeginPlay()
 			GetActorLocation()
 		);
 	}
+	// Every machine shows it from the combat state; the Blueprint also had the mesh sent over, which came in between
+	if (AttachedGernade && HasAuthority()) AttachedGernade->SetIsReplicated(false);
 	if (AttachedGernade)
 	{
 		AttachedGernade->SetVisibility(false);
@@ -304,6 +316,59 @@ void AShooterCharacter::BeginPlay()
 	inFirst = false;
 	IntializedHud = false;
 }
+bool AShooterCharacter::IsPlayerControlled() const
+{
+	return Super::IsPlayerControlled() || (GetPlayerState() == nullptr && Cast<APlayerController>(Controller) != nullptr);
+}
+
+bool AShooterCharacter::GetVisibleSpot(const FVector& From, const AActor* Observer, FVector& OutSpot, bool bHeadFirst) const
+{
+	if (GetWorld() == nullptr || GetCapsuleComponent() == nullptr) return false;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(BodySpot), false, this);
+	TArray<AActor*> Own;
+	GetAttachedActors(Own);
+	Params.AddIgnoredActors(Own);
+	if (Observer)
+	{
+		Params.AddIgnoredActor(Observer);
+		Observer->GetAttachedActors(Own);
+		Params.AddIgnoredActors(Own);
+	}
+	const float Half = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float Heights[] = { bHeadFirst ? 0.8f : 0.45f, bHeadFirst ? 0.45f : 0.8f, 0.f, -0.5f };
+	for (const float Height : Heights)
+	{
+		const FVector Spot = GetActorLocation() + FVector(0.f, 0.f, Half * Height);
+		if (!GetWorld()->LineTraceTestByChannel(From, Spot, ECC_Visibility, Params) && !ASmokeCloud::Hides(GetWorld(), From, Spot))
+		{
+			OutSpot = Spot;
+			return true;
+		}
+	}
+	return false;
+}
+
+UAISense_Sight::EVisibilityResult AShooterCharacter::CanBeSeenFrom(const FCanBeSeenFromContext& Context, FVector& OutSeenLocation, int32& OutNumberOfLoSChecksPerformed, int32& OutNumberOfAsyncLosCheckRequested, float& OutSightStrength, int32* UserData, const FOnPendingVisibilityQueryProcessedDelegate* Delegate)
+{
+	OutNumberOfLoSChecksPerformed = 2;
+	OutNumberOfAsyncLosCheckRequested = 0;
+	const bool bSeen = GetVisibleSpot(Context.ObserverLocation, Context.IgnoreActor, OutSeenLocation);
+	OutSightStrength = bSeen ? 1.f : 0.f;
+	return bSeen ? UAISense_Sight::EVisibilityResult::Visible : UAISense_Sight::EVisibilityResult::NotVisible;
+}
+
+void AShooterCharacter::OnRep_PlayerState()
+{
+	Super::OnRep_PlayerState();
+	if (Combat) Combat->RefreshLocalControl();
+}
+
+void AShooterCharacter::OnRep_Controller()
+{
+	Super::OnRep_Controller();
+	if (Combat) Combat->RefreshLocalControl();
+}
+
 void AShooterCharacter::UpdateHudHealth()
 {
 	PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(Controller) : PlayerController;
@@ -354,6 +419,21 @@ void AShooterCharacter::RegenerateHealth()
 void AShooterCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	// The server said no, or it is done
+	if (bUsingBomb && Controller && GetWorld() && GetWorld()->GetTimeSeconds() < LookAtBombUntil && IsLocallyControlled())
+	{
+		if (const ABomb* Bomb = ABomb::Get(this); Bomb && Bomb->GetAttachParentActor() == nullptr)
+		{
+			const FRotator View = Controller->GetControlRotation();
+			const FRotator Down = (Bomb->GetActorLocation() + FVector(0.f, 0.f, 12.f) - GetPawnViewLocation()).Rotation();
+			Controller->SetControlRotation(FMath::RInterpTo(View, FRotator(FMath::Max(Down.Pitch, -62.), Down.Yaw, 0.f), DeltaTime, 9.f));
+		}
+	}
+	if (bUsingBomb && !HasAuthority() && IsLocallyControlled())
+	{
+		const ABomb* Bomb = ABomb::Get(this);
+		if (Bomb == nullptr || Bomb->WhatCanDo(this) == EBombUse::None) StopUsingBomb();
+	}
 
 	if (Combat && Combat->EquippedWeapon && !IntializedHud)
 	{
@@ -368,9 +448,14 @@ void AShooterCharacter::Tick(float DeltaTime)
 	UpdateSprintFootsteps(DeltaTime);
 	UpdateGearSounds(DeltaTime);
 	ValidateLadderState(DeltaTime);
+	UpdateClimb();
+	if (Combat) Combat->UpdateHolster();
 	CheckMovementSanity(DeltaTime);
 	TryStepOverSmallLip(DeltaTime);
 	UpdateLyraGrip(DeltaTime);
+	UpdateReloadRound();
+	UpdateLean(DeltaTime);
+	UpdateRecoil(DeltaTime);
 	if (HasAuthority())
 	{
 		const bool bNowSliding = IsSliding();
@@ -390,9 +475,29 @@ void AShooterCharacter::Tick(float DeltaTime)
 			CameraBoom->SocketOffset.Z = FMath::FInterpTo(CameraBoom->SocketOffset.Z, 15.f, DeltaTime, 20.f);
 		}
 	}
+	if (CameraBoom && !inFirst && !Changefov && IsLocallyControlled() && IsPlayerControlled())
+	{
+		// Aiming through a scope over the shoulder: the camera moves to the eyepiece, and back out afterwards
+		const bool bScope = IsScoped() && !bElimed;
+		if (bScope || bScopePulledIn)
+		{
+			const FVector Offset = bScope ? FVector(25.f, 10.f, bIsCrouched ? -15.f : 15.f) : FVector(0.f, 100.f, 50.f);
+			const float Arm = bScope ? 0.f : 300.f;
+			CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, Offset, DeltaTime, bScope ? 24.f : 14.f);
+			CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, Arm, DeltaTime, bScope ? 24.f : 14.f);
+			bScopePulledIn = bScope || FMath::Abs(CameraBoom->TargetArmLength - Arm) > 1.f;
+			if (!bScopePulledIn)
+			{
+				CameraBoom->SocketOffset = Offset;
+				CameraBoom->TargetArmLength = Arm;
+			}
+		}
+	}
+	else bScopePulledIn = false;
 	HideCameraWhenCharacterClose();
 
 	PollInit();
+	if (IsLocallyControlled() && IsPlayerControlled() && IsFirstPersonOnly()) Changefov = !inFirst && !bElimed;
 	if (Changefov)
 	{
 		if (!inFirst)
@@ -545,18 +650,8 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 	PlayerInputComponent->BindAxis("Turn", this, &AShooterCharacter::Turn);
 	PlayerInputComponent->BindAxis("LookUp", this, &AShooterCharacter::LookUp);
 	PlayerInputComponent->BindAction("Equip", IE_Pressed, this, &AShooterCharacter::EquipButtonPressed);
+	PlayerInputComponent->BindAction("Equip", IE_Released, this, &AShooterCharacter::EquipButtonReleased);
 	PlayerInputComponent->BindAction("Crouch", IE_Pressed, this, &AShooterCharacter::CrouchButtonPressed);
-	// Hold-to-crouch (C by default): crouch / slide while held, stand on release. "Crouch" (Ctrl) stays a toggle.
-	// Players with saved custom keybinds have a user Input.ini that replaces the default list: give them C too.
-	if (UInputSettings* InputSettings = UInputSettings::GetInputSettings())
-	{
-		TArray<FInputActionKeyMapping> Existing;
-		InputSettings->GetActionMappingByName(FName("CrouchHold"), Existing);
-		if (Existing.Num() == 0)
-		{
-			InputSettings->AddActionMapping(FInputActionKeyMapping(FName("CrouchHold"), EKeys::C), true);
-		}
-	}
 	PlayerInputComponent->BindAction("CrouchHold", IE_Pressed, this, &AShooterCharacter::CrouchHoldPressed);
 	PlayerInputComponent->BindAction("CrouchHold", IE_Released, this, &AShooterCharacter::CrouchHoldReleased);
 	PlayerInputComponent->BindAction("Aim", IE_Pressed, this, &AShooterCharacter::AimButtonPressed);
@@ -570,33 +665,29 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 	PlayerInputComponent->BindAction("Gernade", IE_Released, this, &AShooterCharacter::GernadeButtonReleased);
 
 	PlayerInputComponent->BindAction("ChangeFOV", IE_Pressed, this, &AShooterCharacter::ChangeFOV);
+	PlayerInputComponent->BindAction("FireMode", IE_Pressed, this, &AShooterCharacter::FireModeButtonPressed);
 	PlayerInputComponent->BindAction("SwapToPrimary", IE_Pressed, this, &AShooterCharacter::SwapToPrimaryWeapon);
 	PlayerInputComponent->BindAction("SwapToSecondary", IE_Pressed, this, &AShooterCharacter::SwapToSecondaryWeapon);
-	// Mouse wheel cycles weapons (added at runtime so saved custom keybinds get it too)
-	if (UInputSettings* InputSettings = UInputSettings::GetInputSettings())
-	{
-		TArray<FInputActionKeyMapping> Existing;
-		InputSettings->GetActionMappingByName(FName("NextWeapon"), Existing);
-		if (Existing.Num() == 0)
-		{
-			InputSettings->AddActionMapping(FInputActionKeyMapping(FName("NextWeapon"), EKeys::MouseScrollUp), false);
-			InputSettings->AddActionMapping(FInputActionKeyMapping(FName("NextWeapon"), EKeys::MouseScrollDown), true);
-		}
-	}
 	PlayerInputComponent->BindAction("NextWeapon", IE_Pressed, this, &AShooterCharacter::WheelSwapWeapon);
 
 	// Smoke Grenade - hold to aim, release to throw
 	PlayerInputComponent->BindAction("SmokeGernade", IE_Pressed, this, &AShooterCharacter::SmokeGernadeButtonPressed);
 	PlayerInputComponent->BindAction("SmokeGernade", IE_Released, this, &AShooterCharacter::SmokeGernadeButtonReleased);
+	PlayerInputComponent->BindAction("SwapTactical", IE_Pressed, this, &AShooterCharacter::SwapTacticalPressed);
 
 	PlayerInputComponent->BindAction("Sprint", IE_Pressed, this, &AShooterCharacter::SprintButtonPressed);
 	PlayerInputComponent->BindAction("Sprint", IE_Released, this, &AShooterCharacter::SprintButtonReleased);
 	PlayerInputComponent->BindAction("SprintToggle", IE_Pressed, this, &AShooterCharacter::SprintToggleButtonPressed);
 
+	PlayerInputComponent->BindAction("LeanLeft", IE_Pressed, this, &AShooterCharacter::LeanLeftPressed);
+	PlayerInputComponent->BindAction("LeanLeft", IE_Released, this, &AShooterCharacter::LeanLeftReleased);
+	PlayerInputComponent->BindAction("LeanRight", IE_Pressed, this, &AShooterCharacter::LeanRightPressed);
+	PlayerInputComponent->BindAction("LeanRight", IE_Released, this, &AShooterCharacter::LeanRightReleased);
+
 }
 void AShooterCharacter::MoveForward(float Value)
 {
-	if (bDisableGameplay)
+	if (bDisableGameplay || bUsingBomb)
 	{
 		return;
 	}
@@ -617,7 +708,7 @@ void AShooterCharacter::MoveForward(float Value)
 }
 void AShooterCharacter::MoveRight(float Value)
 {
-	if (bDisableGameplay)
+	if (bDisableGameplay || bUsingBomb)
 	{
 		return;
 	}
@@ -628,24 +719,85 @@ void AShooterCharacter::MoveRight(float Value)
 		AddMovementInput(Direction, Value);
 	}
 }
+float AShooterCharacter::ScaleLook(float Value, const FKey& Stick, const FKey& SwappedStick)
+{
+	if (Value == 0.f) return 0.f;
+	if (PlayerController == nullptr) PlayerController = Cast<AShooterPlayerController>(Controller);
+	const float Tilt = PlayerController ? PlayerController->GetInputAnalogKeyState(bSwapSticks ? SwappedStick : Stick) : 0.f;
+	bLookFromPad = !FMath::IsNearlyZero(Tilt);
+	bUsingGamepad = bLookFromPad;
+	if (!bLookFromPad) return Value * CachedMouseSensitivity * GetAimLookScale();
+	// A stick is a rate: scaled by time (BUG-081), gentle near the middle for fine aiming. Mouse movement already is per frame.
+	const float Curve = FMath::Lerp(FMath::Min(FMath::Abs(Tilt), 1.f), 1.f, 0.45f);
+	return Value * Curve * GamepadLookRate * CachedPadSensitivity * (GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f) * GetAimLookScale() * AimAssist.GetSlowdown();
+}
+
 void AShooterCharacter::Turn(float Value)
 {
-	float Sensitivity = CachedMouseSensitivity;
-	// Reduce look speed when scoped in with sniper on controller
-	if (Combat && Combat->EquippedWeapon &&
-		Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle &&
-		Combat->bAiming)
-	{
-		Sensitivity *= 0.35f;
-	}
-	// Gamepad stick is a rate: scale by DeltaTime (BUG-081). Mouse deltas are already per-frame.
+	// Called every frame, also without input: the place to run the aim assist
 	if (PlayerController == nullptr) PlayerController = Cast<AShooterPlayerController>(Controller);
-	if (PlayerController && !FMath::IsNearlyZero(PlayerController->GetInputAnalogKeyState(EKeys::Gamepad_RightX)))
-	{
-		Value *= GamepadLookRate * (GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f);
-	}
-	AddControllerYawInput(Value * Sensitivity);
+	if (PlayerController) AimAssist.Update(*this, *PlayerController, bUsingGamepad, GetWorld()->GetDeltaSeconds());
+	AddControllerYawInput(ScaleLook(Value, EKeys::Gamepad_RightX, EKeys::Gamepad_LeftX));
 }
+void AShooterCharacter::KickView(const FVector2D& Kick, float Return, float FireDelay)
+{
+	// Zoomed in the same angle is a bigger jump on the screen; on one knee the gun sits steadier
+	float Share = bIsCrouched ? 0.8f : 1.f;
+	if (Combat && Combat->bAiming && FollowCamera)
+	{
+		const float Hip = FMath::Tan(FMath::DegreesToRadians(UCombatComponent::GetSavedFov() * 0.5f));
+		const float Now = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FollowCamera->FieldOfView, 5.f, 170.f) * 0.5f));
+		Share *= FMath::Clamp(FMath::Sqrt(Now / Hip), 0.2f, 1.f);
+	}
+	RecoilWaiting += Kick * Share;
+	RecoilToReturn += Kick * Share * Return;
+	RecoilRestAt = GetWorld()->GetTimeSeconds() + FMath::Min(FireDelay, 0.25f) + 0.07f;
+}
+
+void AShooterCharacter::UpdateRecoil(float DeltaTime)
+{
+	if (RecoilWaiting.IsNearlyZero(0.001) && RecoilToReturn.IsNearlyZero(0.001)) return;
+	if (Controller == nullptr || !IsLocallyControlled() || !IsPlayerControlled() || bElimed)
+	{
+		RecoilWaiting = RecoilToReturn = FVector2D::ZeroVector;
+		return;
+	}
+	const FRotator View = Controller->GetControlRotation();
+	// What the player has pulled back on their own does not come back a second time
+	const FRotator Own = (View - ViewAfterRecoil).GetNormalized();
+	auto Spend = [](double& Left, double Turned)
+	{
+		if (Left * Turned < 0.) Left = FMath::Abs(Turned) >= FMath::Abs(Left) ? 0. : Left + Turned;
+	};
+	if (!ViewAfterRecoil.IsZero())
+	{
+		Spend(RecoilToReturn.X, Own.Yaw);
+		Spend(RecoilToReturn.Y, Own.Pitch);
+	}
+	FVector2D Step = RecoilWaiting * (1.f - FMath::Exp(-30.f * DeltaTime));
+	RecoilWaiting -= Step;
+	if (GetWorld()->GetTimeSeconds() > RecoilRestAt)
+	{
+		const FVector2D Back = RecoilToReturn * (1.f - FMath::Exp(-8.f * DeltaTime));
+		RecoilToReturn -= Back;
+		Step -= Back;
+	}
+	FRotator New = View;
+	New.Yaw += Step.X;
+	New.Pitch = FMath::Clamp(FRotator::NormalizeAxis(View.Pitch) + Step.Y, -88.f, 88.f);
+	Controller->SetControlRotation(New);
+	ViewAfterRecoil = RecoilWaiting.IsNearlyZero(0.001) && RecoilToReturn.IsNearlyZero(0.001) ? FRotator::ZeroRotator : New;
+}
+
+float AShooterCharacter::GetAimLookScale() const
+{
+	if (Combat == nullptr || !Combat->bAiming || FollowCamera == nullptr) return 1.f;
+	// The closer the picture, the slower the turn, so a target is as easy to follow zoomed in as from the hip
+	const float Hip = FMath::Tan(FMath::DegreesToRadians(UCombatComponent::GetSavedFov() * 0.5f));
+	const float Now = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FollowCamera->FieldOfView, 5.f, 170.f) * 0.5f));
+	return FMath::Clamp(FMath::Sqrt(Now / Hip), 0.15f, 1.f) * CachedAimSensitivity;
+}
+
 void AShooterCharacter::RefreshMouseSensitivity()
 {
 	float Sensitivity = 1.0f;
@@ -654,29 +806,83 @@ void AShooterCharacter::RefreshMouseSensitivity()
 		GConfig->GetFloat(TEXT("Shooter.Settings"), TEXT("MouseSensitivity"), Sensitivity, GGameUserSettingsIni);
 	}
 	CachedMouseSensitivity = Sensitivity;
+	CachedAimSensitivity = 1.f;
+	CachedAimSensitivity = ShooterBindings::GetValue(TEXT("AimSensitivity"), 1.f);
+	CachedPadSensitivity = ShooterBindings::GetValue(TEXT("PadSensitivity"), 1.f);
+	bInvertMouseY = ShooterBindings::GetFlag(TEXT("InvertMouseY"));
+	bInvertPadY = ShooterBindings::GetFlag(TEXT("InvertPadY"));
+	bSwapSticks = ShooterBindings::GetFlag(TEXT("SwapSticks"));
+	AimAssist.SetStrength(ShooterBindings::GetValue(TEXT("AimAssist"), 1.f));
 }
 void AShooterCharacter::LookUp(float Value)
 {
-	float Sensitivity = CachedMouseSensitivity;
-	// Reduce look speed when scoped in with sniper on controller
-	if (Combat && Combat->EquippedWeapon &&
-		Combat->EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SniperRifle &&
-		Combat->bAiming)
-	{
-		Sensitivity *= 0.35f;
-	}
-	// Gamepad stick is a rate: scale by DeltaTime (BUG-081). Mouse deltas are already per-frame.
-	if (PlayerController == nullptr) PlayerController = Cast<AShooterPlayerController>(Controller);
-	if (PlayerController && !FMath::IsNearlyZero(PlayerController->GetInputAnalogKeyState(EKeys::Gamepad_RightY)))
-	{
-		Value *= GamepadLookRate * (GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f);
-	}
-	AddControllerPitchInput(Value * Sensitivity);
+	Value = ScaleLook(Value, EKeys::Gamepad_RightY, EKeys::Gamepad_LeftY);
+	// The engine's pitch scale is negative. The mouse axis makes up for it in DefaultInput.ini, the stick doesn't: without
+	// the flip here, stick up looked down.
+	AddControllerPitchInput((bLookFromPad ? !bInvertPadY : bInvertMouseY) ? -Value : Value);
 }
+void AShooterCharacter::SetUsingBomb(bool bUse)
+{
+	if (bUsingBomb == bUse) return;
+	bUsingBomb = bUse;
+	OnRep_UsingBomb();
+}
+
+bool AShooterCharacter::AreHandsBusy() const
+{
+	return bUsingBomb || bClimbs || (GetWorld() && GetWorld()->GetTimeSeconds() < HandsFreeAt);
+}
+
+void AShooterCharacter::OnRep_UsingBomb()
+{
+	// The gun goes on the back or into the holster while both hands work, and needs a moment to come back
+	StowWeapon(bUsingBomb);
+	if (!bUsingBomb)
+	{
+		if (GetWorld()) HandsFreeAt = GetWorld()->GetTimeSeconds() + 0.35f;
+	}
+	// On one knee over it; only whoever steers this soldier may ask for that
+	if (!IsLocallyControlled()) return;
+	if (bUsingBomb && !bIsCrouched) { bKneltForBomb = true; Crouch(); }
+	else if (!bUsingBomb && bKneltForBomb) { bKneltForBomb = false; UnCrouch(); }
+	if (bUsingBomb && IsPlayerControlled() && GetWorld()) LookAtBombUntil = GetWorld()->GetTimeSeconds() + 0.6f;
+	if (bUsingBomb && Combat)
+	{
+		Combat->FireButtonPressed(false);
+		if (bIsSprinting) SprintButtonReleased();
+		AimButtonReleased();
+	}
+}
+
+void AShooterCharacter::StopUsingBomb()
+{
+	if (!bUsingBomb) return;
+	SetUsingBomb(false);
+	if (!HasAuthority()) ServerUseBomb(false);
+}
+
+void AShooterCharacter::ServerUseBomb_Implementation(bool bUse)
+{
+	const ABomb* Bomb = ABomb::Get(this);
+	SetUsingBomb(bUse && Bomb && Bomb->WhatCanDo(this) != EBombUse::None);
+}
+
+void AShooterCharacter::EquipButtonReleased()
+{
+	StopUsingBomb();
+}
+
 void AShooterCharacter::EquipButtonPressed()
 {
 	if (bDisableGameplay)
 	{
+		return;
+	}
+	// The bomb comes before a gun that happens to lie there
+	if (const ABomb* Bomb = ABomb::Get(this); Bomb && Bomb->WhatCanDo(this) != EBombUse::None && GetCombatState() == ECombatState::ECS_Unoccupied)
+	{
+		SetUsingBomb(true);
+		if (!HasAuthority()) ServerUseBomb(true);
 		return;
 	}
 	if (Combat)
@@ -815,9 +1021,26 @@ void AShooterCharacter::AimOffset(float DeltaTime)
 	}
 	CalculateYO_Ptich();
 }
+void AShooterCharacter::FireModeButtonPressed()
+{
+	if (bDisableGameplay || bElimed || Combat == nullptr) return;
+	Combat->NextFireMode();
+}
 void AShooterCharacter::ChangeFOV()
 {
+	if (IsFirstPersonOnly())
+	{
+		// The view cannot change here, so the controller's button for it is free
+		if (bLookFromPad) SwapTacticalPressed();
+		return;
+	}
 	Changefov = true;
+}
+
+bool AShooterCharacter::IsFirstPersonOnly() const
+{
+	const AShooterGameState* GS = GetWorld() ? GetWorld()->GetGameState<AShooterGameState>() : nullptr;
+	return GS && GS->IsSearch();
 }
 
 void AShooterCharacter::SetFirstPersonBodyVisibility(bool bFirstPerson)
@@ -837,8 +1060,11 @@ void AShooterCharacter::SetFirstPersonBodyVisibility(bool bFirstPerson)
 		GetMesh()->HideBoneByName(FName("neck_01"), PhysOp);
 
 		// Hide legs (these don't have arms as children)
-		GetMesh()->HideBoneByName(FName("thigh_l"), PhysOp);
-		GetMesh()->HideBoneByName(FName("thigh_r"), PhysOp);
+		if (!bClimbs && !bUsingBomb)
+		{
+			GetMesh()->HideBoneByName(FName("thigh_l"), PhysOp);
+			GetMesh()->HideBoneByName(FName("thigh_r"), PhysOp);
+		}
 
 		// Arms stay visible because we don't hide spine!
 	}
@@ -887,7 +1113,7 @@ void AShooterCharacter::SimProxiesTurn(float DeltaTime)
 }
 void AShooterCharacter::GernadeButtonPressed()
 {
-	if (bDisableGameplay || bElimed) return;
+	if (bDisableGameplay || bElimed || AreHandsBusy()) return;
 	if (Combat)
 	{
 		if (Combat->bHoldingTheFlag)
@@ -908,7 +1134,7 @@ void AShooterCharacter::GernadeButtonReleased()
 
 void AShooterCharacter::SmokeGernadeButtonPressed()
 {
-	if (bDisableGameplay || bElimed) return;
+	if (bDisableGameplay || bElimed || AreHandsBusy()) return;
 	if (Combat)
 	{
 		if (Combat->bHoldingTheFlag)
@@ -919,6 +1145,11 @@ void AShooterCharacter::SmokeGernadeButtonPressed()
 	}
 }
 
+void AShooterCharacter::SwapTacticalPressed()
+{
+	if (!bElimed && Combat && !Combat->bHoldingTheFlag) Combat->SwitchTactical();
+}
+
 void AShooterCharacter::SmokeGernadeButtonReleased()
 {
 	if (Combat)
@@ -927,16 +1158,33 @@ void AShooterCharacter::SmokeGernadeButtonReleased()
 	}
 }
 
+void AShooterCharacter::NotifyHit(bool bHeadShot, AActor* Victim)
+{
+	// Teammates take no damage: a marker on them looked like an enemy who does not die
+	AShooterCharacter* Friend = Cast<AShooterCharacter>(Victim);
+	if (Friend && Friend != this && GetTeam() != ETeam::ET_NoTeam && Friend->GetTeam() == GetTeam()) return;
+	if (!bHeadShot) { ShowHitMarker(); return; }
+	ShowHeadShotHitMarker();
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Headshot"), 0.9f, FMath::FRandRange(0.98f, 1.03f));
+}
+
 void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType, AController* InstigatorController, AActor* DamageCauser)
 {
 	GameMode = GameMode == nullptr ? GetWorld()->GetAuthGameMode<AShooterGameMode>() : GameMode;
 	if (bElimed || GameMode == nullptr) return;
+	// Fresh from the respawn, most players are still on the way down. Firing ends the protection
+	const float Alive = GetWorld()->GetTimeSeconds() - SpawnedAtTime;
+	if (Alive < SpawnProtection && LastShotTime < SpawnedAtTime && InstigatorController && InstigatorController != Controller) return;
 
 	// Debug: Log damage received
 	UE_LOG(LogTemp, Verbose, TEXT("RecieveDamage called: Damage=%f, Health Before=%f"), Damage, Health);
 
 	const bool bEnvironmental = DamageCauser == this && InstigatorController == nullptr;   // fall damage
 	bLastDamageEnvironmental = bEnvironmental;
+	bLastHitHead = DamageType && DamageType->IsA<UHeadshotDamage>();
+	const AProjectile* Shot = Cast<AProjectile>(DamageCauser);
+	const AWeapon* Gun = Shot ? Shot->SourceWeapon.Get() : Cast<AWeapon>(DamageCauser);
+	LastDamageCause = Gun ? (uint8)Gun->GetWeaponTypeConst() : Shot ? CauseGrenade : CauseNone;
 	Damage = GameMode->CalculateDamage(InstigatorController, Controller ,Damage);
 
 	// Debug: Log calculated damage
@@ -1032,6 +1280,7 @@ void AShooterCharacter::Jump()
 	}
 	if (bIsCrouched)
 	{
+		StopUsingBomb();
 		UnCrouch();
 	}
 	else
@@ -1120,13 +1369,15 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 	// Hide weapon + arms/body from the owner so nothing pokes into the lens
 	// when pitching down. Other players still see them normally (bOwnerNoSee
 	// only hides from the local owner).
-	const bool bScopedSniper = IsScoped();
+	const bool bScopedSniper = IsScoped() && !bExitingFirstPerson;
+	const bool bThroughScope = bScopedSniper && !inFirst;   // over the shoulder, the eye goes to the scope
 	const bool bTPClose = !bExitingFirstPerson && !inFirst && FollowCamera
 		&& (FollowCamera->GetComponentLocation() - GetActorLocation()).Size() < CameraThreshold;
 	// 0 = FPS, 1 = FPS scoped sniper, 2 = exiting FPS, 3 = TPS close, 4 = TPS far
 	uint8 VisibilityMode = 4;
 	if (bExitingFirstPerson) VisibilityMode = 2;
-	else if (inFirst) VisibilityMode = bScopedSniper ? 1 : 0;
+	else if (inFirst) VisibilityMode = bClimbs || bUsingBomb ? 6 : bScopedSniper ? 1 : 0;
+	else if (bThroughScope) VisibilityMode = 5;
 	else if (bTPClose) VisibilityMode = 3;
 
 	AWeapon* CurEquipped = Combat ? Combat->EquippedWeapon : nullptr;
@@ -1144,15 +1395,19 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 	ON_SCOPE_EXIT { LastAppliedVisBits = ComputeVisibilityBits(); };
 
 	// In first-person mode, always show weapon, hide mask
-	if (inFirst && !bExitingFirstPerson)
+	if ((inFirst && !bExitingFirstPerson) || bThroughScope)
 	{
+		if (GetMesh()) GetMesh()->SetVisibility(true);   // only hidden from its owner, so the rig can read its pose
 		// The first-person rig draws its own arms and gun; the real ones only cast the shadow then
-		const bool bHideBody = bScopedSniper || (FirstPersonRig && FirstPersonRig->IsAvailable());
+		// On a ladder the body itself is seen, without its head: whole arms on the rungs, and the boots when looking down
+		const bool bOwnBody = (bClimbs || bUsingBomb) && !bThroughScope;
+		const bool bHideBody = !bOwnBody && (bScopedSniper || (FirstPersonRig && FirstPersonRig->IsAvailable()));
+		if (!bOwnBody) SetFirstPersonBodyVisibility(false);
 
 		if (Combat && Combat->EquippedWeapon && Combat->EquippedWeapon->GetWeaponMesh())
 		{
-			Combat->EquippedWeapon->SetWeaponOwnerNoSee(bHideBody);
-			Combat->EquippedWeapon->GetWeaponMesh()->SetCastHiddenShadow(true);
+			Combat->EquippedWeapon->SetWeaponOwnerNoSee(bHideBody || bOwnBody);
+			Combat->EquippedWeapon->GetWeaponMesh()->SetCastHiddenShadow(!bUsingBomb);
 		}
 		if (Combat && Combat->SecondaryWeapon && Combat->SecondaryWeapon->GetWeaponMesh())
 		{
@@ -1280,14 +1535,18 @@ void AShooterCharacter::SetSpawnPoint()
 {
 	if (HasAuthority() && ShooterPlayerState->GetTeam() != ETeam::ET_NoTeam)
 	{
+		// The game mode already starts players in their own base; this is for a team that came later
+		const AShooterGameMode* Mode = GetWorld()->GetAuthGameMode<AShooterGameMode>();
+		const ETeam Base = Mode ? Mode->GetBaseOf(ShooterPlayerState->GetTeam()) : ShooterPlayerState->GetTeam();
 		TArray<AActor*> PlayerStarts;
 		UGameplayStatics::GetAllActorsOfClass(this, ATeamPlayerStart::StaticClass(), PlayerStarts);
 		TArray<ATeamPlayerStart*> TeamPlayersStarts;
 		for (auto Start : PlayerStarts)
 		{
 			ATeamPlayerStart* TeamStart = Cast<ATeamPlayerStart>(Start);
-			if (TeamStart && TeamStart->Team == ShooterPlayerState->GetTeam())
+			if (TeamStart && TeamStart->Team == Base)
 			{
+				if (FVector::DistSquared2D(TeamStart->GetActorLocation(), GetActorLocation()) < 200.f * 200.f) return;
 				TeamPlayersStarts.Add(TeamStart);
 			}
 		}
@@ -1343,6 +1602,8 @@ void AShooterCharacter::SetOverlappingWeapon(AWeapon* Weapon)
 	{
 		OverlappingWeapon->ShowPickUpWidget(false);
 	}
+	// Never the guns already carried
+	if (Weapon && Combat && (Weapon == Combat->EquippedWeapon || Weapon == Combat->SecondaryWeapon)) Weapon = nullptr;
 	OverlappingWeapon = Weapon;
 	// Human-only (bots are locally controlled on the server, T-0018)
 	if (IsLocallyControlled() && IsPlayerControlled())
@@ -1439,6 +1700,56 @@ void AShooterCharacter::PlayFireMontage(bool bAiming)
 			}
 	}
 }
+void AShooterCharacter::UpdateReloadRound()
+{
+	if (GetNetMode() == NM_DedicatedServer || GetMesh() == nullptr) return;
+	AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr;
+	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	float Share = -1.f;   // of the way through the loading clip
+	if (Gun && Gun->FirstPersonShell && Gun->GetWeaponType() == EWeaponType::EWT_RocketLuncher && Anim && ReloadMontage && !bElimed
+		&& Combat->CombatState == ECombatState::ECS_Reloading && Anim->Montage_IsPlaying(ReloadMontage))
+	{
+		const int32 Section = ReloadMontage->GetSectionIndex(FName("RocketLuncher"));
+		const float At = Anim->Montage_GetPosition(ReloadMontage);
+		if (Section != INDEX_NONE && ReloadMontage->GetSectionIndexFromPosition(At) == Section)
+		{
+			const float Start = ReloadMontage->GetAnimCompositeSection(Section).GetTime();
+			float End = Start + ReloadMontage->GetSectionLength(Section);
+			for (const FAnimNotifyEvent& Event : ReloadMontage->Notifies)
+			{
+				const float T = Event.GetTriggerTime();
+				if (T > Start && T < End && Event.NotifyName.ToString().Contains(TEXT("Finish"))) End = T;
+			}
+			Share = (At - Start) / FMath::Max(End - Start, 0.1f);
+		}
+	}
+	const bool bShow = Share > 0.22f && Share < 0.97f;
+	if (ReloadRound == nullptr)
+	{
+		if (!bShow) return;
+		ReloadRound = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
+		ReloadRound->SetMobility(EComponentMobility::Movable);
+		ReloadRound->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		ReloadRound->SetupAttachment(GetMesh());
+		ReloadRound->SetUsingAbsoluteLocation(true);
+		ReloadRound->SetUsingAbsoluteRotation(true);
+		ReloadRound->SetUsingAbsoluteScale(true);
+		ReloadRound->RegisterComponent();
+	}
+	if (ReloadRound->IsVisible() != bShow) ReloadRound->SetVisibility(bShow);
+	if (!bShow) return;
+	if (ReloadRound->GetStaticMesh() != Gun->FirstPersonShell) ReloadRound->SetStaticMesh(Gun->FirstPersonShell);
+	ReloadRound->SetOwnerNoSee(GetMesh()->bOwnerNoSee || IsInFirstPersonView());
+	// In the fist, nose up the tube, and into the muzzle at the end
+	const FTransform At = Gun->GetWeaponMesh()->GetComponentTransform();
+	const FTransform GunAt(At.GetRotation(), At.GetLocation());
+	const float In = 1.f - FMath::SmoothStep(0.72f, 0.95f, Share);
+	const FVector Palm = (GetMesh()->GetBoneLocation(TEXT("index_02_l")) + GetMesh()->GetBoneLocation(TEXT("thumb_03_l"))) * 0.5f;
+	const FQuat Tilt = FQuat::Slerp(FQuat::Identity, FQuat(FVector::XAxisVector, FMath::DegreesToRadians(25.f)), In);
+	const FVector Held = GunAt.InverseTransformPositionNoScale(Palm) - Tilt.RotateVector(FVector(0.f, 3.f, 0.f));
+	ReloadRound->SetWorldLocationAndRotation(GunAt.TransformPositionNoScale(FMath::Lerp(FVector(0.f, 30.f, 14.f), Held, In)), GunAt.GetRotation() * Tilt * FQuat(FVector::ZAxisVector, UE_HALF_PI));
+}
+
 void AShooterCharacter::PlayReloadMontage()
 {
 	if (Combat == nullptr || Combat->EquippedWeapon == nullptr) return;
@@ -1522,15 +1833,6 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
 	bLeftGame = bPlayerLeftGame;	
 	bElimed = true;
 	PlayElimMontage();
-	//Start DesolveEffect
-	if (DesolveMaterialInstance)
-	{
-		DynamicDesolveMaterialInstance = UMaterialInstanceDynamic::Create(DesolveMaterialInstance, this);
-		GetMesh()->SetMaterial(0, DynamicDesolveMaterialInstance);
-		DynamicDesolveMaterialInstance->SetScalarParameterValue(TEXT("Desolve"), 0.55f);
-		DynamicDesolveMaterialInstance->SetScalarParameterValue(TEXT("Glow"), 15.f);
-	}
-	StartDesolve();
 	//Disabling Character Movement
 	bDisableGameplay = true;
 	GetCharacterMovement()->DisableMovement();
@@ -1548,16 +1850,7 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
 	}
 
 	// Spawn elim bot
-	if (ElimBotEffect)
-	{
-		FVector ElimBotSpawnPoint(GetActorLocation().X, GetActorLocation().Y, GetActorLocation().Z + 100.f);
-		ElimBotComponent = UGameplayStatics::SpawnEmitterAtLocation(
-			GetWorld(),
-			ElimBotEffect,
-			ElimBotSpawnPoint
-			
-		);
-	}
+	if (!bLeftGame) ASpawnDrone::Send(this, false);
 	if (ElimBotSound)
 	{
 		UGameplayStatics::SpawnSoundAtLocation(
@@ -1578,12 +1871,20 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
 	{
 		MaskMesh->SetVisibility(false);
 	}
+	ElimedAt = GetWorld()->GetTimeSeconds();
 	//Ammo when elimed
 	if (PlayerController)
 	{
 		PlayerController->SetHudWeaponAmmo(0);
 	}
 	GetWorldTimerManager().SetTimer(ElimTimer, this, &AShooterCharacter::ElimTimerFinished, ElimDelay);
+	if (!bLeftGame && IsLocallyControlled() && IsPlayerControlled())
+	{
+		// With one life a round there is nothing to wait for above the town: watch the team instead
+		const AShooterGameState* GS = GetWorld()->GetGameState<AShooterGameState>();
+		if (GS && GS->IsSearch()) ASpectateCamera::Begin(Cast<AShooterPlayerController>(Controller));
+		else AMatchIntroCamera::BeginRespawn(Cast<AShooterPlayerController>(Controller));
+	}
 
 }
 
@@ -1592,28 +1893,41 @@ void AShooterCharacter::Elim(bool bPlayerLeftGame)
 	DropOrDestroyWeapons();
 	MulticaseElim(bPlayerLeftGame);
 }
+const FTeamLook* AShooterCharacter::GetTeamLook(ETeam Team) const
+{
+	const TArray<FTeamLook>& Looks = Team == ETeam::ET_GreyTeam ? GreyTeamLooks : GreenTeamLooks;
+	if (Team == ETeam::ET_NoTeam || Team == ETeam::ET_MAX || Looks.Num() == 0) return nullptr;
+	// The id is the same on every machine and stays for the whole match
+	const APlayerState* State = GetPlayerState();
+	return &Looks[State ? FMath::Abs(State->GetPlayerId()) % Looks.Num() : 0];
+}
+
 void AShooterCharacter::SetTeamColor(ETeam Team)
 {
-	if (GetMesh() == nullptr) return;
-	switch (Team)
+	if (GetMesh() == nullptr || Team == ETeam::ET_MAX || bElimed) return;
+	DesolveMaterialInstance = TeamDesolveMaterialInstance;
+	if (LookTeam == Team) return;
+	LookTeam = Team;
+
+	const AShooterCharacter* Defaults = GetClass()->GetDefaultObject<AShooterCharacter>();
+	const FTeamLook* Look = GetTeamLook(Team);
+	USkeletalMesh* Body = Look && Look->Body ? Look->Body.Get() : Defaults->GetMesh()->GetSkeletalMeshAsset();
+	UStaticMesh* Headwear = Look && Look->Headwear ? Look->Headwear.Get() : Defaults->MaskMesh ? Defaults->MaskMesh->GetStaticMesh().Get() : nullptr;
+	UMaterialInterface* Clothes = Look && Look->Clothes ? Look->Clothes.Get() : Cast<UMaterialInterface>(Team == ETeam::ET_GreyTeam ? GreyMaterial : GreenMaterial);
+	// The same skeleton: montages, sockets, weapons and hit boxes carry on
+	if (Body && GetMesh()->GetSkeletalMeshAsset() != Body) GetMesh()->SetSkeletalMesh(Body, false);
+	if (Clothes) GetMesh()->SetMaterial(0, Clothes);
+	if (MaskMesh)
 	{
-	case ETeam::ET_GreenTeam:
-		if (GreenMaterial) GetMesh()->SetMaterial(0, GreenMaterial);
-		DesolveMaterialInstance = TeamDesolveMaterialInstance;
-		break;
-	case ETeam::ET_GreyTeam:
-		if (GreyMaterial) GetMesh()->SetMaterial(0, GreyMaterial);
-		DesolveMaterialInstance = TeamDesolveMaterialInstance;
-		break;
-	case ETeam::ET_NoTeam:
-		if (GreenMaterial) GetMesh()->SetMaterial(0, GreenMaterial);
-		DesolveMaterialInstance = TeamDesolveMaterialInstance;
-		break;
-	case ETeam::ET_MAX:
-		break;
-	default:
-		break;
+		if (Headwear) MaskMesh->SetStaticMesh(Headwear);
+		MaskMesh->SetMaterial(0, Look && Look->Headwear ? Clothes : Defaults->MaskMesh->GetMaterial(0));
 	}
+}
+
+USkeletalMesh* AShooterCharacter::GetFirstPersonArms() const
+{
+	const FTeamLook* Look = GetTeamLook(LookTeam);
+	return Look && Look->Arms ? Look->Arms.Get() : FirstPersonArmsMesh.Get();
 }
 void AShooterCharacter::Destroyed()
 {
@@ -1694,7 +2008,7 @@ void AShooterCharacter::DropOrDestroyWeapons()
 }
 void AShooterCharacter::SwapToPrimaryWeapon()
 {
-	if (bDisableGameplay)
+	if (bDisableGameplay || AreHandsBusy())
 	{
 		return;
 	}
@@ -1722,7 +2036,7 @@ void AShooterCharacter::SwapToPrimaryWeapon()
 }
 void AShooterCharacter::SwapToSecondaryWeapon()
 {
-	if (bDisableGameplay)
+	if (bDisableGameplay || AreHandsBusy())
 	{
 		return;
 	}
@@ -1754,7 +2068,7 @@ void AShooterCharacter::AimButtonPressed()
 	{
 		return;
 	}
-	if (bDisableGameplay)
+	if (bDisableGameplay || AreHandsBusy())
 	{
 		return;
 	}
@@ -1789,6 +2103,8 @@ void AShooterCharacter::FireButtonPressed()
 	{
 		return;
 	}
+	// Both hands are on the bomb: let go of the key first, then fight
+	if (AreHandsBusy()) return;
 	bFireHeld = true;
 	if (IsSprinting())
 	{
@@ -1819,7 +2135,7 @@ void AShooterCharacter::ReloadButtonPressed()
 	{
 		return;
 	}
-	if (bDisableGameplay)
+	if (bDisableGameplay || AreHandsBusy())
 	{
 		return;
 	}
@@ -1921,9 +2237,10 @@ bool AShooterCharacter::GetBotLoadout(EWeaponType& OutPrimary, bool& bOutHasSeco
 }
 ETeam AShooterCharacter::GetTeam()
 {
-	ShooterPlayerState = ShooterPlayerState == nullptr ? GetPlayerState<AShooterPlayerState>() : ShooterPlayerState;
-	if (ShooterPlayerState == nullptr) return ETeam::ET_NoTeam;
-	return ShooterPlayerState->GetTeam();
+	// Not kept in ShooterPlayerState: PollInit takes that as "team look, name and start point are done", and whoever asked
+	// first (minimap, bots) made it skip them
+	const AShooterPlayerState* State = ShooterPlayerState ? ShooterPlayerState : GetPlayerState<AShooterPlayerState>();
+	return State ? State->GetTeam() : ETeam::ET_NoTeam;
 }
 
 void AShooterCharacter::ServerShowDamageIndicator(AActor* DamagedActor, AActor* DamageCauser)
@@ -1968,6 +2285,9 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 			*GetActorLocation().ToCompactString(), M ? (int32)M->MovementMode.GetValue() : -1, M ? M->GravityScale : -1.f,
 			M ? *M->Velocity.ToCompactString() : TEXT("-"));
 	}
+	// Bots climb where their path says so; only brushing against a ladder does nothing
+	if (!IsPlayerControlled() && !bLinkClimb && GetLocalRole() != ROLE_SimulatedProxy) bOnLadder = false;
+	else if (!bOnLadder && bLinkClimb) return;
 	if (bOnLadder && !bIsOnLadder && GetWorld() && GetWorld()->GetTimeSeconds() < LadderReentryBlockedUntil)
 	{
 		UE_LOG(LogTemp, Verbose, TEXT("[Ladder] %s re-entry ignored (just left the ladder)"), *GetName());
@@ -1992,6 +2312,8 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 		LadderSources.Reset();
 		LadderLostTime = 0.f;
 		LadderEnterLocation = GetActorLocation();
+		// The climb pulls towards the middle of the ladder: sideways is measured from there
+		if (FLadder::Find(this, Ladder)) LadderEnterLocation = FVector(Ladder.Stand().X, Ladder.Stand().Y, LadderEnterLocation.Z);
 		if (IsPlayerControlled())
 		{
 			TArray<AActor*> Overlapping;
@@ -2031,7 +2353,16 @@ void AShooterCharacter::SetIsOnLadder(bool bOnLadder)
 		// Return to walking movement, unless something already moved us off the ladder (e.g. a jump -> Falling)
 		if (Movement->MovementMode == MOVE_Flying)
 		{
-			Movement->SetMovementMode(MOVE_Walking);
+			// Climbed past the last rung: up and over the edge, instead of bumping into it and sliding back onto the ladder
+			const float Feet = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+			const bool bOver = IsPlayerControlled() && Ladder.bValid && Feet > Ladder.Top - 60.f && Movement->Velocity.Z > 40.f;
+			const FVector Over = Ladder.Out * -260.f + FVector(0.f, 0.f, Ladder.Edge > 60.f ? 620.f : 420.f);
+			Movement->SetMovementMode(bOver ? MOVE_Falling : MOVE_Walking);
+			if (bOver)
+			{
+				Movement->Velocity = Over;
+				if (GetWorld()) LadderReentryBlockedUntil = GetWorld()->GetTimeSeconds() + 0.6f;
+			}
 		}
 	}
 }
@@ -2052,7 +2383,38 @@ void AShooterCharacter::SprintButtonReleased()
 void AShooterCharacter::SprintToggleButtonPressed()
 {
 	// Controller (L3) — toggle: press to start running, press again to stop.
+	if (IsAiming()) return;   // the same stick click leans left while aiming
 	bSprintButtonHeld = !bSprintButtonHeld;
+}
+
+void AShooterCharacter::LeanPressed(int8 Side)
+{
+	// On a controller the stick clicks lean, only while aiming: click to lean, click again or stop aiming to stand straight
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	bool bPad = false;
+	for (const ShooterBindings::FBinding& B : ShooterBindings::GetAll())
+	{
+		if (PC && B.Name == (Side < 0 ? FName("LeanLeft") : FName("LeanRight")))
+		{
+			const FKey Key = ShooterBindings::GetKey(B, true);
+			bPad = Key.IsValid() && PC->IsInputKeyDown(Key);
+		}
+	}
+	if (bPad)
+	{
+		if (!IsAiming()) return;
+		bLeanClicked = LeanWish != Side;
+		SetLean(bLeanClicked ? Side : 0);
+		return;
+	}
+	(Side < 0 ? bLeanLeftHeld : bLeanRightHeld) = true;
+	SetLean(Side);
+}
+
+void AShooterCharacter::LeanReleased(int8 Side)
+{
+	(Side < 0 ? bLeanLeftHeld : bLeanRightHeld) = false;
+	if (!bLeanClicked) SetLean(bLeanLeftHeld ? -1 : bLeanRightHeld ? 1 : 0);
 }
 
 bool AShooterCharacter::HasSprintCombatBlock() const
@@ -2209,12 +2571,11 @@ void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultip
 	// For other characters (server or other clients), play 3D spatial sound
 	else
 	{
-		UGameplayStatics::PlaySoundAtLocation(
-			this,
-			Sound,
-			GetActorLocation(),
-			VolumeMultiplier
-		);
+		// Sounds that bring no distance model would be heard at full volume all over the map
+		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+		USoundAttenuation* Carry = Audio && Sound->GetAttenuationSettingsToApply() == nullptr ? Audio->GetBodyAttenuation() : nullptr;
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation(), FRotator::ZeroRotator,
+			VolumeMultiplier * UShooterAudioSubsystem::Importance(this), 1.f, 0.f, Carry);
 	}
 }
 
@@ -2237,6 +2598,15 @@ void AShooterCharacter::UpdateGearSounds(float DeltaTime)
 	LastGearSound = Pick;
 	// Aiming and crouching move slowly and carefully, and sound like it
 	PlayCharacterSound(Sounds[Pick], GearVolume * FMath::GetMappedRangeValueClamped(FVector2D(200.f, 450.f), FVector2D(0.35f, 1.f), Speed) * FMath::FRandRange(0.85f, 1.f));
+}
+
+void AShooterCharacter::PlayFootstep()
+{
+	// Blended clips can both report the same step
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - LastStepTime < (IsSprinting() ? 0.2 : 0.24) || bElimed) return;
+	LastStepTime = Now;
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayStep(this, UShooterAudioSubsystem::PaceOf(this));
 }
 
 void AShooterCharacter::UpdateSprintFootsteps(float DeltaTime)
@@ -2265,7 +2635,7 @@ void AShooterCharacter::UpdateSprintFootsteps(float DeltaTime)
 	if (SprintStepAccum >= SprintStepDistance)
 	{
 		SprintStepAccum = FMath::Fmod(SprintStepAccum, SprintStepDistance);
-		PlayCharacterSound(SprintFootstepSound, SprintFootstepVolume);
+		PlayFootstep();
 		// Bot hearing (T-0021): sprint footsteps are audible at short range
 		if (HasAuthority())
 		{
@@ -2359,6 +2729,58 @@ void AShooterCharacter::StopSlideEffects()
 }
 
 
+void AShooterCharacter::UpdateClimb()
+{
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	// Nothing but a ladder makes a soldier fly, and that is what other machines get to know
+	const bool bNow = !bElimed && Move && Move->MovementMode == MOVE_Flying && (bIsOnLadder || GetLocalRole() == ROLE_SimulatedProxy);
+	if (bNow && !Ladder.bValid) FLadder::Find(this, Ladder);
+	if (bNow != bClimbs)
+	{
+		bClimbs = bNow;
+		StowWeapon(bNow);
+		if (!bNow)
+		{
+			Ladder.bValid = false;
+			if (GetWorld()) HandsFreeAt = GetWorld()->GetTimeSeconds() + 0.35f;
+		}
+		else if (IsLocallyControlled() && Combat)
+		{
+			Combat->FireButtonPressed(false);
+			Combat->SetAiming(false);
+		}
+	}
+	// A gun that changes while climbing is stowed as well
+	else if (bClimbs && Combat && Combat->EquippedWeapon != Stowed.Get()) { StowWeapon(false); StowWeapon(true); }
+}
+
+void AShooterCharacter::StowWeapon(bool bStow)
+{
+	if (Combat == nullptr) return;
+	if (bStow)
+	{
+		AWeapon* Gun = Combat->EquippedWeapon;
+		Stowed = Gun;
+		if (Gun == nullptr) return;
+		if (Gun->GetWeaponType() == EWeaponType::EWT_Flag) return;
+		// Back and thigh hold one gun each
+		if (AWeapon* Second = Combat->SecondaryWeapon; Second && UCombatComponent::GoesOnThigh(Second) == UCombatComponent::GoesOnThigh(Gun))
+		{
+			Second->SetActorHiddenInGame(true);
+			StowedBack = Second;
+		}
+		Combat->AttachActorToBackPack(Gun);
+		return;
+	}
+	if (AWeapon* Second = StowedBack.Get()) Second->SetActorHiddenInGame(false);
+	if (AWeapon* Gun = Stowed.Get())
+	{
+		if (Gun == Combat->EquippedWeapon && !bElimed && Gun->GetWeaponType() != EWeaponType::EWT_Flag) Combat->AttachActorToRightHand(Gun);
+	}
+	StowedBack.Reset();
+	Stowed.Reset();
+}
+
 void AShooterCharacter::ValidateLadderState(float DeltaTime)
 {
 	// Bots are moved over ladders by their nav link (which keeps the state on while gliding over the top)
@@ -2448,7 +2870,96 @@ bool AShooterCharacter::IsPlayingSwap() const
 void AShooterCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
+	// On a ladder the eyes are over the shoulders, not a hand's breadth from the rungs: the own arms come into view
+	ClimbEye = FMath::FInterpConstantTo(ClimbEye, bClimbs && Ladder.bValid && IsInFirstPersonView() ? 1.f : 0.f, DeltaTime, 5.f);
+	if (bClimbs && Ladder.bValid) ClimbOut = Ladder.Out;
+	if (ClimbEye > 0.f && CameraBoom)
+	{
+		// One fixed place: the usual eye turns about the neck and looks into the own chest from here
+		const FVector Middle = GetActorLocation();
+		// Looking back over the shoulder it goes behind the collar
+		const float Away = FVector::DotProduct(FRotator(0.f, OutResult.Rotation.Yaw, 0.f).Vector(), ClimbOut);
+		const FVector Eye = FVector(Middle.X, Middle.Y, CameraBoom->GetComponentLocation().Z + 15.f + ClimbEyeUp) + ClimbOut * FMath::Lerp(ClimbEyeBack, 34.f, FMath::SmoothStep(0.1f, 0.85f, Away));
+		OutResult.Location = FMath::Lerp(OutResult.Location, Eye, FMath::SmoothStep(0.f, 1.f, ClimbEye));
+	}
+
+	// Over the bomb the eyes go where the head really is, in front of the own shoulders
+	BombEye = FMath::FInterpConstantTo(BombEye, bUsingBomb && IsInFirstPersonView() && !bElimed ? 1.f : 0.f, DeltaTime, bUsingBomb ? 3.2f : 5.f);
+	if (BombEye > 0.f && GetMesh() && !bElimed)
+	{
+		const FVector Eye = GetMesh()->GetSocketLocation(TEXT("neck_01")) + GetActorForwardVector() * 13.f + FVector(0.f, 0.f, 12.f);
+		OutResult.Location = FMath::Lerp(OutResult.Location, Eye, FMath::SmoothStep(0.f, 0.8f, BombEye));
+	}
+
+	if (FMath::Abs(LeanAlpha) > 0.001f && !bElimed)
+	{
+		const bool bEye = IsInFirstPersonView() || IsScoped();
+		const FVector Side = FRotationMatrix(FRotator(0.f, OutResult.Rotation.Yaw, 0.f)).GetUnitAxis(EAxis::Y);
+		const FVector To = OutResult.Location + Side * LeanAlpha * (bEye ? 32.f : 45.f) - FVector(0.f, 0.f, (bEye ? 5.f : 3.f) * FMath::Abs(LeanAlpha));
+		FHitResult Hit;
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(LeanCamera), false, this);
+		const bool bHit = GetWorld()->SweepSingleByChannel(Hit, OutResult.Location, To, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(bEye ? 8.f : 12.f), Params);
+		OutResult.Location = bHit ? Hit.Location : To;
+		OutResult.Rotation.Roll += (LeanAlpha + LeanSpeed * 0.022f) * (bEye ? 11.f : 4.f);   // the head tips first, the body follows
+	}
 	if (FirstPersonRig) FirstPersonRig->ModifyView(OutResult);
+	if (bElimed && IsInFirstPersonView())
+	{
+		// Through the own eyes: the head drops to the ground, tips over and settles
+		const float T = FMath::Max(0.f, GetWorld()->GetTimeSeconds() - ElimedAt);
+		const float Fall = T < 0.5f ? FMath::Square(T / 0.5f) : 1.f - 0.07f * FMath::Exp(-(T - 0.5f) * 7.f) * FMath::Abs(FMath::Sin((T - 0.5f) * 14.f));
+		FHitResult Floor;
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(FallCamera), false, this);
+		const bool bHit = GetWorld()->SweepSingleByChannel(Floor, OutResult.Location, OutResult.Location - FVector(0.f, 0.f, 260.f), FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(14.f), Params);
+		const float Low = bHit ? Floor.Location.Z + 4.f : OutResult.Location.Z - 130.f;
+		OutResult.Location.Z = FMath::Lerp(OutResult.Location.Z, Low, Fall);
+		OutResult.Rotation.Roll += 64.f * Fall;
+		OutResult.Rotation.Pitch = FMath::Lerp(FRotator::NormalizeAxis(OutResult.Rotation.Pitch), 4.0, (double)Fall);
+	}
+}
+
+void AShooterCharacter::SetLean(int8 NewLean)
+{
+	if (LeanWish == NewLean) return;
+	if (LeanSound && NewLean != 0 && !bDisableGameplay) UGameplayStatics::PlaySound2D(this, LeanSound, 0.5f, FMath::FRandRange(0.95f, 1.05f));
+	LeanWish = NewLean;
+	if (!HasAuthority()) ServerSetLean(NewLean);
+}
+
+void AShooterCharacter::ServerSetLean_Implementation(int8 NewLean)
+{
+	LeanWish = FMath::Clamp<int8>(NewLean, -1, 1);
+}
+
+void AShooterCharacter::UpdateLean(float DeltaTime)
+{
+	if (bLeanClicked && !IsAiming())
+	{
+		bLeanClicked = false;
+		SetLean(0);
+	}
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	const bool bCan = LeanWish != 0 && !bElimed && !bDisableGameplay && !IsSprinting() && !IsSliding() && !bIsOnLadder
+		&& Move && Move->IsMovingOnGround() && !(Combat && Combat->bHoldingTheFlag);
+	float Target = bCan ? float(LeanWish) : 0.f;
+	if (bCan && GetWorld())
+	{
+		// Only as far as the head has room beside a wall
+		const FVector Head = GetActorLocation() + FVector(0.f, 0.f, bIsCrouched ? 30.f : 60.f);
+		const FVector Side = FRotationMatrix(FRotator(0.f, GetBaseAimRotation().Yaw, 0.f)).GetUnitAxis(EAxis::Y);
+		FHitResult Hit;
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(Lean), false, this);
+		if (GetWorld()->SweepSingleByChannel(Hit, Head, Head + Side * Target * 40.f, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(12.f), Params)) Target *= Hit.Time;
+	}
+	// A soft spring: eases in, swings through and settles with a hint of overshoot. Stepped finely, so it feels the same at any frame rate
+	const float Stiffness = 12.5f, Damping = 0.82f;
+	for (float Left = FMath::Min(DeltaTime, 0.1f); Left > 0.f; Left -= 0.004f)
+	{
+		const float Dt = FMath::Min(Left, 0.004f);
+		LeanSpeed += (Stiffness * Stiffness * (Target - LeanAlpha) - 2.f * Damping * Stiffness * LeanSpeed) * Dt;
+		LeanAlpha += LeanSpeed * Dt;
+	}
+	if (Target == 0.f && FMath::Abs(LeanAlpha) < 0.001f && FMath::Abs(LeanSpeed) < 0.01f) LeanAlpha = LeanSpeed = 0.f;
 }
 
 void AShooterCharacter::UpdateLyraGrip(float DeltaTime)

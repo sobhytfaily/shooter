@@ -20,6 +20,7 @@ class USlider;
 class UScrollBox;
 
 class USettingsDropdownRow;
+class USettingsWidget;
 
 // One clickable entry in a dropdown list
 UCLASS()
@@ -96,6 +97,77 @@ private:
 	UPROPERTY() TObjectPtr<UButton> NextButton;
 };
 
+// "LABEL   ----|----   VALUE" row
+UCLASS()
+class SHOOTER_API USettingsSliderRow : public UUserWidget
+{
+	GENERATED_BODY()
+public:
+	void Setup(const FString& Label, float Min, float Max, float Value, TFunction<FString(float)> InFormat, TFunction<void(float)> InOnChanged,
+		const FSlateFontInfo& LabelFont, const FSlateFontInfo& ValueFont);
+protected:
+	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
+private:
+	UFUNCTION() void OnSlide(float Normalized);
+	UFUNCTION() void OnDone();
+	float Low = 0.f, High = 1.f;
+	TFunction<FString(float)> Format;
+	TFunction<void(float)> OnChanged;
+	UPROPERTY() TObjectPtr<UBorder> Background;
+	UPROPERTY() TObjectPtr<USlider> Slider;
+	UPROPERTY() TObjectPtr<UTextBlock> ValueText;
+};
+
+// A tab of the settings screen
+UCLASS()
+class SHOOTER_API USettingsTab : public UUserWidget
+{
+	GENERATED_BODY()
+public:
+	void Setup(const FString& Label, const FSlateFontInfo& Font, TFunction<void()> InOnPicked);
+	void SetActive(bool bNow);
+	void SetTabFont(const FSlateFontInfo& Font);
+protected:
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
+private:
+	void Refresh();
+	bool bActive = false, bHovered = false;
+	TFunction<void()> OnPicked;
+	UPROPERTY() TObjectPtr<UTextBlock> Text;
+	UPROPERTY() TObjectPtr<UBorder> Line;
+};
+
+// "ACTION   [ KEY ]" row: click it, then press the new key
+UCLASS()
+class SHOOTER_API USettingsKeyRow : public UUserWidget
+{
+	GENERATED_BODY()
+public:
+	void Setup(USettingsWidget* InOwner, int32 InBinding, bool bInGamepad, const FSlateFontInfo& LabelFont, const FSlateFontInfo& ValueFont);
+	void Refresh();
+protected:
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual FReply NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual void NativeOnFocusLost(const FFocusEvent& Event) override;
+	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
+private:
+	void Take(const FKey& Key);
+	void Listen(bool bNow);
+	int32 Binding = 0;
+	bool bGamepad = false;
+	bool bListening = false;
+	TWeakObjectPtr<USettingsWidget> Owner;
+	UPROPERTY() TObjectPtr<UBorder> Background;
+	UPROPERTY() TObjectPtr<UBorder> Chip;
+	UPROPERTY() TObjectPtr<UTextBlock> KeyText;
+};
+
 UCLASS()
 class SHOOTER_API USettingsWidget : public UUserWidget
 {
@@ -111,6 +183,13 @@ public:
 	// Flexible gap: buttons added after it sit at the right edge of the footer
 	void AddFooterSpacer();
 
+	/** 0 video, 1 audio, 2 controls, 3 keyboard, 4 controller */
+	void ShowTab(int32 Index);
+	/** A key changed: all rows show their keys again, with a word about a swap */
+	void OnKeysChanged(const TCHAR* Traded);
+	/** What the line above the footer says */
+	void SetHint(const FString& Text);
+
 	// Opens the screen on top of the main menu with a Back button
 	static USettingsWidget* OpenFromMainMenu(APlayerController* PC, const FSlateFontInfo& DisplayFont);
 
@@ -120,8 +199,10 @@ protected:
 private:
 	void BuildLayout();
 	void BuildSettings(UVerticalBox* Body);
+	void BuildAudio(UVerticalBox* Body);
+	void BuildControlOptions(UVerticalBox* Body);
+	void BuildKeys(UVerticalBox* Body, bool bGamepad);
 	void BuildUpscalingRows();
-	void BuildControls(UVerticalBox* Column);
 	void AddSection(UVerticalBox* Body, const FString& Title);
 	USettingsSelectorRow* AddSelectorRow(UVerticalBox* Body, const FString& Label, const TArray<FString>& Options, int32 Index, TFunction<void(int32)> OnChanged);
 	USettingsDropdownRow* AddDropdownRow(UVerticalBox* Body, const FString& Label, const TArray<FString>& Options, int32 Index, TFunction<void(int32)> OnChanged);
@@ -131,11 +212,8 @@ private:
 	void StyleFooterButton(UButton* Button, const FString& Label, bool bPrimary);
 	void RefreshScalabilityRows();
 
-	UFUNCTION() void OnSensitivityChanged(float Value);
-	UFUNCTION() void OnSensitivityCaptureEnd();
-	UFUNCTION() void OnFovChanged(float Value);
-	// Slider row in the settings style; returns the slider and its value label
-	USlider* AddSliderRow(UVerticalBox* Box, const FString& Label, float Normalized, const FString& ValueText, UTextBlock*& OutValue);
+	USettingsSliderRow* AddSliderRow(UVerticalBox* Box, const FString& Label, float Min, float Max, float Value, TFunction<FString(float)> Format, TFunction<void(float)> OnChanged);
+	void RefreshLook();
 	UFUNCTION() void OnBackClicked();
 
 	FSlateFontInfo DisplayFont;
@@ -145,10 +223,10 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> TitleText;
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> HeadingTexts;
 	UPROPERTY() TObjectPtr<UHorizontalBox> Footer;
-	UPROPERTY() TObjectPtr<USlider> SensitivitySlider;
-	UPROPERTY() TObjectPtr<UTextBlock> SensitivityValue;
-	UPROPERTY() TObjectPtr<USlider> FovSlider;
-	UPROPERTY() TObjectPtr<UTextBlock> FovValue;
+	UPROPERTY() TArray<TObjectPtr<USettingsTab>> Tabs;
+	UPROPERTY() TArray<TObjectPtr<UScrollBox>> Pages;
+	UPROPERTY() TArray<TObjectPtr<USettingsKeyRow>> KeyRows;
+	UPROPERTY() TObjectPtr<UTextBlock> HintText;
 	UPROPERTY() TArray<TObjectPtr<USettingsSelectorRow>> ScalabilityRows;   // per-feature quality rows, refreshed when Overall changes
 	UPROPERTY() TObjectPtr<USettingsSelectorRow> OverallRow;
 	UPROPERTY() TObjectPtr<UVerticalBox> UpscalingBox;

@@ -10,6 +10,8 @@
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/GameState/ShooterGameState.h"
 #include "Shooter/AI/BotManagerComponent.h"
+#include "Shooter/PlayerStart/TeamPlayerStart.h"
+#include "MultiplayerSessionsSubsystem.h"
 namespace MatchState
 {
 	const FName Cooldown = FName("Cooldown");
@@ -106,7 +108,7 @@ void AShooterGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, ACon
 		AShooterPlayerController* ShooterPlayer = Cast<AShooterPlayerController>(*it);
 		if (ShooterPlayer && AttackerPlayerState && VictemPlayerState)
 		{
-			ShooterPlayer->BroadcastElim(AttackerPlayerState, VictemPlayerState);
+			ShooterPlayer->BroadcastElim(AttackerPlayerState, VictemPlayerState, ElimedCharacter && ElimedCharacter->bLastHitHead, ElimedCharacter ? ElimedCharacter->LastDamageCause : AShooterCharacter::CauseNone);
 		}
 	}
 }
@@ -140,6 +142,19 @@ void AShooterGameMode::BroadcastFeedMessage(const FString& Message, AController*
 	}
 }
 
+void AShooterGameMode::GenericPlayerInitialization(AController* Player)
+{
+	Super::GenericPlayerInitialization(Player);
+	if (AShooterPlayerState* State = Player ? Player->GetPlayerState<AShooterPlayerState>() : nullptr) State->bIsHost = Player->IsLocalPlayerController() && GetNetMode() == NM_ListenServer;
+}
+
+void AShooterGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+{
+	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+	const UMultiplayerSessionsSubsystem* Sessions = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMultiplayerSessionsSubsystem>() : nullptr;
+	if (ErrorMessage.IsEmpty() && Sessions && !Sessions->IsWelcome(Options)) ErrorMessage = TEXT("This match is private");
+}
+
 void AShooterGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	Super::PostLogin(NewPlayer);
@@ -148,6 +163,7 @@ void AShooterGameMode::PostLogin(APlayerController* NewPlayer)
 	{
 		BroadcastFeedMessage(FString::Printf(TEXT("%s joined the match"), *NewPlayer->PlayerState->GetPlayerName()), NewPlayer);
 	}
+	if (BotManager) BotManager->OnPlayerJoined();
 }
 
 void AShooterGameMode::Logout(AController* Exiting)
@@ -192,16 +208,27 @@ AActor* AShooterGameMode::ChooseSafestStart(AController* Player)
 	UGameplayStatics::GetAllActorsOfClass(this, APlayerStart::StaticClass(), StartActors);
 	if (StartActors.Num() == 0) return nullptr;
 
-	// Living enemies: every other living shooter (team modes move the pawn to a team start afterwards anyway)
-	TArray<FVector> EnemyLocations;
+	// With teams: the own base, if the map has one
+	const AShooterPlayerState* State = Player ? Player->GetPlayerState<AShooterPlayerState>() : nullptr;
+	const ETeam Team = State ? State->GetTeam() : ETeam::ET_NoTeam;
+	if (Team != ETeam::ET_NoTeam)
+	{
+		const TArray<AActor*> Own = StartActors.FilterByPredicate([Home = GetBaseOf(Team)](const AActor* Start) { const ATeamPlayerStart* Base = Cast<ATeamPlayerStart>(Start); return Base && Base->Team == Home; });
+		if (Own.Num() > 0) StartActors = Own;
+	}
+
+	TArray<FVector> EnemyLocations, Friends;
 	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
 	{
 		AShooterCharacter* Other = *It;
 		if (Other && !Other->IsElimed() && Other->GetController() != Player)
 		{
-			EnemyLocations.Add(Other->GetActorLocation());
+			(Team != ETeam::ET_NoTeam && Other->GetTeam() == Team ? Friends : EnemyLocations).Add(Other->GetActorLocation());
 		}
 	}
+	// Nobody on top of a teammate, as long as there is another spot
+	const TArray<AActor*> Free = StartActors.FilterByPredicate([&Friends](const AActor* Start) { return !Friends.ContainsByPredicate([Start](const FVector& At) { return FVector::DistSquared(At, Start->GetActorLocation()) < 150.f * 150.f; }); });
+	if (Free.Num() > 0) StartActors = Free;
 	if (EnemyLocations.Num() == 0)
 	{
 		return StartActors[FMath::RandRange(0, StartActors.Num() - 1)];

@@ -2,6 +2,7 @@
 
 
 #include "shotgun.h"
+#include "Shooter/Weapon/HeadshotDamage.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Kismet/GameplayStatics.h"
@@ -9,6 +10,7 @@
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "Particles/ParticleSystemComponent.h"
+#include "Shooter/Weapon/SmokeCloud.h"
 
 
 
@@ -36,6 +38,12 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
     {
         const FTransform SocketTransform = MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh());
         const FVector Start = GetShotOrigin();
+        if (HitTargets.Num() > 0)
+        {
+            FVector Mean = FVector::ZeroVector;
+            for (const FVector_NetQuantize& Each : HitTargets) Mean += (FVector(Each) - Start).GetSafeNormal();
+            ASmokeCloud::Pierce(GetWorld(), Start, Start + Mean.GetSafeNormal() * 1500.f, 42.f);
+        }
         TMap<AShooterCharacter*, uint32> HitMap; //Maps hit character to number of hits
         TMap<AShooterCharacter*, uint32> HeadShotHitMap; //Maps hit character to number of headshots
         TMap<AShooterCharacter*, float> DistanceMap; //Maps hit character to average distance (for falloff)
@@ -109,7 +117,7 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
                 HitCharacters.AddUnique(Hitpair.Key);
                 if (PlayerCharacter && PlayerCharacter->IsLocallyControlled() && PlayerCharacter->IsPlayerControlled())
                 {
-                    PlayerCharacter->ShowHitMarker();
+                    if (!HeadShotHitMap.Contains(Hitpair.Key)) PlayerCharacter->NotifyHit(false, Hitpair.Key);
                 }
             }
         }
@@ -127,7 +135,7 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
                 HitCharacters.AddUnique(HeadShotHitpair.Key);
                 if (PlayerCharacter && PlayerCharacter->IsLocallyControlled() && PlayerCharacter->IsPlayerControlled())
                 {
-                    PlayerCharacter->ShowHeadShotHitMarker();
+                    PlayerCharacter->NotifyHit(true, HeadShotHitpair.Key);
                 }
             }
         }
@@ -146,7 +154,7 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
                         DamagePair.Value,
                         InstigatorController,
                         this,
-                        UDamageType::StaticClass()
+                        UHeadshotDamage::Type(HeadShotHitMap.Contains(DamagePair.Key))
                     );
                 }
             }

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Shooter/Game/BotMatchSubsystem.h"
 #include "Shooter/AI/ShooterAIController.h"
 #include "BotManagerComponent.generated.h"
 
@@ -11,7 +12,7 @@
  * Lives on AShooterGameMode (server only). When the match goes InProgress in an offline bot match it spawns the
  * number of bots from FBotMatchSettings (one per timer tick), gives them names and teams, starts them through the
  * game mode and keeps the count topped up. Respawn after death is the normal elim timer + RequestRespawn.
- * Does nothing in online matches. No tick.
+ * An online match gets bots only when its host switched them on: they fill the empty places, and one leaves for every real player who joins. No tick.
  */
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class SHOOTER_API UBotManagerComponent : public UActorComponent
@@ -36,11 +37,14 @@ public:
 	TSubclassOf<class AShooterAIController> BotControllerClass;
 
 	int32 GetNumBots() const { return Bots.Num(); }
+	/** A real player arrived: a bot makes room at once */
+	void OnPlayerJoined();
 
 private:
 	TArray<TWeakObjectPtr<AShooterAIController>> Bots;
 	FTimerHandle TopUpTimer;
 	bool bBotMatch = false;
+	bool bOnlineFill = false;
 	bool bTeamsApplied = false;
 
 	void StartBots();
@@ -48,6 +52,13 @@ private:
 	void TopUpBots();
 	int32 GetTargetBotCount() const;
 	bool SpawnBot();
+	void RemoveBot();
 	FString PickBotName() const;
+	/** Mixed skill: the level this bot's side has least of, so that both teams get the same mix */
+	EBotDifficulty PickMixedSkill(const AShooterAIController* For) const;
 	void ApplyPlayerTeamPreference();
+public:
+	/** A player changed sides: one bot of the bigger team leaves, the next one comes to the other */
+	void EvenOut();
+private:
 };

@@ -7,6 +7,14 @@
 #define CUSTOM_DEPTH_TAN 252
 
 UENUM(BlueprintType)
+enum class EFireMode : uint8
+{
+	Auto,
+	Burst,
+	Single
+};
+
+UENUM(BlueprintType)
 enum class EWeaponType : uint8
 {
 	EWT_AssualtRifle UMETA(DisplayName = "Assualt Rifle"),

@@ -143,7 +143,9 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 
 		if (SpawnedProjectile && InstigatorPawn->IsLocallyControlled())
 		{
-			SpawnedProjectile->StartVisualsAt(GetEffectTransform(SocketTransform).GetLocation());
+			const AShooterCharacter* Shooter = Cast<AShooterCharacter>(InstigatorPawn);
+			const bool bBehindSight = Shooter && Shooter->IsAimingConst() && Shooter->IsInFirstPersonView() && Shooter->IsPlayerControlled() && Cast<AProjectileBullet>(SpawnedProjectile) != nullptr;
+			SpawnedProjectile->StartVisualsAt(GetEffectTransform(SocketTransform).GetLocation(), bBehindSight ? 1200.f : 0.f);
 		}
 
 		// Only the authority is expected to spawn a projectile; clients/proxies legitimately spawn none

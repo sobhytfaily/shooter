@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameMode.h"
+#include "Shooter/Team.h"
 #include "ShooterGameMode.generated.h"
 
 namespace MatchState
@@ -29,9 +30,14 @@ public:
 	virtual void RequestRespawn(class ACharacter* ElimmedCharacter, AController* ElimmedController);
 	// Picks a start far from living enemies (random among the best few). Used for respawns and the first spawn.
 	AActor* ChooseSafestStart(AController* Player);
+	/** Whose player starts this team uses */
+	virtual ETeam GetBaseOf(ETeam Team) const { return Team; }
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	void PlayerLeftGame(class AShooterPlayerState* PlayerLeaving);
 	virtual void Logout(AController* Exiting) override;
+	virtual void GenericPlayerInitialization(AController* Player) override;
+	// Private matches: only with the right code
+	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	// Sends a kill-feed line to every player except Skip
 	void BroadcastFeedMessage(const FString& Message, AController* Skip = nullptr);
@@ -53,10 +59,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Bots")
 	class UBotManagerComponent* BotManager;
 protected:
+	float CountDownTime = 0.f;
 	virtual void BeginPlay() override;
 	virtual void OnMatchStateSet() override;
 private:
-	float CountDownTime = 0.f;
 	bool bRestartRequested = false;
 public:
 	FORCEINLINE float GetCountdownTime() const { return CountDownTime; }

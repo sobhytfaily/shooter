@@ -11,6 +11,9 @@
 #include "Shooter/Shooter.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
+#include "Components/CapsuleComponent.h"
+#include "EngineUtils.h"
+#include "Shooter/Weapon/SmokeCloud.h"
 AProjectile::AProjectile()
 {
 	PrimaryActorTick.bCanEverTick = true;   // only while the visuals slide onto the path
@@ -88,9 +91,16 @@ void AProjectile::BeginPlay()
 
 }
 
-void AProjectile::StartVisualsAt(const FVector& From)
+void AProjectile::StartVisualsAt(const FVector& From, float DarkFor)
 {
 	if (GetNetMode() == NM_DedicatedServer || GetRootComponent() == nullptr) return;
+	if (DarkFor > 0.f)
+	{
+		DarkUntil = DarkFor;
+		DarkFrom = GetActorLocation();
+		for (USceneComponent* Child : GetRootComponent()->GetAttachChildren()) if (Child) Child->SetHiddenInGame(true, true);
+		SetActorTickEnabled(true);
+	}
 	VisualOffset = From - GetActorLocation();
 	if (VisualOffset.SizeSquared() < 1.f || VisualOffset.SizeSquared() > FMath::Square(250.f)) return;
 	Visuals.Reset();
@@ -117,7 +127,12 @@ void AProjectile::Tick(float DeltaTime)
 		Component->SetRelativeLocation(Visual.Home);
 		if (Left > 0.f) Component->AddWorldOffset(VisualOffset * Left);
 	}
-	if (Left <= 0.f) SetActorTickEnabled(false);
+	if (DarkUntil > 0.f && FVector::DistSquared(DarkFrom, GetActorLocation()) > FMath::Square(DarkUntil))
+	{
+		DarkUntil = 0.f;
+		for (USceneComponent* Child : GetRootComponent()->GetAttachChildren()) if (Child) Child->SetHiddenInGame(false, true);
+	}
+	if (Left <= 0.f && DarkUntil <= 0.f) SetActorTickEnabled(false);
 }
 
 void AProjectile::ReEnableInstigatorCollision()
@@ -160,23 +175,53 @@ void AProjectile::ExplodeDamage()
 		// Bots hear explosions from far away (T-0021)
 		UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 3.f, GetInstigator(), 0.f, FName("Explosion"));
 		AController* FiringController = GetFiringController();
-		if (FiringController)
+		if (FiringController == nullptr) return;
+		// Off the surface it lies on, so a pebble or a kerb does not swallow the whole blast
+		const FVector Origin = GetActorLocation() + FVector(0.f, 0.f, 15.f);
+		TArray<TPair<AShooterCharacter*, float>> Hits;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
 		{
-			UGameplayStatics::ApplyRadialDamageWithFalloff(
-				this, // WOrld context object
-				damage, // Base Damage
-				10.f, // MinimumDamage
-				GetActorLocation(), //Origin
-				DamageInnerRadius, // Damage inner radius
-				DamageOuterRadius, // damage outer radius
-				1.f, // Damage Fall off
-				UDamageType::StaticClass(), // DamageTypeClass
-				TArray<AActor*>(), // Actors to ignore - grenades/rockets CAN damage owner
-				this,	// Damage Causer	
-				FiringController // InsitigaorController
-			);
+			AShooterCharacter* Target = *It;
+			const UCapsuleComponent* Capsule = Target ? Target->GetCapsuleComponent() : nullptr;
+			if (Capsule == nullptr || Target->IsElimed()) continue;
+			// To the nearest part of the body, not to its middle: standing over a grenade is as bad as it looks
+			const float Radius = Capsule->GetScaledCapsuleRadius(), Half = Capsule->GetScaledCapsuleHalfHeight() - Radius;
+			const FVector Middle = Target->GetActorLocation();
+			const FVector Nearest = FMath::ClosestPointOnSegment(Origin, Middle - FVector(0.f, 0.f, Half), Middle + FVector(0.f, 0.f, Half));
+			const float Distance = FMath::Max(0.f, FVector::Dist(Origin, Nearest) - Radius);
+			if (Distance >= DamageOuterRadius) continue;
+			const float Exposure = GetExposure(Origin, Target);
+			if (Exposure <= 0.f) continue;
+			const float Away = FMath::GetMappedRangeValueClamped(FVector2D(DamageInnerRadius, FMath::Max(DamageOuterRadius, DamageInnerRadius + 1.f)), FVector2D(0.f, 1.f), Distance);
+			float Dealt = FMath::Lerp(damage, FMath::Min(MinExplosionDamage, damage), Away) * FMath::Lerp(0.5f, 1.f, Exposure);
+			if (Target == GetInstigator()) Dealt *= SelfDamageScale;
+			Hits.Emplace(Target, Dealt);
+		}
+		for (const TPair<AShooterCharacter*, float>& Hit : Hits)
+		{
+			if (IsValid(Hit.Key)) UGameplayStatics::ApplyDamage(Hit.Key, Hit.Value, FiringController, this, UDamageType::StaticClass());
 		}
 	}
+}
+
+float AProjectile::GetExposure(const FVector& Origin, const AShooterCharacter* Target) const
+{
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(BlastCover), false, this);
+	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+	{
+		Params.AddIgnoredActor(*It);   // bodies and guns are no cover
+		TArray<AActor*> Carried;
+		It->GetAttachedActors(Carried);
+		Params.AddIgnoredActors(Carried);
+	}
+	const float Half = Target->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Middle = Target->GetActorLocation();
+	int32 Seen = 0;
+	for (const float Height : { 0.8f, 0.35f, -0.2f, -0.75f })
+	{
+		if (!GetWorld()->LineTraceTestByChannel(Origin, Middle + FVector(0.f, 0.f, Half * Height), ECC_Visibility, Params)) ++Seen;
+	}
+	return Seen / 4.f;
 }
 
 
@@ -211,6 +256,7 @@ void AProjectile::Destroyed()
 {
 	Super::Destroyed();
 
+	if (DamageOuterRadius > 0.f && damage > 0.f) ASmokeCloud::Blast(GetWorld(), GetActorLocation(), FMath::Min(DamageOuterRadius * 0.8f, 430.f));
 	// Only spawn cosmetic effects on machines that can actually render them
 	if (GetNetMode() != NM_DedicatedServer)
 	{

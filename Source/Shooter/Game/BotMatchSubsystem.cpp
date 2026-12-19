@@ -4,6 +4,10 @@
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
 #include "Menu.h"
+#include "MultiplayerPanel.h"
+#include "MultiplayerSessionsSubsystem.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "BotMatchSettingsWidget.h"
 #include "Shooter/HUD/SettingsWidget.h"
 #include "GameFramework/PlayerController.h"
@@ -57,6 +61,8 @@ TArray<FName> UBotMatchSubsystem::GetMapsForMode(EBotMatchMode Mode) const
 	{
 	case EBotMatchMode::CaptureTheFlag:
 		return { FName(TEXT("CaptureTheFlag")) };
+	case EBotMatchMode::SearchAndDestroy:
+		return { FName(TEXT("OilTown")) };
 	case EBotMatchMode::Teams:
 		return { FName(TEXT("Teams")) };
 	case EBotMatchMode::FreeForAll:
@@ -68,6 +74,7 @@ TArray<FName> UBotMatchSubsystem::GetMapsForMode(EBotMatchMode Mode) const
 void UBotMatchSubsystem::SanitizeSettings(FBotMatchSettings& InOut) const
 {
 	InOut.BotCount = FMath::Clamp(InOut.BotCount, MinBots, MaxBots);
+	if (!IsModeOffered(InOut.Mode)) InOut.Mode = EBotMatchMode::Teams;
 	const TArray<FName> Maps = GetMapsForMode(InOut.Mode);
 	if (!Maps.Contains(InOut.Map) && Maps.Num() > 0)
 	{
@@ -94,6 +101,7 @@ const FSoftClassPath& UBotMatchSubsystem::GetGameModeFor(EBotMatchMode Mode) con
 	{
 	case EBotMatchMode::Teams: return TeamsGameMode;
 	case EBotMatchMode::CaptureTheFlag: return CaptureTheFlagGameMode;
+	case EBotMatchMode::SearchAndDestroy: return SearchGameMode;
 	case EBotMatchMode::FreeForAll:
 	default: return FreeForAllGameMode;
 	}
@@ -130,7 +138,37 @@ bool UBotMatchSubsystem::StartBotMatch()
 bool UBotMatchSubsystem::IsInBotMatch() const
 {
 	const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+#if !UE_BUILD_SHIPPING
+	if (World && World->GetNetMode() == NM_Standalone && FCString::Strifind(FCommandLine::Get(), TEXT("-PlaytestBots="))) return true;
+#endif
 	return bBotMatchActive && World && World->GetNetMode() == NM_Standalone;
+}
+
+bool UBotMatchSubsystem::ShouldFillOnline() const
+{
+	const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	if (World == nullptr || World->GetNetMode() != NM_ListenServer) return false;
+#if !UE_BUILD_SHIPPING
+	if (FCString::Strifind(FCommandLine::Get(), TEXT("-PlaytestBots="))) return true;
+#endif
+	return UMultiplayerPanel::LoadBotSkill() >= 0;
+}
+
+EBotDifficulty UBotMatchSubsystem::GetBotSkill() const
+{
+	const int32 Online = ShouldFillOnline() ? UMultiplayerPanel::LoadBotSkill() : -1;
+	return Online >= 0 ? static_cast<EBotDifficulty>(Online) : Settings.Difficulty;
+}
+
+int32 UBotMatchSubsystem::GetOnlineSize() const
+{
+	int32 Size = 0;
+#if !UE_BUILD_SHIPPING
+	if (FParse::Value(FCommandLine::Get(), TEXT("-PlaytestBots="), Size)) return Size;
+#endif
+	const UMultiplayerSessionsSubsystem* Sessions = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMultiplayerSessionsSubsystem>() : nullptr;
+	Size = Sessions ? Sessions->DesiredNumPublicConnections : 0;
+	return FMath::Clamp(Size > 0 ? Size : 8, 2, MaxBots + 1);
 }
 
 void UBotMatchSubsystem::LeaveBotMatch()

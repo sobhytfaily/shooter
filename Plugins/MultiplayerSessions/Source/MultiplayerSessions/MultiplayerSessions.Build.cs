@@ -42,6 +42,7 @@ public class MultiplayerSessions : ModuleRules
 				"CoreUObject",
 				"Engine",
 				"EngineSettings",
+				"InputCore",
 				"Slate",
 				"SlateCore",
 				// ... add private dependencies that you statically link with here ...

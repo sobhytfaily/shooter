@@ -12,12 +12,125 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
 #include "Containers/Ticker.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/SecureHash.h"
 
 #if MPSESSIONS_WITH_STEAM
 THIRD_PARTY_INCLUDES_START
 #include "steam/steam_api.h"
 THIRD_PARTY_INCLUDES_END
 #endif
+
+namespace MPKeys
+{
+	static const FName Type(TEXT("MatchType"));
+	static const FName Private(TEXT("UAPRIVATE"));
+	static const FName CodeCheck(TEXT("UACODE"));
+	static const FName Players(TEXT("UAPLAYERS"));
+	static const FName Bots(TEXT("UABOTS"));
+
+	int32 Number(const FOnlineSessionSettings& Settings, FName Key, int32 Default)
+	{
+		int32 Value = Default;
+		Settings.Get(Key, Value);
+		return Value;
+	}
+	// Lets a wrong code be refused in the menu; the host checks the real one when the player connects
+	FString Check(const FString& Code) { return FMD5::HashAnsiString(*(Code.ToUpper() + TEXT("/UrbanAssault"))).Left(10); }
+}
+
+FString UMultiplayerSessionsSubsystem::MakeCode()
+{
+	// No 0/O, 1/I: these get read out loud
+	static const FString Letters = TEXT("ABCDEFGHJKLMNPQRSTUVWXYZ23456789");
+	FString Code;
+	for (int32 i = 0; i < 5; ++i) Code.AppendChar(Letters[FMath::RandRange(0, Letters.Len() - 1)]);
+	return Code;
+}
+
+FString UMultiplayerSessionsSubsystem::GetMatchType(const FOnlineSessionSearchResult& Result)
+{
+	FString Type;
+	Result.Session.SessionSettings.Get(MPKeys::Type, Type);
+	return Type;
+}
+
+bool UMultiplayerSessionsSubsystem::IsPrivate(const FOnlineSessionSearchResult& Result) { return MPKeys::Number(Result.Session.SessionSettings, MPKeys::Private, 0) != 0; }
+bool UMultiplayerSessionsSubsystem::HasBots(const FOnlineSessionSearchResult& Result) { return MPKeys::Number(Result.Session.SessionSettings, MPKeys::Bots, 0) > 0; }
+int32 UMultiplayerSessionsSubsystem::GetCapacity(const FOnlineSessionSearchResult& Result) { return FMath::Max(Result.Session.SessionSettings.NumPublicConnections, 1); }
+
+int32 UMultiplayerSessionsSubsystem::GetPlayers(const FOnlineSessionSearchResult& Result)
+{
+	const int32 Open = GetCapacity(Result) - Result.Session.NumOpenPublicConnections;
+	return FMath::Clamp(MPKeys::Number(Result.Session.SessionSettings, MPKeys::Players, Open), 1, GetCapacity(Result));
+}
+
+bool UMultiplayerSessionsSubsystem::IsCodeRight(const FOnlineSessionSearchResult& Result, const FString& Code)
+{
+	FString Want;
+	return !IsPrivate(Result) || !Result.Session.SessionSettings.Get(MPKeys::CodeCheck, Want) || Want == MPKeys::Check(Code);
+}
+
+FString UMultiplayerSessionsSubsystem::GetHostedCode() const
+{
+	const FNamedOnlineSession* Session = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
+	return Session && Session->bHosting && MPKeys::Number(Session->SessionSettings, MPKeys::Private, 0) != 0 ? DesiredCode : FString();
+}
+
+bool UMultiplayerSessionsSubsystem::IsWelcome(const FString& Options) const
+{
+	const FString Code = GetHostedCode();
+	return Code.IsEmpty() || UGameplayStatics::ParseOption(Options, TEXT("code")).Equals(Code, ESearchCase::IgnoreCase);
+}
+
+void UMultiplayerSessionsSubsystem::TickHosting()
+{
+	const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World && World->GetNetMode() == NM_ListenServer ? World->GetGameState() : nullptr;
+	FNamedOnlineSession* Session = GameState && SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
+	if (Session == nullptr || !Session->bHosting || Session->SessionState == EOnlineSessionState::Creating || Session->SessionState == EOnlineSessionState::Destroying) return;
+	int32 Players = 0, Bots = 0;
+	for (const APlayerState* State : GameState->PlayerArray)
+	{
+		if (State && !State->IsInactive()) ++(State->IsABot() ? Bots : Players);
+	}
+	// Now and then also without a change: the host's ping data is often not ready yet when the lobby is made
+	const double Now = FPlatformTime::Seconds();
+	if (Players == PublishedPlayers && Bots == PublishedBots && Now - LastPublishTime < 45.0) return;
+	PublishedPlayers = Players;
+	PublishedBots = Bots;
+	LastPublishTime = Now;
+	FOnlineSessionSettings Settings = Session->SessionSettings;
+	Settings.Set(MPKeys::Players, Players, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	Settings.Set(MPKeys::Bots, Bots, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	SessionInterface->UpdateSession(NAME_GameSession, Settings, true);
+}
+
+void UMultiplayerSessionsSubsystem::OnInviteAccepted(const bool bWasSuccessful, const int32 ControllerId, FUniqueNetIdPtr UserId, const FOnlineSessionSearchResult& InviteResult)
+{
+	UE_LOG(LogTemp, Log, TEXT("[MPSessions] Invite accepted ok=%d host=%s"), bWasSuccessful, *InviteResult.Session.OwningUserName);
+	if (!bWasSuccessful || !InviteResult.IsValid()) return;
+	Invite = InviteResult;
+	bInviteWaiting = true;
+	if (OnInviteReady.IsBound())
+	{
+		OnInviteReady.Broadcast();
+	}
+	else if (UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr)
+	{
+		// In a match: go back to the menu, which then joins the friend
+		ClearMigration();
+		UGameplayStatics::OpenLevel(World, FName(TEXT("/Game/Maps/StartGameMap")));
+	}
+}
+
+bool UMultiplayerSessionsSubsystem::TakeInvite(FOnlineSessionSearchResult& Out)
+{
+	if (!bInviteWaiting) return false;
+	bInviteWaiting = false;
+	Out = Invite;
+	return true;
+}
 
 UMultiplayerSessionsSubsystem::UMultiplayerSessionsSubsystem():
 	CreateSessionCompleteDelegate(FOnCreateSessionCompleteDelegate::CreateUObject(this, &ThisClass::OnCreateSessionComplete)),
@@ -46,6 +159,10 @@ void UMultiplayerSessionsSubsystem::Initialize(FSubsystemCollectionBase& Collect
 		}
 	}
 
+	if (SessionInterface.IsValid())
+	{
+		InviteHandle = SessionInterface->AddOnSessionUserInviteAcceptedDelegate_Handle(FOnSessionUserInviteAcceptedDelegate::CreateUObject(this, &ThisClass::OnInviteAccepted));
+	}
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
 	SnapshotTickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &ThisClass::TickMatchSnapshot), 2.f);
 	if (GEngine)
@@ -56,6 +173,7 @@ void UMultiplayerSessionsSubsystem::Initialize(FSubsystemCollectionBase& Collect
 
 bool UMultiplayerSessionsSubsystem::TickMatchSnapshot(float DeltaTime)
 {
+	TickHosting();
 	UGameInstance* GI = GetGameInstance();
 	UWorld* World = GI ? GI->GetWorld() : nullptr;
 	if (World == nullptr || World->GetNetMode() != NM_Client || !SessionInterface.IsValid()) return true;
@@ -66,6 +184,7 @@ bool UMultiplayerSessionsSubsystem::TickMatchSnapshot(float DeltaTime)
 	const FString HostId = Session->OwningUserId->ToString();
 	FString Type;
 	if (Session->SessionSettings.Get(FName("MatchType"), Type) && !Type.IsEmpty()) SnapshotMatchType = Type;
+	bSnapshotPrivate = MPKeys::Number(Session->SessionSettings, MPKeys::Private, 0) != 0;
 	if (Session->SessionSettings.NumPublicConnections > 0) SnapshotNumConnections = Session->SessionSettings.NumPublicConnections;
 
 	FUniqueNetIdRepl LocalId;
@@ -124,6 +243,7 @@ void UMultiplayerSessionsSubsystem::Deinitialize()
 	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
 	PostLoadMapHandle.Reset();
 	FTSTicker::GetCoreTicker().RemoveTicker(SnapshotTickerHandle);
+	if (SessionInterface.IsValid()) SessionInterface->ClearOnSessionUserInviteAcceptedDelegate_Handle(InviteHandle);
 	if (GEngine) GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
 
 	Super::Deinitialize();
@@ -218,6 +338,16 @@ void UMultiplayerSessionsSubsystem::CreateSession(int32 NumPublicConnections, FS
 	LastSessionSettings->bShouldAdvertise = true;
 	LastSessionSettings->bUsesPresence = true;
 	LastSessionSettings->Set(FName("MatchType"), MatchType, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	LastSessionSettings->bAllowInvites = true;
+	if (bDesiredPrivate)
+	{
+		if (DesiredCode.IsEmpty()) DesiredCode = MakeCode();
+		LastSessionSettings->Set(MPKeys::CodeCheck, MPKeys::Check(DesiredCode), EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	}
+	LastSessionSettings->Set(MPKeys::Private, bDesiredPrivate ? 1 : 0, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	LastSessionSettings->Set(MPKeys::Players, 1, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	LastSessionSettings->Set(MPKeys::Bots, 0, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	PublishedPlayers = PublishedBots = -1;
 	LastSessionSettings->bUseLobbiesIfAvailable = true;
 
 	if (!SessionInterface->CreateSession(*LocalNetId, NAME_GameSession, *LastSessionSettings))
@@ -325,6 +455,9 @@ void UMultiplayerSessionsSubsystem::DestroySession()
 		MultiplayerOnDestroySessionComplete.Broadcast(false);
 		return;
 	}
+	// Already on its way out (back from a match a moment ago): whatever waits for it goes on when that is done
+	const FNamedOnlineSession* Leaving = SessionInterface->GetNamedSession(NAME_GameSession);
+	if (Leaving && Leaving->SessionState == EOnlineSessionState::Destroying) return;
 
 	DestroySessionCompleteDelegateHandle = SessionInterface->AddOnDestroySessionCompleteDelegate_Handle(DestroySessionCompleteDelegate);
 

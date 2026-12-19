@@ -9,6 +9,27 @@
 
 #include "ShooterAnimInstance.generated.h"
 
+/** One climber, in the mesh's space: left hand, right hand, left foot, right foot */
+struct FClimb
+{
+	const class UAnimSequence* Clip = nullptr;
+	float Alpha = 0.f;
+	float Time = 0.f;                          // into the clip, 0 to 1
+	FQuat Turn = FQuat::Identity;              // from the way the clip faces to the ladder
+	FVector Pelvis = FVector::ZeroVector;
+	FVector Out = FVector::YAxisVector;        // from the ladder to the body
+	FVector Limb[4] = {};
+};
+
+/** Both hands on the bomb, in the mesh's space: left, right */
+struct FBombWork
+{
+	float Alpha = 0.f;
+	FVector Hand[2] = { FVector::ZeroVector, FVector::ZeroVector };   // wrists
+	FVector Ahead = FVector::YAxisVector;
+	float Tap = 0.f;                                                  // fingers of the right hand down, 0 to 1
+};
+
 /**
  * Runs the animation graph, then sets the toes itself. The clips come from characters with other toe bones: played as they are,
  * they turn the right toe backwards into the boot and push both toes into the ground.
@@ -29,8 +50,26 @@ private:
 	/** Moves both hands together by the same amount, so the grip on the gun stays as it is */
 	void PushHands(FPoseContext& Output) const;
 
+	/** Longer or shorter steps, so the feet cover the ground at the speed the body really moves */
+	void ScaleStride(FPoseContext& Output) const;
+
+	/** Bends the back sideways, with everything above it: leaning round a corner */
+	void LeanSideways(FPoseContext& Output, const FVector& Axis, float Angle) const;
+
+	/** Bent over the bomb, open hands on it */
+	void WorkOnBomb(FPoseContext& Output) const;
+	FBombWork Work;
+
+	/** On a ladder: the climbing clip turned to it, hands and feet on the rungs */
+	void Climb(FPoseContext& Output);
+	FClimb Rungs;
+
 	/** In the mesh's space */
 	FVector HandsPush = FVector::ZeroVector;
+	FVector StrideDirection = FVector::ForwardVector;
+	float StrideScale = 1.f;
+	FVector LeanAxis = FVector::YAxisVector;
+	float LeanAngle = 0.f;   // radians, to the right
 };
 
 UCLASS()
@@ -54,6 +93,21 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Pistol")
 	FVector PistolAimOffset = FVector(17.f, -9.f, 7.f);
 	FVector GetHandsPush() const { return HandsPush; }
+
+	/** Ground speed the clips are made for, at the rate the blend spaces play them. Faster or slower than that, the stride changes instead of the step rate. */
+	UPROPERTY(EditAnywhere, Category = "Stride")
+	float JogClipSpeed = 320.f;
+	UPROPERTY(EditAnywhere, Category = "Stride")
+	float AimWalkClipSpeed = 250.f;
+	UPROPERTY(EditAnywhere, Category = "Stride")
+	float CrouchClipSpeed = 230.f;
+	UPROPERTY(EditAnywhere, Category = "Stride")
+	float CrouchAimClipSpeed = 195.f;
+	float GetStrideScale() const { return StrideScale; }
+	const FClimb& GetClimb() const { return Rungs; }
+	const FBombWork& GetBombWork() const { return Work; }
+	UShooterAnimInstance();
+	FVector GetStrideDirection() const { return StrideDirection; }
 
 protected:
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FShooterAnimInstanceProxy(this); }
@@ -89,6 +143,18 @@ private:
 	FRotator CharacterRotation;
 	FRotator DeltaRotation;
 	void UpdateHandsPush(float DeltaTime);
+	void UpdateStride(float DeltaTime, const FVector& Velocity);
+	void UpdateClimb(float DeltaTime);
+	void UpdateBombWork(float DeltaTime);
+	FVector TypeAt = FVector::ZeroVector;
+	FBombWork Work;
+	FClimb Rungs;
+	float ClimbRest = 0.f;       // 1 = standing still on the rungs: whatever was in the air has landed
+	int32 ClimbStep = 0;
+	UPROPERTY()
+	TObjectPtr<class UAnimSequence> ClimbClip;
+	float StrideScale = 1.f;
+	FVector StrideDirection = FVector::ForwardVector;
 	FVector PistolOffset = FVector::ZeroVector;
 	float PistolAlpha = 0.f;
 	FVector HandsPush = FVector::ZeroVector;

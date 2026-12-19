@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "Shooter/Team.h"
 #include "ShooterPlayerController.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FHighPingDelegate, bool, bPingTooHigh);	
@@ -44,7 +45,7 @@ public:
 	virtual float GetServerTime(); // Synced with server world Clock
 	FHighPingDelegate HighPingDelegate;
 
-	void BroadcastElim(AShooterPlayerState* Attacker, AShooterPlayerState* Victim);
+	void BroadcastElim(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause);
 	void SetHudDamageIndicator(float Angle);
 protected:
 	virtual void BeginPlay() override;
@@ -93,15 +94,54 @@ protected:
 	void ShowReturnToMainMenu();
 
 	UFUNCTION(Client, Reliable)
-		void ClientElimAnnoucement(AShooterPlayerState* Attacker, AShooterPlayerState* Victim);
+		void ClientElimAnnoucement(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause);
 public:
 	// "X joined / left the match" line in the kill feed
 	UFUNCTION(Client, Reliable)
 		void ClientFeedMessage(const FString& Message);
+	/** Seconds left of the warmup, the match or the pause after it */
+	float GetPhaseTimeLeft() const { return PhaseTimeLeft; }
+	/** Who took this player out last (empty: nobody else did), and whether it was a headshot */
+	const FString& GetLastKiller() const { return LastKiller; }
+	bool WasLastHeadShot() const { return bLastHeadShot; }
+	/** The view from above: the opening of the match, or between a death and the respawn */
+	UPROPERTY()
+	TObjectPtr<class AMatchIntroCamera> Intro;
+	/** Search and Destroy: out for the round, watching a teammate */
+	UPROPERTY()
+	TObjectPtr<class ASpectateCamera> Spectator;
+	float DazzlePower = 0.f;
+	float DazzleAt = -100.f;
+	float DazzleNow = 0.f;
+	class AShooterCharacter* GetWatched() const;
+	/** A flashbang went off in sight: 0 to 1 */
+	void Dazzle(float Power);
+	float GetDazzle() const { return DazzleNow; }
+	/** The state of the rounds changed (every machine, its own player) */
+	void OnSearchChanged(const struct FSearchRound& Old, const struct FSearchRound& New);
+	/** When the running phase was first seen here, for the banners */
+	double SearchPhaseSince = -100.0;
+	void FeelBlast(const FVector& At);
+	float GetBlastShake() const { return BlastShake; }
+	virtual void PlayerTick(float DeltaTime) override;
+	float BlastShake = 0.f;
+	/** Clients stay on black until the opening has the picture, instead of seeing an empty corner of the map */
+	void FadeFromBlack();
+	/** Before a team match: which side */
+	UFUNCTION(Server, Reliable)
+	void ServerPickSide(ETeam Side);
+	UFUNCTION(Client, Reliable)
+	void ClientWarmUpChanged(float WarmUp);
+	UPROPERTY()
+	TObjectPtr<class UTeamSelectWidget> SideChoice;
+	bool bSideChoiceDone = false;
+	bool bOnBlack = false;
+	FTimerHandle BlackTimer;
+	bool IsTeamMatch() const { return bShowTeamScores; }
 protected:
 
 	UFUNCTION(Client, Reliable)
-	void ClientShowCooldownAnnouncement(const FString& AnnouncementText, const FString& InfoText);
+	void ClientShowResult(uint8 Outcome, const FString& Winner);   // EMatchOutcome
 
 	UPROPERTY(ReplicatedUsing = OnRep_ShowTeamScores)
 	bool bShowTeamScores = false;
@@ -109,8 +149,8 @@ protected:
 	UFUNCTION()
 	void OnRep_ShowTeamScores();
 
-	FString GetInfoText(const TArray<class AShooterPlayerState*>& Players);
-	FString GetTeamsInfoText(class AShooterGameState* ShooterGameState);;
+	/** Server: how the match went for this player, and the line that says who won */
+	uint8 GetResult(const class AShooterGameState* State, bool bTeams, FString& OutWinner) const;
 
 private:
 
@@ -122,12 +162,14 @@ private:
 	UPROPERTY()
 	class UReturnToMainMenu* ReturnToMainMenu;
 
-	// Scoreboard (shown while Tab is held)
-	UPROPERTY(EditAnywhere, Category = "HUD")
-	TSubclassOf<class UScoreboardWidget> ScoreboardClass;
-
+	// Leaderboard: while its key is held, and with the result after the match
 	UPROPERTY()
-	class UScoreboardWidget* ScoreboardWidget;
+	TObjectPtr<class UMatchBoardWidget> Board;
+	class UMatchBoardWidget* GetBoard();
+	float PhaseTimeLeft = 0.f;
+	FString LastKiller;
+	bool bLastHeadShot = false;
+	virtual void AutoManageActiveCameraTarget(AActor* SuggestedTarget) override;
 
 	void ShowScoreboard();
 	void HideScoreboard();
