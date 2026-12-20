@@ -1,0 +1,15 @@
+2 god
+2.1 give BP_AK
+2.3 tap V
+2.8 tap One
+3 tp -5900 -3800 100
+3.2 look 0 170
+3.5 hunt 90 -9500 -3600 100 6 3000
+3.6 swarm 4 1500
+8 rec s_tdm1 480 ui
+17 tp -10500 -4200 100
+17.2 hunt 90 -6500 -3700 100 6 2600
+18 rec s_tdm2 480 ui
+27 tap V
+27.5 rec s_tdm3 360 ui
+35 quit

@@ -1,0 +1,20 @@
+1 god
+1.2 fill 120
+1.4 con FOV 85
+1.6 give BP_AssualtRifle
+1.8 tap V
+2.6 tap One
+3 tp -5900 -3800 100
+3.2 look 0 170
+3.5 hunt 90 -9500 -3600 100 5 2600
+3.6 swarm 5 1300
+4 rec i_frag 900
+5 press G
+5.5 release G
+8 press G
+8.5 release G
+11 press G
+11.5 release G
+14 press G
+14.5 release G
+20 quit

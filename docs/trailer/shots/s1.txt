@@ -1,0 +1,17 @@
+1 god
+1.6 give BP_AssualtRifle
+1.8 tap V
+2.6 tap One
+3 tp -5900 -3800 100
+3.2 look 0 170
+3.5 hunt 90 -9500 -3600 100 6 2600
+3.6 swarm 4 1500
+9 rec s_town1 480 ui
+18 give BP_RocketLuncher
+18.2 tp -5900 -3800 100
+19 rec s_town2 360 ui
+26 tap V
+26.2 give BP_SMG
+26.4 tp -5900 -3800 100
+27.5 rec s_town3 360 ui
+35 quit

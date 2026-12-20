@@ -1,0 +1,15 @@
+2 god
+2.1 give BP_AK
+2.2 fill 60
+2.5 tp -5900 -3800 100
+2.7 look 0 170
+3 hunt 90 -9500 -3600 100 8 3000
+3.1 swarm 4 1800
+3.3 chase me -240 75 65 0 0 60 75
+5 rec e_tps 600
+15.5 chase me 300 130 20 0 0 45 60
+16 rec e_tpsfront 360
+22.5 chase me 60 300 10 0 0 45 60
+22.8 con slomo 0.35
+23 rec e_tpsside 480
+32 quit

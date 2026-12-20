@@ -31,14 +31,27 @@ public:
 	bool IsShowing() const { return bShowing; }
 	/** 0..1: the sights are up and the gun is held normally */
 	float GetSightAlpha() const;
-	/** Radius of the scope's opening on screen, as a share of the screen height */
-	float GetScopeRadius() const;
+	/** 0..1: how far the last shot still throws the gun */
+	float GetKick() const { return FMath::Clamp(Recoil, 0.f, 1.f); }
 	/** A shot was fired: kick the gun back */
 	void AddRecoil(float Strength);
 	/** Where an effect at this point of the real gun has to spawn to line up with the gun on screen */
 	FTransform ToScreenGun(const FTransform& RealGunPoint) const;
 	/** First-person field of view, shrink and near plane */
 	void ModifyView(FMinimalViewInfo& View) const;
+
+	/** Moves arms and gun together away from the eye, cm: every gun, every hold and every reload at once, nothing else changes */
+	UPROPERTY(EditAnywhere, Category = "First Person")
+	float FurtherAway = 11.f;
+	/** The same while aiming. Straight along the line of sight, so the sights stay on the point the shot goes to */
+	UPROPERTY(EditAnywhere, Category = "First Person")
+	float FurtherAwayAiming = 13.f;
+	/** Guns with a real scope, from the hip */
+	UPROPERTY(EditAnywhere, Category = "First Person")
+	float FurtherAwayScoped = 7.f;
+	/** Radius of the picture in a scope, as a share of the screen height */
+	UPROPERTY(EditAnywhere, Category = "First Person")
+	float ScopeSize = 0.42f;
 
 private:
 	struct FCopy
@@ -65,8 +78,13 @@ private:
 	TWeakObjectPtr<class UStaticMeshComponent> Shell;   // shotgun: one at a time
 	FTransform ShellAt = FTransform::Identity;          // world, before Shift
 	bool bShellInHand = false;
+	FTransform RocketHeld = FTransform::Identity;       // gun space: how the hand had it before it went to the tip
 	float ShellIn = 0.f;                                // 1 = in the hand, 0 = in the gun
 	bool IsRocket() const;
+	/** The launcher on end in front of the eyes, the tip of its tube in reach of the left hand (relative to the camera) */
+	FTransform GetRocketWork() const;
+	/** Loading the launcher: how far the left hand has to move (body space) to carry the rocket to the tip and push it in */
+	FVector ReachWithRocket(const TArray<FTransform>& Pose, const struct FReferenceSkeleton& Skeleton, const FVector& Moved);
 	void PoseShell(const TArray<FTransform>& Pose, const struct FReferenceSkeleton& Skeleton);
 	int32 MagBone = INDEX_NONE;
 	float MagInHand = 0.f;
@@ -78,6 +96,7 @@ private:
 	/** The hold of a gun that was never held normally yet, worked out from the previous gun's fingers */
 	void GuessHold(const AWeapon* Weapon);
 	UMeshComponent* MakeCopy(UMeshComponent* Source);
+	float GetFurtherAway() const;
 	/** Gun pose relative to the camera */
 	FTransform ComputeGunView(const AWeapon* Weapon, float DeltaTime);
 	AShooterCharacter* GetCharacter() const;

@@ -36,6 +36,7 @@ private:
 	TWeakObjectPtr<class AShooterCharacter> Dummy;   // dummy x y z [walk]: one bot without a mind
 	float DummyWalk = 0.f;
 	float AimUntil = -1.f;
+	float FaceUntil = -1.f;
 	float Thumb = 0.f;                     // thumb gain: a late and unsteady player follows the dummy with the right stick
 	TArray<FVector2D> Seen;
 	FName LockBone = TEXT("spine_03");
@@ -45,4 +46,39 @@ private:
 	FVector CamOffset = FVector::ZeroVector;
 	FVector CamLook = FVector::ZeroVector;     // cam x y z [lx ly lz]: what it looks at, also from the player
 	TWeakObjectPtr<AActor> Cam;
+
+	// For trailers: pictures of every frame, flying cameras and a player who fights by itself
+	void Film(APlayerController* PC, class AShooterCharacter* Me);
+	float DeltaHunt(APlayerController* PC, AShooterCharacter* Me);
+	FString RecName;
+	int32 RecFrame = 0;
+	int32 RecLeft = 0;
+	bool bRecUI = false;
+	bool bHideTags = false;
+	bool bGod = false;
+	TArray<FVector> FlyAt;
+	TArray<FRotator> FlyLook;
+	FVector2D FlyFov = FVector2D(70.f, 70.f);
+	float FlySecs = 0.f;
+	float FlyAge = 0.f;
+	TWeakObjectPtr<AActor> FlyCam;
+	TWeakObjectPtr<AShooterCharacter> Chased;
+	FVector ChaseOffset = FVector::ZeroVector;
+	FVector ChaseLook = FVector::ZeroVector;
+	float ChaseYaw = 0.f;
+	float HuntLeft = 0.f;
+	float HuntSpeed = 9.f;
+	float HuntReach = 4500.f;
+	FVector HuntGoal = FVector::ZeroVector;
+	TArray<FVector> HuntPath;
+	float HuntPathAge = 9.f;
+	TWeakObjectPtr<AShooterCharacter> Prey;
+	float PreyAge = 0.f;
+	float HuntStuck = 0.f;
+	TWeakObjectPtr<AActor> FillLight;
+	int32 SwarmCount = 0;
+	float SwarmReach = 2200.f;
+	float SwarmAge = 0.f;
+	bool bTrigger = false;
+	FVector2D HuntTurn = FVector2D::ZeroVector;
 };

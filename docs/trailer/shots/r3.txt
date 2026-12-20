@@ -1,0 +1,9 @@
+2.1 give BP_AK
+2.3 tap V
+2.8 tap One
+3 tp -5900 -3800 100
+3.2 look 0 170
+3.5 hunt 90 -9500 -3600 100 7 3000
+3.6 swarm 3 1200
+5 rec r_tdm 1500 ui
+31 quit

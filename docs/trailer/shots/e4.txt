@@ -1,0 +1,23 @@
+1 god
+1.2 fill 100
+1.4 con FOV 85
+1.6 give BP_RocketLuncher
+1.8 tap V
+2 tp -5900 -3800 100
+2.2 look 0 170
+2.5 hunt 90 -9500 -3600 100 8 3000
+2.6 swarm 5 1500
+3.5 rec e_rocket 600
+14 give BP_AssualtRifle
+14.2 tp -5900 -3800 100
+14.5 press RightMouseButton
+15 rec e_arads 540
+24.2 release RightMouseButton
+24.5 tp -10500 -4200 100
+24.6 hunt 60 -6500 -3700 100 8 2600
+25 press G
+25.6 release G
+25.1 rec e_frag 420
+27.5 press G
+28.2 release G
+33 quit

@@ -185,9 +185,10 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 			HUDPackage.bShowCrosshair = EquippedWeapon && !Character->IsSprinting() && !Character->IsElimed() && !Character->IsUsingBomb() && !Character->IsClimbing() && !bOwnSights;
 			HUDPackage.bDotOnly = bAiming;
 			HUDPackage.OpticAlpha = EquippedWeapon && EquippedWeapon->bOpticReticle && Character->FirstPersonRig ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
-			const bool bThrough = Character->IsScoped() && Character->FirstPersonRig && EquippedWeapon->FirstPersonScopeRadius > 0.f;
-			HUDPackage.ScopeAlpha = bThrough ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
-			HUDPackage.ScopeRadius = bThrough ? Character->FirstPersonRig->GetScopeRadius() : 0.f;
+			const bool bHasScope = Character->FirstPersonRig && EquippedWeapon && EquippedWeapon->bThroughScope;
+			HUDPackage.ScopeAlpha = bHasScope && Character->IsScoped() ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
+			HUDPackage.ScopeKick = bHasScope ? Character->FirstPersonRig->GetKick() : 0.f;
+			HUDPackage.ScopeRadius = bHasScope ? Character->FirstPersonRig->ScopeSize : 0.f;
 			HUDPackage.WeaponType = EquippedWeapon ? (uint8)EquippedWeapon->GetWeaponType() : 0;
 			//Calculate Crosshair Spread
 			FVector2D WalkSpeedRange(0.f, FMath::Max(Character->GetCharacterMovement()->GetMaxSpeed(), 1.f)); // predicted sprint/aim speed (T-0012)

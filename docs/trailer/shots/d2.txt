@@ -1,0 +1,16 @@
+1 con set SearchGameMode RoundSeconds 500
+20 god
+20.2 fill 120
+20.4 con FOV 85
+20.6 give BP_SMG
+21 tp -1500 1900 100
+21.2 look 0 180
+21.5 hunt 60 -2250 1800 100 8 2600
+21.6 swarm 4 1700
+22.5 rec d_smg 600
+33 tp 600 1700 100
+33.2 look 0 180
+33.3 tap Two
+33.5 hunt 60 2600 1950 100 8 2600
+34.5 rec d_ar2 600
+45 quit

@@ -1,0 +1,27 @@
+1 con set SearchGameMode RoundSeconds 500
+1.1 con set SearchGameMode BombSeconds 14
+19 god
+19.2 fill 150
+19.4 con FOV 90
+19.5 calm 1
+20 tp 2600 1700 90
+20.5 look -18 80
+20.7 bombme
+21.5 press F
+21.6 rec e_plant 290
+26.6 release F
+26.8 where
+27 tp 1500 700 90
+27.2 fly 60 62 62 1900 900 420 -6 55 1900 900 420 -6 55
+38.6 rec e_boom 420
+60 fly off
+62 tp 600 1700 100
+62.5 calm 0
+62.6 swarm 4 1700
+62.8 hunt 60 2600 1950 100 8 2600
+63 chase me -230 70 70 0 0 60 75
+64 rec e_hero 600
+75 con slomo 0.35
+75 chase me 260 -120 30 0 0 50 60
+75.2 rec e_heroslow 480
+84 quit

@@ -2,6 +2,7 @@
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/CoreDelegates.h"
 #include "RHI.h"
 #include "Features/IModularFeatures.h"
 #if PLATFORM_WINDOWS
@@ -32,8 +33,8 @@ namespace ShooterUpscaling
 		if (IConsoleVariable* V = Find(Name)) V->Set(Value, ECVF_SetByGameSetting);
 	}
 
-	// Frame generation needs the window's swap chain, and the engine lets only one plugin have it: the first that asks.
-	// NVIDIA's asks only on cards that can generate frames, otherwise it is AMD's
+	// Frame generation needs the window's swap chain, and the engine lets only one plugin have it.
+	// NVIDIA's takes it on cards that can generate frames, otherwise it is AMD's (settled in Plugins/FSR, see docs/wave_0.5.0/fsr_window_fix.patch)
 	static bool OwnsSwapChain(const TCHAR* Who)
 	{
 #if PLATFORM_WINDOWS
@@ -159,5 +160,7 @@ void UUpscalingSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	if (!IsRunningDedicatedServer())
 	{
 		ShooterUpscaling::ApplySaved();
+		// NVIDIA's frame generation and Reflex only start after this, so their switches are not there yet: once more when everything is up
+		FCoreDelegates::OnFEngineLoopInitComplete.AddWeakLambda(this, [] { ShooterUpscaling::ApplySaved(); });
 	}
 }

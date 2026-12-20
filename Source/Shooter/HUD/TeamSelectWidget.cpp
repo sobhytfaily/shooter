@@ -85,7 +85,7 @@ void UTeamSelectWidget::Pick(int32 Card)
 	if (bLate && (Me->bPickedSide || !ATeamsGameMode::HasRoom(GetWorld()->GetGameState(), Me, SideOf(Card)))) return;
 	Player->ServerPickSide(SideOf(Card));
 	PickedAt = FPlatformTime::Seconds();
-	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"));
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Team_Pick"), 0.7f);
 }
 
 float UTeamSelectWidget::Fit(const FVector2f& Screen) { return FMath::Min3(1.f, Screen.X / 1480.f, Screen.Y / 1000.f); }

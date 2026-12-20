@@ -1,0 +1,21 @@
+1 god
+1.2 fill 120
+1.4 con FOV 85
+1.6 give BP_RocketLuncher
+2 fly 2.8 60 60 -14200 -9200 2700 -21 45 -12300 -7300 1900 -15 45
+2.1 rec t_aerial 168
+5 fly 2.8 60 55 -2400 5800 1500 -16 -122 -3700 3800 1150 -12 -118
+5.1 rec t_sunset 168
+8 fly off
+8.2 tap V
+8.3 tap One
+8.5 tp -10500 -4200 100
+8.7 look 0 0
+9 hunt 60 -6500 -3700 100 8 2600
+9.1 swarm 4 1800
+9.5 rec t_rocket 600
+20 give BP_shotgun
+20.3 tap One
+20.5 swarm 5 1100
+21 rec t_shotgun 600
+32 quit

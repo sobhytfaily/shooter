@@ -50,6 +50,15 @@ private:
 	/** Moves both hands together by the same amount, so the grip on the gun stays as it is */
 	void PushHands(FPoseContext& Output) const;
 
+	/** Loading the launcher: the left fist goes with the rocket to the tip of the tube */
+	void CarryRocket(FPoseContext& Output) const;
+
+	/** The left fingers lie on the gun instead of hanging open under it */
+	void CloseFingers(FPoseContext& Output) const;
+	FVector4 FingerCurl = FVector4(0., 0., 0., 0.);   // degrees, see AWeapon::LeftFingerCurl
+	FVector LoadingFist = FVector::ZeroVector;
+	float LoadingShare = 0.f;
+
 	/** Longer or shorter steps, so the feet cover the ground at the speed the body really moves */
 	void ScaleStride(FPoseContext& Output) const;
 
@@ -93,6 +102,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Pistol")
 	FVector PistolAimOffset = FVector(17.f, -9.f, 7.f);
 	FVector GetHandsPush() const { return HandsPush; }
+	const FVector4& GetFingerCurl() const { return FingerCurl; }
+	/** Where the left fist goes while loading the launcher, in the mesh's space. Returns how far it follows, 0 to 1 */
+	float GetLoadingFist(FVector& Fist) const { Fist = LoadingFist; return LoadingShare; }
 
 	/** Ground speed the clips are made for, at the rate the blend spaces play them. Faster or slower than that, the stride changes instead of the step rate. */
 	UPROPERTY(EditAnywhere, Category = "Stride")
@@ -158,6 +170,10 @@ private:
 	FVector PistolOffset = FVector::ZeroVector;
 	float PistolAlpha = 0.f;
 	FVector HandsPush = FVector::ZeroVector;
+	FVector LoadingFist = FVector::ZeroVector;
+	float LoadingShare = 0.f;
+	FVector4 FingerCurl = FVector4(0., 0., 0., 0.);
+	float FingerAlpha = 0.f;
 	/** Where the gun points, relative to the view */
 	FVector AimInView = FVector::ForwardVector;
 

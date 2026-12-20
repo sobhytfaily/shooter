@@ -1,0 +1,22 @@
+1 god
+1.2 fill 120
+1.4 con FOV 85
+1.6 give BP_SniperRifle
+1.8 tap V
+2 tp -5900 -3800 100
+2.2 look 0 170
+2.5 hunt 90 -9500 -3600 100 6 4500
+2.6 swarm 4 3000
+2.8 press RightMouseButton
+3.5 rec e_sniper 480
+12 release RightMouseButton
+12.2 give BP_shotgun
+12.4 swarm 5 900
+12.5 tp -8000 -3800 100
+13.5 rec e_shotgun 600
+24 give BP_SMG
+24.1 swarm 5 1300
+24.3 tp -5900 -3800 100
+25 press RightMouseButton
+25.3 rec e_smgads 480
+34 quit

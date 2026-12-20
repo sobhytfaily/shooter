@@ -291,6 +291,7 @@ void AShooterCharacter::BeginPlay()
 	{
 		OnTakeAnyDamage.AddDynamic(this, &AShooterCharacter::RecieveDamage);
 	}
+	StartingAimRotation = FRotator(0.f, GetActorRotation().Yaw, 0.f);
 	ASpawnDrone::Send(this, true);
 	if (ElimBotSoundSpawn)
 	{
@@ -955,6 +956,14 @@ void AShooterCharacter::UpdateSeenAim(float DeltaTime)
 	bSeenAimValid = true;
 }
 
+FRotator AShooterCharacter::GetBaseAimRotation() const
+{
+	// The engine takes the picture's direction. During the respawn dive that is the camera in the sky, and the soldier was twisted round with it
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	if (PC && PC->IsLocalController() && PC->GetViewTarget() != this) return PC->GetControlRotation();
+	return Super::GetBaseAimRotation();
+}
+
 FRotator AShooterCharacter::GetSeenAimRotation() const
 {
 	return bSeenAimValid && !IsLocallyControlled() ? SeenAim : GetBaseAimRotation();
@@ -973,7 +982,13 @@ void AShooterCharacter::CalculateYO_Ptich()
 }
 void AShooterCharacter::AimOffset(float DeltaTime)
 {
-	if (Combat && Combat->EquippedWeapon == nullptr) return;
+	// The turn of the body starts from where the soldier looks now. Left at zero, a new soldier stood twisted towards the north of the map
+	const FRotator Looks(0.f, GetBaseAimRotation().Yaw, 0.f);
+	if (Combat && Combat->EquippedWeapon == nullptr)
+	{
+		if (!bElimed) StartingAimRotation = Looks;
+		return;
+	}
 
 	// In first-person, always rotate with controller (no turn-in-place delay)
 	if (inFirst)
@@ -982,6 +997,7 @@ void AShooterCharacter::AimOffset(float DeltaTime)
 		bRotateRootBone = false;
 		TurningInPlace = ETurningInPlace::ETIP_NotTurning;
 		AO_Yaw = 0.f;
+		StartingAimRotation = Looks;
 		return;
 	}
 
@@ -990,7 +1006,7 @@ void AShooterCharacter::AimOffset(float DeltaTime)
 	if (speed == 0.f && !bIsInAir)
 	{
 		   bRotateRootBone = true;
-		   FRotator CurrentAimRotation = FRotator(0.f, GetBaseAimRotation().Yaw, 0.f);
+		   const FRotator CurrentAimRotation = Looks;
 		   FRotator DeltaAimRotation = UKismetMathLibrary::NormalizedDeltaRotator(CurrentAimRotation, StartingAimRotation);
 		   AO_Yaw = DeltaAimRotation.Yaw;
 		   if (TurningInPlace == ETurningInPlace::ETIP_NotTurning)
@@ -1003,7 +1019,7 @@ void AShooterCharacter::AimOffset(float DeltaTime)
 	if (speed > 0.f || bIsInAir)
 	{
 		bRotateRootBone = false;
-		StartingAimRotation = FRotator(0.f, GetBaseAimRotation().Yaw, 0.f);
+		StartingAimRotation = Looks;
 		AO_Yaw = 0.f;
 		bUseControllerRotationYaw = true;
 		TurningInPlace = ETurningInPlace::ETIP_NotTurning;
@@ -1015,7 +1031,7 @@ void AShooterCharacter::AimOffset(float DeltaTime)
 		if (FMath::Abs(AO_Yaw) < 15.f)
 		{
 			TurningInPlace = ETurningInPlace::ETIP_NotTurning;
-			StartingAimRotation = FRotator(0.f, GetBaseAimRotation().Yaw, 0.f);
+			StartingAimRotation = Looks;
 
 		}
 	}
@@ -1700,30 +1716,68 @@ void AShooterCharacter::PlayFireMontage(bool bAiming)
 			}
 	}
 }
+float AShooterCharacter::GetRocketLoad() const
+{
+	const AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr;
+	const UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (Gun == nullptr || Gun->FirstPersonShell == nullptr || Gun->GetWeaponType() != EWeaponType::EWT_RocketLuncher || Anim == nullptr || ReloadMontage == nullptr || bElimed
+		|| Combat->CombatState != ECombatState::ECS_Reloading || !Anim->Montage_IsPlaying(ReloadMontage)) return -1.f;
+	const int32 Section = ReloadMontage->GetSectionIndex(FName("RocketLuncher"));
+	const float At = Anim->Montage_GetPosition(ReloadMontage);
+	if (Section == INDEX_NONE || ReloadMontage->GetSectionIndexFromPosition(At) != Section) return -1.f;
+	const float Start = ReloadMontage->GetAnimCompositeSection(Section).GetTime();
+	float End = Start + ReloadMontage->GetSectionLength(Section);
+	for (const FAnimNotifyEvent& Event : ReloadMontage->Notifies)
+	{
+		const float T = Event.GetTriggerTime();
+		if (T > Start && T < End && Event.NotifyName.ToString().Contains(TEXT("Finish"))) End = T;
+	}
+	return (At - Start) / FMath::Max(End - Start, 0.1f);
+}
+
+FTransform AShooterCharacter::GetRocketWay(float Load, const FTransform& InHand)
+{
+	// The tube ends 47 cm ahead of the grip and the rocket is 30 cm long
+	const FVector Ahead(0.f, 63.5f, 15.6f), Inside(0.f, 30.f, 15.6f);
+	FTransform Way;
+	// Over the tip, lined up with the tube, and then straight in
+	Way.Blend(InHand, FTransform(FQuat(FVector::ZAxisVector, UE_HALF_PI), Ahead), FMath::SmoothStep(0.28f, 0.52f, Load));
+	const float In = FMath::SmoothStep(0.56f, 0.80f, Load);
+	if (In > 0.f) Way.SetLocation(FMath::Lerp(Ahead, Inside, In));
+	return Way;
+}
+
+FTransform AShooterCharacter::GetRocketInFist(const FVector& Fist)
+{
+	// Held at the thin tail, nose up
+	const FQuat Tilt(FVector::XAxisVector, FMath::DegreesToRadians(25.f));
+	return FTransform(Tilt * FQuat(FVector::ZAxisVector, UE_HALF_PI), Fist + Tilt.RotateVector(FVector(0.f, 8.f, 0.f)));
+}
+
+FVector AShooterCharacter::GetRocketFist(float Load, const FTransform& InHand, float& Share)
+{
+	const FTransform Round = GetRocketWay(Load, InHand);
+	FVector Fist = Round.GetLocation() - Round.GetRotation().RotateVector(FVector(8.f, 0.f, 0.f));
+	// Stays in front of the tube and lets the last of the rocket slide through
+	if (Load > 0.5f) Fist.Y = FMath::Max(Fist.Y, 50.5);
+	Share = FMath::SmoothStep(0.28f, 0.34f, Load) * (1.f - FMath::SmoothStep(0.82f, 0.95f, Load));
+	return Fist;
+}
+
+bool AShooterCharacter::GetLoadingFist(FVector& Fist, float& Share) const
+{
+	const float Load = GetRocketLoad();
+	if (Load < 0.28f) return false;
+	Fist = GetRocketFist(Load, RocketInHand, Share);
+	return Share > 0.f;
+}
+
 void AShooterCharacter::UpdateReloadRound()
 {
 	if (GetNetMode() == NM_DedicatedServer || GetMesh() == nullptr) return;
 	AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr;
-	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
-	float Share = -1.f;   // of the way through the loading clip
-	if (Gun && Gun->FirstPersonShell && Gun->GetWeaponType() == EWeaponType::EWT_RocketLuncher && Anim && ReloadMontage && !bElimed
-		&& Combat->CombatState == ECombatState::ECS_Reloading && Anim->Montage_IsPlaying(ReloadMontage))
-	{
-		const int32 Section = ReloadMontage->GetSectionIndex(FName("RocketLuncher"));
-		const float At = Anim->Montage_GetPosition(ReloadMontage);
-		if (Section != INDEX_NONE && ReloadMontage->GetSectionIndexFromPosition(At) == Section)
-		{
-			const float Start = ReloadMontage->GetAnimCompositeSection(Section).GetTime();
-			float End = Start + ReloadMontage->GetSectionLength(Section);
-			for (const FAnimNotifyEvent& Event : ReloadMontage->Notifies)
-			{
-				const float T = Event.GetTriggerTime();
-				if (T > Start && T < End && Event.NotifyName.ToString().Contains(TEXT("Finish"))) End = T;
-			}
-			Share = (At - Start) / FMath::Max(End - Start, 0.1f);
-		}
-	}
-	const bool bShow = Share > 0.22f && Share < 0.97f;
+	const float Load = GetRocketLoad();
+	const bool bShow = Load > 0.22f && Load < 0.97f;
 	if (ReloadRound == nullptr)
 	{
 		if (!bShow) return;
@@ -1740,14 +1794,14 @@ void AShooterCharacter::UpdateReloadRound()
 	if (!bShow) return;
 	if (ReloadRound->GetStaticMesh() != Gun->FirstPersonShell) ReloadRound->SetStaticMesh(Gun->FirstPersonShell);
 	ReloadRound->SetOwnerNoSee(GetMesh()->bOwnerNoSee || IsInFirstPersonView());
-	// In the fist, nose up the tube, and into the muzzle at the end
+	// In the fist, nose up the tube
 	const FTransform At = Gun->GetWeaponMesh()->GetComponentTransform();
 	const FTransform GunAt(At.GetRotation(), At.GetLocation());
-	const float In = 1.f - FMath::SmoothStep(0.72f, 0.95f, Share);
 	const FVector Palm = (GetMesh()->GetBoneLocation(TEXT("index_02_l")) + GetMesh()->GetBoneLocation(TEXT("thumb_03_l"))) * 0.5f;
-	const FQuat Tilt = FQuat::Slerp(FQuat::Identity, FQuat(FVector::XAxisVector, FMath::DegreesToRadians(25.f)), In);
-	const FVector Held = GunAt.InverseTransformPositionNoScale(Palm) - Tilt.RotateVector(FVector(0.f, 3.f, 0.f));
-	ReloadRound->SetWorldLocationAndRotation(GunAt.TransformPositionNoScale(FMath::Lerp(FVector(0.f, 30.f, 14.f), Held, In)), GunAt.GetRotation() * Tilt * FQuat(FVector::ZAxisVector, UE_HALF_PI));
+	// From here on the hand is led by the rocket
+	if (Load < 0.28f) RocketInHand = GetRocketInFist(GunAt.InverseTransformPositionNoScale(Palm));
+	const FTransform Round = GetRocketWay(Load, RocketInHand) * GunAt;
+	ReloadRound->SetWorldLocationAndRotation(Round.GetLocation(), Round.GetRotation());
 }
 
 void AShooterCharacter::PlayReloadMontage()

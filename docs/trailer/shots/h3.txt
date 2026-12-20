@@ -1,0 +1,21 @@
+2 god
+2.1 give BP_AK
+2.3 tap V
+2.6 fill 60
+2.8 tap One
+3 tp -5900 -3800 100
+3.2 look 0 170
+3.4 con FOV 85
+3.5 hunt 90 -9500 -3600 100 8 3000
+3.6 swarm 5 1500
+4.5 rec h_ak 600
+15 tap V
+15.1 tp -5900 -3800 100
+15.2 chase me 280 90 10 0 0 55 60
+15.3 con slomo 0.4
+15.6 rec h_akfront 600
+26 con slomo 1
+26.1 tp -10500 -4200 100
+26.2 chase me -210 80 60 0 0 60 75
+26.5 rec h_aktps 480
+35 quit

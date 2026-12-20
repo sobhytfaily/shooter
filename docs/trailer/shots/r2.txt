@@ -1,0 +1,7 @@
+1 con set SearchGameMode RoundSeconds 120
+19.5 tp 600 1700 100
+19.7 look 0 0
+20 hunt 90 2600 1950 100 7 2600
+20.1 swarm 3 1300
+21 rec r_sd 1300 ui
+44 quit

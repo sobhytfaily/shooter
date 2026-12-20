@@ -88,6 +88,7 @@ Ladder nav links: both ends must lie on walkable floor, and the navigation must 
 ## Found while testing
 - [x] Only one plugin can own the swap chain (NVIDIA's on cards that can generate frames, else AMD's), so one of the two frame generation switches never worked. The settings now show only the one that can run; the log says which: [Upscaling]. Test AMD's on an NVIDIA card with -slnoswapchainprovider in a Development package
 - [x] Crash in the live 0.4.0 too (first seen 2026-12-18 23:59): Plugins/FSR took NVIDIA's custom present for its own after DLSS frame generation had been on. Plugins/FSR is not in git, so the fix is kept as docs/wave_0.5.0/fsr_present_fix.patch; apply it again after updating the plugin
+- [x] In the live 0.5.0 (found 2026-12-20): which of the two got the window changed from start to start, so NVIDIA's frame generation was missing in about 1 start of 5 on NVIDIA cards. And the saved choice was applied before NVIDIA's part was ready, so it stayed off until a graphics setting was touched. Fixed in Plugins/FSR (docs/wave_0.5.0/fsr_window_fix.patch, apply after fsr_present_fix.patch; also needed in the release copy) and UpscalingSettings.cpp
 - [x] Steps on grass and metal and the slide were silent: their cues pointed at /Game/Sounds, renamed to /Game/Sound. Redirects in Config/DefaultEngine.ini, /Game/Sound/Footsteps in the folders to cook
 - Teams became 5 v 7 when a player joined a match with bots: the team is now given before a bot makes room
 - A fresh joiner was shown as HOST on the leaderboard

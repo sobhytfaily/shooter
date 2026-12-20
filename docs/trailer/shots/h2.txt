@@ -1,0 +1,20 @@
+1 con set SearchGameMode RoundSeconds 500
+18 god
+18.2 tp -2500 -5500 100
+18.4 chase green 340 60 10 0 0 70 55
+19 rec h_squadfront 300
+24.2 chase green -330 -90 30 0 0 60 70
+24.4 rec h_squadback 300
+29.6 chase grey 320 -70 10 0 0 60 55
+30 rec h_grey 360
+37 fly off
+37.2 fill 120
+37.4 con FOV 85
+37.6 tp 600 1700 100
+37.8 look 0 0
+38 hunt 60 2600 1950 100 8 2600
+38.1 swarm 5 1600
+38.5 rec h_arsd 600
+49 tap X
+50 rec h_flash 300
+56 quit

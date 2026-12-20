@@ -1,0 +1,18 @@
+--- a/Plugins/FSR/Source/FFXD3D12Backend/Private/FFXD3D12Backend.cpp
++++ b/Plugins/FSR/Source/FFXD3D12Backend/Private/FFXD3D12Backend.cpp
+@@ -1557,6 +1557,15 @@
+ #if WITH_EDITORONLY_DATA
+ 	bOverrideSwapChain &= !GIsEditor;
+ #endif
++	// Shooter: the engine gives the window to one plugin only, and the order in which plugins load changes from start to start.
++	// NVIDIA's has the first say on its own cards (it only asks where it can generate frames); if it took the window, leave it alone
++	if (bOverrideSwapChain && IsRHIDeviceNVIDIA() && FModuleManager::Get().ModuleExists(TEXT("StreamlineRHI")))
++	{
++		const bool bThere = FModuleManager::Get().IsModuleLoaded(TEXT("StreamlineRHI"));
++		FModuleManager::Get().LoadModule(TEXT("StreamlineRHI"));
++		bOverrideSwapChain = !IModularFeatures::Get().IsModularFeatureAvailable("DXGISwapchainProvider");
++		UE_LOG(LogFFXD3D12, Log, TEXT("The window goes to %s (NVIDIA's plugin %s)"), bOverrideSwapChain ? TEXT("FSR") : TEXT("NVIDIA"), bThere ? TEXT("was there already") : TEXT("loaded now"));
++	}
+ 	if (bOverrideSwapChain)
+ 	{
+ 		IFFXFrameInterpolation* FFXFrameInterpolation = FFXFrameInterpolationModule->GetImpl();

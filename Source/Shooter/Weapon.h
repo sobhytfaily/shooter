@@ -73,6 +73,10 @@ public:
 	// Left wrist angle relative to the gun, so the palm stays wrapped whatever the body animation does
 	UPROPERTY(EditAnywhere, Category = "Grip")
 		FRotator LeftHandRotation = FRotator(-25.f, 132.f, 128.f);
+	// Closes the left fingers round the gun (third person): extra bend in degrees at the knuckle (X), the middle joint (Y) and
+	// the last one (Z); W comes on top at the knuckle of the index finger. The thumb stays as it is
+	UPROPERTY(EditAnywhere, Category = "Grip")
+		FVector4 LeftFingerCurl = FVector4(0.f, 0.f, 0.f, 0.f);
 
 	// First-person view, camera axes (X forward, Y right, Z up), cm. Where the grip sits when firing from the hip
 	UPROPERTY(EditAnywhere, Category = "First Person")
@@ -109,12 +113,9 @@ public:
 		float HudMagStraight = 0.38f;
 	UPROPERTY(EditAnywhere, Category = "HUD")
 		FVector2D HudMagSize = FVector2D(36., 90.);
-	// Radius of the scope's eyepiece opening, cm, at FirstPersonSight. Above 0 the gun is aimed through its own scope
+	// Aimed through a scope: the gun goes out of sight and the HUD draws the picture in the scope
 	UPROPERTY(EditAnywhere, Category = "First Person")
-		float FirstPersonScopeRadius = 0.f;
-	// What is left of the gun when the eye is at the scope: the eyepiece, without lens and tube in front of the view
-	UPROPERTY(EditAnywhere, Category = "First Person")
-		TObjectPtr<class USkeletalMesh> FirstPersonScopeMesh;
+		bool bThroughScope = false;
 	// Field of view the gun itself is drawn with while aiming
 	UPROPERTY(EditAnywhere, Category = "First Person")
 		float FirstPersonAimFov = 55.f;
@@ -125,6 +126,9 @@ public:
 	// Extra bend per joint of the left fingers, degrees
 	UPROPERTY(EditAnywhere, Category = "First Person")
 		float FirstPersonFingerCurl = 24.f;
+	// And on top of that, joint by joint: knuckle (X), middle joint (Y), last one (Z), and W once more at the knuckle of the index finger
+	UPROPERTY(EditAnywhere, Category = "First Person")
+		FVector4 FirstPersonFingerFit = FVector4(0.f, 0.f, 0.f, 0.f);
 	// Where the left thumb points, in gun space (X left, Y barrel, Z up)
 	UPROPERTY(EditAnywhere, Category = "First Person")
 		FVector FirstPersonThumbDirection = FVector(0.15f, 1.f, -0.25f);

@@ -48,6 +48,8 @@ void FShooterAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float D
 	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
 	const UShooterAnimInstance* Shooter = Cast<UShooterAnimInstance>(InAnimInstance);
 	HandsPush = Shooter ? Shooter->GetHandsPush() : FVector::ZeroVector;
+	LoadingShare = Shooter ? Shooter->GetLoadingFist(LoadingFist) : 0.f;
+	FingerCurl = Shooter ? Shooter->GetFingerCurl() : FVector4(0., 0., 0., 0.);
 	StrideScale = Shooter ? Shooter->GetStrideScale() : 1.f;
 	StrideDirection = Shooter ? Shooter->GetStrideDirection() : FVector::ForwardVector;
 	LeanAngle = 0.f;
@@ -101,6 +103,67 @@ void FShooterAnimInstanceProxy::PushHands(FPoseContext& Output) const
 	Moved.Sort(FCompareBoneTransformIndex());
 	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
 	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
+}
+
+void FShooterAnimInstanceProxy::CarryRocket(FPoseContext& Output) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	static const FName Names[] = { TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), TEXT("index_02_l"), TEXT("thumb_03_l") };
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	TArray<FCompactPoseBoneIndex, TInlineAllocator<5>> Index;
+	FTransform Arm[5];
+	for (int32 i = 0; i < 5; ++i)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Names[i]);
+		if (PoseIndex == INDEX_NONE) return;
+		Index.Add(Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex)));
+		if (!Index[i].IsValid()) return;   // dropped at this level of detail
+		Arm[i] = Pose.GetComponentSpaceTransform(Index[i]);
+	}
+	const FQuat HandRotation = Arm[2].GetRotation();
+	const FVector Shoulder = Arm[0].GetLocation();
+	FVector Target = Arm[2].GetLocation() + (LoadingFist - (Arm[3].GetLocation() + Arm[4].GetLocation()) * 0.5) * LoadingShare;
+	const double Reach = 0.97 * (FVector::Dist(Shoulder, Arm[1].GetLocation()) + FVector::Dist(Arm[1].GetLocation(), Arm[2].GetLocation()));
+	Target = Shoulder + (Target - Shoulder).GetClampedToMaxSize(Reach);
+	AnimationCore::SolveTwoBoneIK(Arm[0], Arm[1], Arm[2], (Shoulder + Target) * 0.5 + FVector(20., 0., -60.), Target, false, 1., 1.);
+	Arm[2].SetRotation(HandRotation);
+	TArray<FBoneTransform> Moved;
+	for (int32 i = 0; i < 3; ++i) Moved.Emplace(Index[i], Arm[i]);
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
+}
+
+void FShooterAnimInstanceProxy::CloseFingers(FPoseContext& Output) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	static const FName Names[4][3] = {
+		{ TEXT("index_01_l"), TEXT("index_02_l"), TEXT("index_03_l") }, { TEXT("middle_01_l"), TEXT("middle_02_l"), TEXT("middle_03_l") },
+		{ TEXT("ring_01_l"), TEXT("ring_02_l"), TEXT("ring_03_l") }, { TEXT("pinky_01_l"), TEXT("pinky_02_l"), TEXT("pinky_03_l") } };
+	for (int32 Finger = 0; Finger < 4; ++Finger)
+	{
+		FCompactPoseBoneIndex Index[3] = { FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE) };
+		bool bAll = true;
+		for (int32 i = 0; i < 3 && bAll; ++i)
+		{
+			const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Names[Finger][i]);
+			if (PoseIndex != INDEX_NONE) Index[i] = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+			bAll = Index[i].IsValid();
+		}
+		if (!bAll) continue;   // dropped at this level of detail
+		// Everything in the space of the hand. The way the finger already bends is the way it closes
+		const FTransform A = Output.Pose[Index[0]], B = Output.Pose[Index[1]] * A, C = Output.Pose[Index[2]] * B;
+		const FVector Axis = FVector::CrossProduct((B.GetLocation() - A.GetLocation()).GetSafeNormal(), (C.GetLocation() - B.GetLocation()).GetSafeNormal()).GetSafeNormal(0.0025);
+		if (Axis.IsZero()) continue;
+		const double Bend[3] = { FingerCurl.X + (Finger == 0 ? FingerCurl.W : 0.), FingerCurl.Y, FingerCurl.Z };
+		const FQuat Now[3] = { A.GetRotation(), B.GetRotation(), C.GetRotation() };
+		for (int32 i = 0; i < 3; ++i)
+		{
+			const FQuat Turn(Now[i].UnrotateVector(Axis), FMath::DegreesToRadians(Bend[i]));
+			Output.Pose[Index[i]].SetRotation((Output.Pose[Index[i]].GetRotation() * Turn).GetNormalized());
+		}
+	}
 }
 
 void FShooterAnimInstanceProxy::ScaleStride(FPoseContext& Output) const
@@ -184,6 +247,8 @@ bool FShooterAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNod
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	if (!FMath::IsNearlyEqual(StrideScale, 1.f, 0.01f)) ScaleStride(Output);
 	if (!HandsPush.IsNearlyZero(0.05)) PushHands(Output);
+	if (LoadingShare > 0.f) CarryRocket(Output);
+	if (!FingerCurl.IsNearlyZero3(0.1)) CloseFingers(Output);
 	if (FMath::Abs(LeanAngle) > 0.002f) LeanSideways(Output, LeanAxis, LeanAngle);
 	if (Work.Alpha > 0.f) WorkOnBomb(Output);
 	if (Rungs.Alpha > 0.f && Rungs.Clip) Climb(Output);
@@ -434,6 +499,19 @@ void UShooterAnimInstance::UpdateHandsPush(float DeltaTime)
 	PistolOffset = FMath::VInterpTo(PistolOffset, bAiming ? PistolAimOffset : PistolHoldOffset, DeltaTime, 12.f);
 	const FVector World = ShooterCharacter->GetSeenAimRotation().RotateVector(PistolOffset * PistolAlpha * ShooterCharacter->GetLyraGripAlpha());
 	HandsPush = GetSkelMeshComponent() ? GetSkelMeshComponent()->GetComponentTransform().InverseTransformVectorNoScale(World) : FVector::ZeroVector;
+	// The hand is on the gun exactly when the pose puts it there
+	const bool bOnGun = !bOwnFirstPerson && !bElimed && bUseFabrick && EquippedWeapon;
+	FingerAlpha = bOwnFirstPerson ? 0.f : FMath::FInterpTo(FingerAlpha, bOnGun ? 1.f : 0.f, DeltaTime, 12.f);
+	FingerCurl = EquippedWeapon ? EquippedWeapon->LeftFingerCurl * FingerAlpha : FVector4(0., 0., 0., 0.);
+	LoadingShare = 0.f;
+	FVector Fist;
+	float Share;
+	if (!bOwnFirstPerson && !bElimed && EquippedWeapon && EquippedWeapon->GetWeaponMesh() && GetSkelMeshComponent() && ShooterCharacter->GetLoadingFist(Fist, Share))
+	{
+		const FTransform& Gun = EquippedWeapon->GetWeaponMesh()->GetComponentTransform();
+		LoadingFist = GetSkelMeshComponent()->GetComponentTransform().InverseTransformPosition(FTransform(Gun.GetRotation(), Gun.GetLocation()).TransformPositionNoScale(Fist));
+		LoadingShare = Share;
+	}
 }
 
 void UShooterAnimInstance::NativeInitializeAnimation()

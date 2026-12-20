@@ -1,0 +1,9 @@
+1.6 give BP_AssualtRifle
+1.8 tap V
+2.6 tap One
+3 tp -8200 -3800 100
+3.2 look 0 10
+3.5 hunt 90 -5500 -3800 100 8 2600
+3.6 swarm 2 1000
+4 rec q_ffa 1000 ui
+22 quit

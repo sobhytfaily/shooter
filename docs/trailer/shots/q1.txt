@@ -1,0 +1,11 @@
+1 god
+1.6 give BP_SniperRifle
+1.8 tap V
+2.6 tap One
+3 tp -5900 -3800 100
+3.2 look 0 170
+3.4 press RightMouseButton
+3.5 hunt 90 -5900 -3800 100 5 6000
+3.6 swarm 3 3600
+5 rec q_snipe 1300 ui
+28 quit

@@ -1,0 +1,18 @@
+1 god
+1.2 fill 120
+1.4 con FOV 85
+1.6 give BP_SniperRifle
+1.8 tap V
+2.6 tap One
+3 tp -5900 -3800 100
+3.2 look 0 170
+3.5 hunt 90 -9500 -3600 100 5 4500
+3.6 swarm 4 3200
+4 press RightMouseButton
+5 rec h_sniper 600
+15.5 release RightMouseButton
+15.6 give BP_RocketLuncher
+15.8 swarm 5 1800
+16 tp -5900 -3800 100
+17 rec h_rocket 720
+30 quit

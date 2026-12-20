@@ -321,6 +321,20 @@ protected:
 	void SetFirstPersonBodyVisibility(bool bFirstPerson);
 	/** The rocket in the left hand while the launcher is loaded, as everybody else sees it */
 	void UpdateReloadRound();
+public:
+	/** How far the launcher is loaded, 0..1; below 0 when it is not being loaded */
+	float GetRocketLoad() const;
+	/** Where the rocket is on its way in, in the gun's axes (X left, Y barrel, Z up): from the hand to the tip of the tube, then down the tube */
+	static FTransform GetRocketWay(float Load, const FTransform& InHand);
+	/** The rocket as the hand brings it from the pouch, from where the fist is (gun's axes) */
+	static FTransform GetRocketInFist(const FVector& Fist);
+	/** And where the fist goes with it (gun's axes); Share: how much of that the hand follows */
+	static FVector GetRocketFist(float Load, const FTransform& InHand, float& Share);
+	/** Seen from outside: where the left fist goes while loading the launcher (gun's axes). False when the clip moves it alone */
+	bool GetLoadingFist(FVector& Fist, float& Share) const;
+	/** Where the player looks, also while the picture comes from another camera (respawn dive) */
+	virtual FRotator GetBaseAimRotation() const override;
+private:
 
 	/** Leaning round a corner: -1 left, 0, 1 right. Held by the player */
 	UPROPERTY(Replicated)
@@ -360,6 +374,7 @@ protected:
 	bool bScopePulledIn = false;
 	UPROPERTY(Transient)
 	TObjectPtr<class UStaticMeshComponent> ReloadRound;
+	FTransform RocketInHand = FTransform::Identity;
 
 	void SimProxiesTurn(float DeltaTime);
 	void UpdateSeenAim(float DeltaTime);

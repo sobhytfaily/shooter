@@ -1,0 +1,26 @@
+1 con set SearchGameMode RoundSeconds 500
+2.5 rec s_pick 2 ui
+19 god
+20 tp 600 1700 100
+20.2 look 0 0
+20.5 hunt 90 2600 1950 100 6 2600
+20.6 swarm 4 1500
+22 rec s_sd1 600 ui
+33 tp -1500 1900 100
+33.2 hunt 60 -2250 1800 100 6 2600
+34 rec s_sd2 480 ui
+43 calm 1
+43.2 hunt 0 0 0 0
+43.5 tp 2600 1700 90
+43.7 look -18 80
+43.9 bombme
+44.6 press F
+46 rec s_plant 60 ui
+48 rec s_plant2 30 ui
+49.6 release F
+50 look 0 60
+50.5 rec s_planted 30 ui
+51.5 press Tab
+52.5 rec s_board 3 ui
+53 release Tab
+54 quit

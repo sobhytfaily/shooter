@@ -32,6 +32,7 @@ public:
 	 float OpticAlpha = 0.f;   // glowing reticle inside a first-person optic
 	 float ScopeAlpha = 0.f;   // looking through the sniper's scope
 	 float ScopeRadius = 0.f;  // its opening, as a share of the screen height
+	 float ScopeKick = 0.f;    // 0..1 right after a shot: the picture closes in a little
 	 FVector BlockedLocation = FVector::ZeroVector;
 };
 /**

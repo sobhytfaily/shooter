@@ -1,0 +1,16 @@
+2 god
+2.2 fill 120
+2.4 chase green -280 60 50 0 0 55 80
+6 rec m_green 360
+12.5 chase grey 330 -110 40 0 0 45 75
+13.5 rec m_grey 360
+20 fly off
+20.2 tap V
+20.4 con FOV 85
+20.5 give BP_AK
+21 tap One
+21.2 tp -10500 -4200 100
+21.5 hunt 60 -6500 -3700 100 8 2600
+21.6 swarm 4 1800
+22 rec m_ak 600
+33 quit

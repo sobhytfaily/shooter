@@ -78,6 +78,7 @@ private:
 	// Animation state, updated while painting
 	mutable int32 LastMag = -1;
 	mutable float CrosshairAlpha = 0.f;   // fades in and out instead of popping
+	mutable float ScopeShown = 0.f;
 	mutable float CrosshairOpen = 1.f;    // 1 = full shape, 0 = dot only
 	mutable double CrosshairTime = 0.0;
 	mutable float CrosshairBusy = 0.f;    // 1 while reloading / throwing / swapping

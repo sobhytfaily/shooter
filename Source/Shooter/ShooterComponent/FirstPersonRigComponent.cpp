@@ -57,13 +57,10 @@ float UFirstPersonRigComponent::GetSightAlpha() const
 	return bShowing ? FMath::SmoothStep(0.85f, 0.99f, AimAlpha) * FMath::SmoothStep(0.8f, 1.f, HoldAlpha) * (1.f - FMath::SmoothStep(0.f, 0.2f, SwapLower)) : 0.f;
 }
 
-float UFirstPersonRigComponent::GetScopeRadius() const
+float UFirstPersonRigComponent::GetFurtherAway() const
 {
-	const AWeapon* Weapon = GunFor.Get();
-	if (!bShowing || Weapon == nullptr || Weapon->FirstPersonScopeRadius <= 0.f) return 0.f;
-	// The field of view is horizontal on a 16:9 picture; wider screens keep the height
-	const float HalfHeight = FMath::Tan(FMath::DegreesToRadians(Weapon->FirstPersonAimFov * 0.5f)) * 9.f / 16.f;
-	return Weapon->FirstPersonScopeRadius / FMath::Max(Weapon->FirstPersonAimDistance, 1.f) / HalfHeight * 0.5f;
+	const bool bScope = GunFor.IsValid() && GunFor->bThroughScope;
+	return FMath::Lerp(bScope ? FurtherAwayScoped : FurtherAway, bScope ? 0.f : FurtherAwayAiming, FMath::SmoothStep(0.f, 1.f, AimAlpha));
 }
 
 UMeshComponent* UFirstPersonRigComponent::MakeCopy(UMeshComponent* Source)
@@ -144,9 +141,11 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 			if (A == INDEX_NONE || B == INDEX_NONE || C == INDEX_NONE) continue;
 			const FVector Axis = FVector::CrossProduct((Pose[B].GetLocation() - Pose[A].GetLocation()).GetSafeNormal(), (Pose[C].GetLocation() - Pose[B].GetLocation()).GetSafeNormal());
 			if (Axis.Size() < 0.05) continue;
-			const FQuat Curl(Axis.GetSafeNormal(), FMath::DegreesToRadians(GunFor->FirstPersonFingerCurl * GripAlpha));
+			const FVector4& Fit = GunFor->FirstPersonFingerFit;
 			for (const int32 Joint : { A, B, C })
 			{
+				const double More = Joint == A ? Fit.X + (&Finger == &Fingers[0] ? Fit.W : 0.) : Joint == B ? Fit.Y : Fit.Z;
+				const FQuat Curl(Axis.GetSafeNormal(), FMath::DegreesToRadians((GunFor->FirstPersonFingerCurl + More) * GripAlpha));
 				const FVector Pivot = Pose[Joint].GetLocation();
 				const FTransform Bend(Curl, Pivot - Curl.RotateVector(Pivot));
 				for (int32 Bone = Joint; Bone < Pose.Num(); ++Bone)
@@ -226,7 +225,8 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 		FVector Wrist = OldWrist;
 		// The skeleton's own lengths: the hand was already moved onto the gun, so measuring here gave a different arm, and elbow, every time
 		const double UpperLen = Skeleton.GetRefBonePose()[Lower].GetLocation().Size(), LowerLen = Skeleton.GetRefBonePose()[Hand].GetLocation().Size();
-		FVector Shoulder = ToBody(Side == 0 ? LeftShoulder : FVector(-2.f, 19.f, -32.f));
+		// The shoulders stay with the body, or the ends of the sleeves would come into view
+		FVector Shoulder = ToBody((Side == 0 ? LeftShoulder : FVector(-2.f, 19.f, -32.f)) - FVector(GetFurtherAway(), 0.f, 0.f));
 		const FVector Pole = ToBody(Side == 0 ? LeftPole : FVector(-10.f, 60.f, -110.f));
 
 		// During a reload the free hand works at arm's length and below the eyes: closer, the arm filled the screen
@@ -236,6 +236,7 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 			const FVector Limited(FMath::Max(At.X, 31.), At.Y, FMath::Min(At.Z, -9.));
 			FVector Step = (ToBody(Limited) - ToBody(At)) * (1.f - GripAlpha);
 			Step += ReachForMag(Pose, Skeleton, Step) * (1.f - GripAlpha);
+			if (Character->GetRocketLoad() >= 0.f) Step = ReachWithRocket(Pose, Skeleton, Step) * (1.f - GripAlpha);
 			Wrist += Step;
 			for (int32 Bone = Hand; Bone < Pose.Num(); ++Bone)
 			{
@@ -438,6 +439,29 @@ bool UFirstPersonRigComponent::IsRocket() const
 	return GunFor.IsValid() && GunFor->GetWeaponType() == EWeaponType::EWT_RocketLuncher;
 }
 
+FTransform UFirstPersonRigComponent::GetRocketWork() const
+{
+	const FQuat Turn = FRotationMatrix::MakeFromYZ(FVector(0.25f, -0.55f, 0.72f).GetSafeNormal(), FVector(-1.f, 0.f, 0.3f)).ToQuat();
+	return FTransform(Turn, FVector(41.f, 3.f, -7.5f) - Turn.RotateVector(FVector(0.f, 47.f, 15.6f)));
+}
+
+FVector UFirstPersonRigComponent::ReachWithRocket(const TArray<FTransform>& Pose, const FReferenceSkeleton& Skeleton, const FVector& Moved)
+{
+	const USkeletalMeshComponent* Body = Cast<USkeletalMeshComponent>(Arms.Source.Get());
+	const int32 Finger = Skeleton.FindBoneIndex(TEXT("index_02_l")), Thumb = Skeleton.FindBoneIndex(TEXT("thumb_03_l"));
+	if (Body == nullptr || Finger == INDEX_NONE || Thumb == INDEX_NONE) return Moved;
+	const FTransform Gun = FirstPersonRig::Rigid(GunFor->GetWeaponMesh()->GetComponentTransform());
+	const FTransform& BodyWorld = Body->GetComponentTransform();
+	const float Load = GetCharacter()->GetRocketLoad();
+	const FVector Fist = Gun.InverseTransformPositionNoScale(BodyWorld.TransformPosition((Pose[Finger].GetLocation() + Pose[Thumb].GetLocation()) * 0.5));
+	const FVector Step = Gun.InverseTransformVectorNoScale(BodyWorld.TransformVector(Moved));
+	// Comes up from the pouch with it, below the picture
+	if (Load < 0.28f) RocketHeld = AShooterCharacter::GetRocketInFist(Fist + Step);
+	float Hold = 0.f;
+	const FVector Wanted = AShooterCharacter::GetRocketFist(Load, RocketHeld, Hold);
+	return BodyWorld.InverseTransformVector(Gun.TransformVectorNoScale(FMath::Lerp(Step, Wanted - Fist, (double)Hold)));
+}
+
 void UFirstPersonRigComponent::PoseShell(const TArray<FTransform>& Pose, const FReferenceSkeleton& Skeleton)
 {
 	if (!Shell.IsValid() || !GunFor.IsValid()) return;
@@ -452,21 +476,19 @@ void UFirstPersonRigComponent::PoseShell(const TArray<FTransform>& Pose, const F
 	const FTransform Gun = FirstPersonRig::Rigid(GunFor->GetWeaponMesh()->GetComponentTransform());
 	const FTransform& BodyWorld = Body->GetComponentTransform();
 	const FVector Hand = Gun.InverseTransformPositionNoScale(BodyWorld.TransformPosition(Pose[Knuckle].GetLocation()));
-	const bool bRocket = IsRocket();
-	// A new one from the pouch, gone into the gun when the hand pushes up against it
-	if (bRocket ? Hand.Z < -10.f : Hand.X > 30.f) bShellInHand = true;
-	else if (bRocket ? Hand.Z > -9.f : Hand.X < 5.f && Hand.Z > -4.f) bShellInHand = false;
-	ShellIn = bShellInHand ? 1.f : FMath::FInterpConstantTo(ShellIn, 0.f, GetWorld()->GetDeltaSeconds(), bRocket ? 4.f : 8.f);
-	const FVector Tip = Gun.InverseTransformPositionNoScale(BodyWorld.TransformPosition(Pose[Finger].GetLocation())), ThumbTip = Gun.InverseTransformPositionNoScale(BodyWorld.TransformPosition(Pose[Thumb].GetLocation()));
-	const double In = FMath::SmoothStep(0.f, 1.f, ShellIn);
-	if (bRocket)
+	if (IsRocket())
 	{
-		// Held round the thick part of the warhead, nose up, and straightens out as it slides into the tube
-		const FQuat Tilt = FQuat::Slerp(FQuat::Identity, FQuat(FVector::XAxisVector, FMath::DegreesToRadians(25.f)), In);
-		const FVector Held = (Tip + ThumbTip) * 0.5 - Tilt.RotateVector(FVector(0.f, 3.f, 0.f));
-		ShellAt = FTransform(Gun.GetRotation() * Tilt * FQuat(FVector::ZAxisVector, UE_HALF_PI), Gun.TransformPositionNoScale(FMath::Lerp(FVector(0.f, 30.f, 14.f), Held, In)));
+		const float Load = GetCharacter()->GetRocketLoad();
+		ShellIn = Load > 0.16f && Load < 0.97f ? 1.f : 0.f;
+		if (Load >= 0.f) ShellAt = AShooterCharacter::GetRocketWay(Load, RocketHeld) * Gun;
 		return;
 	}
+	// A new one from the pouch, gone into the gun when the hand pushes up against it
+	if (Hand.X > 30.f) bShellInHand = true;
+	else if (Hand.X < 5.f && Hand.Z > -4.f) bShellInHand = false;
+	ShellIn = bShellInHand ? 1.f : FMath::FInterpConstantTo(ShellIn, 0.f, GetWorld()->GetDeltaSeconds(), 8.f);
+	const FVector Tip = Gun.InverseTransformPositionNoScale(BodyWorld.TransformPosition(Pose[Finger].GetLocation())), ThumbTip = Gun.InverseTransformPositionNoScale(BodyWorld.TransformPosition(Pose[Thumb].GetLocation()));
+	const double In = FMath::SmoothStep(0.f, 1.f, ShellIn);
 	ShellAt = FTransform(Gun.GetRotation() * FQuat(FVector::XAxisVector, UE_HALF_PI), Gun.TransformPositionNoScale(FMath::Lerp(FVector(0.f, 24.f, 5.f), FMath::Lerp(Tip, ThumbTip, 0.3), In)), FVector(1.25));
 }
 
@@ -772,10 +794,12 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	}
 	const bool bDown = bGoingAway;
 	SwapLower = FMath::FInterpConstantTo(SwapLower, bDown ? 1.f : 0.f, DeltaTime, bDown ? 3.2f : 3.0f);
-	SetStrapSwing(Weapon, bSwapping || SwapLower > 0.f ? 0.f : 1.f);
+	// Hands at work jerk the gun about: the sling flew up in front of the eyes
+	SetStrapSwing(Weapon, bSwapping || SwapLower > 0.f || Character->IsPlayingHandsAction() ? 0.f : 1.f);
 
 	const FMinimalViewInfo& POV = PC->PlayerCameraManager->GetCameraCacheView();
-	const FTransform Camera(POV.Rotation, POV.Location);
+	// All of it is placed for an eye a little further ahead
+	const FTransform Camera(POV.Rotation, POV.Location + POV.Rotation.Vector() * GetFurtherAway());
 	const FTransform RealGun = Rigid(Weapon->GetWeaponMesh()->GetComponentTransform());
 	const FTransform Chest = Rigid(Body->GetSocketTransform(TEXT("spine_03")));
 
@@ -796,6 +820,8 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 			Work.SetRotation(FRotator(16.f, 8.f, 34.f).Quaternion() * Hold.GetRotation());
 			const FTransform Raw = Action;
 			Action.Blend(Raw, Work, 0.85f);
+			const float Load = Character->GetRocketLoad();
+			if (Load >= 0.f) Action.Blend(Hold, GetRocketWork(), FMath::SmoothStep(0.f, 0.24f, Load) * (1.f - FMath::SmoothStep(0.84f, 1.f, Load)));
 		}
 		else
 		{
@@ -826,28 +852,19 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 		if (Copy->bOwnerNoSee) Copy->SetOwnerNoSee(false);
 		if (bVisible) Copy->SetWorldTransform(Move(Source->GetComponentTransform(), Shift));
 	};
-	// Eye at the scope: only the eyepiece stays, so neither tube nor hands close off the picture
-	const bool bAtScope = Weapon->FirstPersonScopeMesh && AimAlpha > 0.8f && HoldAlpha > 0.5f;
+	// Eye at the scope: the HUD draws what is seen in it, gun and hands are out of the way (gone while its picture is still dark)
+	const bool bAtScope = Weapon->bThroughScope && GetSightAlpha() > 0.3f;
 	Place(Arms, !bAtScope);
 	PoseArms(Camera);
 	if (UMeshComponent* Copy = Arms.Copy.Get())
 	{
 		if (Copy->GetMaterial(0) != Body->GetMaterial(0)) Copy->SetMaterial(0, Body->GetMaterial(0)); // team colours
 	}
-	if (Weapon->FirstPersonScopeMesh)
-	{
-		for (const FCopy& Part : GunParts)
-		{
-			USkinnedMeshComponent* Copy = Part.Source.Get() == Weapon->GetWeaponMesh() ? Cast<USkinnedMeshComponent>(Part.Copy.Get()) : nullptr;
-			USkinnedAsset* Wanted = bAtScope ? static_cast<USkinnedAsset*>(Weapon->FirstPersonScopeMesh) : Weapon->GetWeaponMesh()->GetSkinnedAsset();
-			if (Copy && Copy->GetSkinnedAsset() != Wanted) Copy->SetSkinnedAssetAndUpdate(Wanted, false);
-		}
-	}
 	Place(Grenade, Grenade.Source.IsValid() && Grenade.Source->IsVisible());
 	const bool bMagOut = MagGun.IsValid() && MagInHand > 0.f;
 	for (const FCopy& Part : GunParts)
 	{
-		Place(Part, Part.Source.IsValid() && Part.Source->IsVisible() && !Part.Source->bHiddenInGame && !(bMagOut && Part.Source.Get() == Weapon->GetWeaponMesh()));
+		Place(Part, !bAtScope && Part.Source.IsValid() && Part.Source->IsVisible() && !Part.Source->bHiddenInGame && !(bMagOut && Part.Source.Get() == Weapon->GetWeaponMesh()));
 	}
 	if (MagGun.IsValid()) Place(FCopy{ Weapon->GetWeaponMesh(), MagGun.Get() }, bMagOut);
 	if (UStaticMeshComponent* Round = Shell.Get())

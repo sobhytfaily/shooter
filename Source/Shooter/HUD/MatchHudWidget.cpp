@@ -2,6 +2,7 @@
 #include "Shooter/ShooterHud.h"
 #include "Camera/PlayerCameraManager.h"
 
+#include "HudPaint.h"
 #include "ShooterUITheme.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Fonts/FontMeasure.h"
@@ -148,41 +149,75 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			Box(AllottedGeometry, LBack, C - FVector2f(Dot + 1.f), FVector2f(Dot * 2.f + 2.f), Glow * FLinearColor(1.f, 1.f, 1.f, 0.35f), &Disc);   // just enough to soften its edge
 			Box(AllottedGeometry, LFill, C - FVector2f(Dot), FVector2f(Dot * 2.f), Glow, &Disc);
 		}
-		if (Cross.ScopeAlpha > 0.f && Cross.ScopeRadius > 0.f)
+		// Sniper scope: lens, edge and cross are one picture round the point the shot goes to, so they cannot come apart.
+		// In: the eye dips into the dark tube and the picture opens. Out: it fades
+		const bool bInto = Cross.ScopeAlpha >= ScopeShown;
+		ScopeShown = bInto ? Cross.ScopeAlpha : FMath::FInterpConstantTo(ScopeShown, Cross.ScopeAlpha, Dt, 9.f);
+		if (ScopeShown > 0.f && Cross.ScopeRadius > 0.f)
 		{
-			// Inside the real eyepiece: the eye's shadow along its edge and the etched cross
 			const FVector2f C = S * 0.5f;
-			const float R = Cross.ScopeRadius * S.Y, A = Cross.ScopeAlpha;
-			auto Circle = [&](float Radius, float Width, const FLinearColor& Color, int32 Layer)
+			const float Full = Cross.ScopeRadius * S.Y;
+			const float R = Full * (bInto ? FMath::Lerp(0.8f, 1.f, FMath::SmoothStep(0.3f, 1.f, ScopeShown)) : 1.f) * (1.f - 0.05f * Cross.ScopeKick);
+			const float Dark = bInto ? FMath::SmoothStep(0.f, 0.3f, ScopeShown) : 0.8f * ScopeShown;
+			const float Inside = bInto ? Dark * (1.f - FMath::SmoothStep(0.35f, 0.9f, ScopeShown)) : 0.f;
+
+			// Rings from the middle outwards: how far, how light, how dense. The colours in between are blended by the graphics card
+			struct FRing { float At; float Grey; float Alpha; };
+			const FRing Rings[] = { { 0.f, 0.f, 0.f }, { 0.78f * R, 0.f, 0.f }, { 0.88f * R, 0.f, 0.07f }, { 0.94f * R, 0.f, 0.24f }, { 0.975f * R, 0.f, 0.58f }, { R, 0.f, 1.f },
+				{ R * 1.008f, 0.022f, 1.f }, { R * 1.03f, 0.006f, 1.f }, { R * 1.1f, 0.001f, 1.f }, { (float)S.Size(), 0.f, 1.f } };
+			constexpr int32 Sides = 180, Count = UE_ARRAY_COUNT(Rings);
+			const FSlateResourceHandle Handle = FSlateApplication::Get().GetRenderer()->GetResourceHandle(FHudPaint::Blank());
+			if (const FSlateShaderResourceProxy* Proxy = Handle.GetResourceProxy())
 			{
-				TArray<FVector2f> Points;
-				for (int32 i = 0; i <= 96; ++i) Points.Add(C + FVector2f(FMath::Cos(UE_TWO_PI * i / 96.f), FMath::Sin(UE_TWO_PI * i / 96.f)) * Radius);
-				FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), Points, ESlateDrawEffect::None, Color, true, Width);
-			};
-			const float Band = R * 0.016f;
-			for (int32 i = 0; i < 12; ++i) Circle(R - i * Band, Band * 1.35f, FLinearColor(0.f, 0.f, 0.f, A * FMath::Square(1.f - i / 12.f)), LBack);
+				const FSlateRenderTransform ToScreen = AllottedGeometry.ToPaintGeometry().GetAccumulatedRenderTransform();
+				TArray<FSlateVertex> Points;
+				TArray<SlateIndex> Corners;
+				Points.Reserve(Count * (Sides + 1));
+				Corners.Reserve((Count - 1) * Sides * 6);
+				for (int32 k = 0; k < Count; ++k) for (int32 i = 0; i <= Sides; ++i)
+				{
+					const float Turn = UE_TWO_PI * i / Sides;
+					const uint8 Shade = (uint8)FMath::RoundToInt(FMath::Sqrt(Rings[k].Grey) * 255.f);
+					const FColor Tone(Shade, Shade, Shade, (uint8)FMath::RoundToInt(FMath::Max(Rings[k].Alpha * Dark, Inside) * 255.f));
+					Points.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(ToScreen, C + FVector2f(FMath::Cos(Turn), FMath::Sin(Turn)) * Rings[k].At, Proxy->StartUV + Proxy->SizeUV * 0.5f, Tone));
+				}
+				for (int32 k = 0; k + 1 < Count; ++k) for (int32 i = 0; i < Sides; ++i)
+				{
+					const SlateIndex A = k * (Sides + 1) + i, B = A + Sides + 1;
+					Corners.Append({ A, B, (SlateIndex)(A + 1), (SlateIndex)(A + 1), B, (SlateIndex)(B + 1) });
+				}
+				FSlateDrawElement::MakeCustomVerts(OutDrawElements, Base, Handle, Points, Corners, nullptr, 0, 0);
+			}
+
+			// The cross, in whole screen pixels: an even number of them is the same on both sides of the middle
+			const float Pixel = 1.f / FMath::Max(AllottedGeometry.Scale, 0.01f);
+			const float Thin = 2.f * FMath::Max(1, FMath::RoundToInt(S.Y / Pixel / 1400.f)) * Pixel;
+			auto Snap = [Pixel](float Length) { return FMath::RoundToFloat(Length / Pixel) * Pixel; };
+			const float A = bInto ? FMath::SmoothStep(0.5f, 1.f, ScopeShown) : 0.f;   // no cross once the gun comes down
 			const bool bHot = Cross.CrosshairColor.G < 0.5f;
-			const FLinearColor Ink(0.01f, 0.01f, 0.01f, 0.95f * A);
-			auto Bar = [&](FVector2f From, FVector2f To, float Width)
+			const FLinearColor Ink(0.004f, 0.004f, 0.005f, 0.94f * A);
+			const FLinearColor Lit(0.95f, 0.05f, 0.03f, A);
+			const FSlateBrush* Plain = FCoreStyle::Get().GetBrush("WhiteBrush");
+			// From, To: distance from the middle along D; Width across it
+			auto Bar = [&](FVector2f D, float From, float To, float Width, const FLinearColor& Color)
 			{
-				const FVector2f Lo(FMath::Min(From.X, To.X), FMath::Min(From.Y, To.Y)), Hi(FMath::Max(From.X, To.X), FMath::Max(From.Y, To.Y));
-				const FVector2f Half = FMath::IsNearlyEqual(From.X, To.X) ? FVector2f(Width * 0.5f, 0.f) : FVector2f(0.f, Width * 0.5f);
-				Box(AllottedGeometry, LFill, C + Lo - Half, Hi - Lo + Half * 2.f, Ink, FCoreStyle::Get().GetBrush("WhiteBrush"));
+				const FVector2f P = D * Snap(From), Q = D * Snap(To), Half = FVector2f(FMath::Abs(D.Y), FMath::Abs(D.X)) * (Width * 0.5f);
+				const FVector2f Lo(FMath::Min(P.X, Q.X), FMath::Min(P.Y, Q.Y)), Hi(FMath::Max(P.X, Q.X), FMath::Max(P.Y, Q.Y));
+				Box(AllottedGeometry, LBack, C + Lo - Half, Hi - Lo + Half * 2.f, Color, Plain);
 			};
 			for (const FVector2f D : { FVector2f(1, 0), FVector2f(-1, 0), FVector2f(0, 1), FVector2f(0, -1) })
 			{
-				const FVector2f Side(D.Y, D.X);
-				Bar(D * (R * 0.035f), D * (R * 0.5f), 1.6f);      // hairline
-				Bar(D * (R * 0.5f), D * (R * 0.985f), 5.f);       // post
-				for (int32 i = 1; i <= 4; ++i)                     // mil marks
+				const bool bUp = D.Y < 0.f, bDown = D.Y > 0.f;
+				Bar(D, 0.03f * Full, 0.1f * Full, Thin, bHot ? Lit : Ink);
+				Bar(D, 0.1f * Full, (bUp ? 0.97f : 0.62f) * R, Thin, Ink);
+				if (!bUp) Bar(D, 0.62f * R, 0.97f * R, Thin * 3.f, Ink);
+				for (int32 i = 1; i <= 5; ++i)
 				{
-					const FVector2f At = D * (R * 0.1f * i);
-					const float Half = i % 2 == 0 ? 6.f : 3.5f;
-					Bar(At - Side * Half, At + Side * Half, 1.6f);
+					const float At = Snap(0.1f * i * Full), Half = Snap((bDown ? 0.018f + 0.009f * i : i % 2 ? 0.014f : 0.024f) * Full);
+					Bar(D, At - Thin * 0.5f, At + Thin * 0.5f, Half * 2.f, Ink);
 				}
 			}
-			Box(AllottedGeometry, LText, C - FVector2f(2.f), FVector2f(4.f), (bHot ? Red : FLinearColor(0.95f, 0.12f, 0.08f, 1.f)) * FLinearColor(1.f, 1.f, 1.f, A), &RoundBrush);
-			if (bHot) Circle(9.f, 1.6f, Red * FLinearColor(1.f, 1.f, 1.f, A), LFill);
+			Box(AllottedGeometry, LFill, C - FVector2f(Thin * 1.5f), FVector2f(Thin * 3.f), Lit, &RoundBrush);
 		}
 		if (CrosshairAlpha > 0.f)
 		{

@@ -1,0 +1,29 @@
+1 con set SearchGameMode RoundSeconds 500
+20 god
+20.2 fill 150
+20.4 con FOV 90
+20.5 fly 2.6 55 55 1650 800 140 9 55 2150 1300 620 7 55
+20.55 rec d_derrick 156
+23.3 fly 2.6 60 55 -2900 -7400 2500 -22 60 -1700 -5600 1500 -15 62
+23.35 rec d_aerial 156
+26.1 chase green -300 70 60 0 0 60 80
+27.5 rec d_run 300
+33 fly 2.4 65 65 600 4700 600 -12 -95 600 4100 420 -8 -95
+33.05 rec d_street 144
+36 fly off
+36.5 calm 1
+37 tp 2600 1500 90
+37.5 look -14 70
+37.7 bombme
+38.5 press F
+38.6 rec d_plant 270
+43.5 release F
+44 fly 2 60 50 2250 1500 60 4 55 2350 1600 50 6 55
+44 rec d_planted 120
+46.2 calm 0
+46.3 fly 60 70 70 1900 900 420 -8 55 1900 900 420 -8 55
+46.4 where
+58 where
+72 where
+83 rec d_boom 660
+95 quit

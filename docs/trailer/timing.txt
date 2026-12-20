@@ -1,0 +1,71 @@
+URBAN ASSAULT TRAILER - AUDIO TIMING SHEET (all times in seconds from t=0 of music_bed.wav, 48 kHz stereo, 44.000 s)
+
+TEMPO: 100.00 BPM (beat = 0.600 s, bar of 4 = 2.400 s, 16th-note pulse = 0.150 s). Tempo confidence: very high (steady 0.150 s pulse, no drift over the full 4:28 track).
+BEAT GRID: beats at t = 0.600*k (phase accuracy about +/-0.01 s). Which beat is 'beat 1' of a bar is inferred from the song structure (sections change on 16-bar multiples, the drop lands on it): medium confidence.
+
+KEY TIMES
+  0.000  start, atmospheric part (source break section, quiet, fades in; level rises toward the drop)
+  6.200  the track's own silence dip starts (about 0.97 s very quiet, i.e. 6.2 -> 7.2) - good for a whoosh/rise (whoosh_rise.wav, 1.4 s: start it at 5.8)
+  7.200  DROP (bar 4, beat 1). Full loud track hits; a soft sub impact is layered under it
+ 38.100  STOP: music cut (15 ms fade) - near silence (measured -97 dBFS) for 0.300 s (half beat)
+ 38.400  FINAL HIT (bar 17, beat 1): deep explosion impact (impact_deep_1) + the music's next downbeat, then ringing tail
+ 38.400 - 44.000  ring-out under the logo (low-passed music tail + impact tail, fades to silence at 44.0)
+
+BARS (downbeats, 2.4 s):
+  bar 1: 0.0, bar 2: 2.4, bar 3: 4.8, bar 4: 7.2, bar 5: 9.6, bar 6: 12.0, bar 7: 14.4, bar 8: 16.8, bar 9: 19.2, bar 10: 21.6, bar 11: 24.0, bar 12: 26.4, bar 13: 28.8, bar 14: 31.2, bar 15: 33.6, bar 16: 36.0, bar 17: 38.4, bar 18: 40.8, bar 19: 43.2
+
+Suggested cut points on strong grid positions: every bar downbeat (7.2, 9.6, 12.0, 14.4, 16.8, 19.2, 21.6, 24.0, 26.4, 28.8, 31.2, 33.6, 36.0) and the 16th pulse for fast cuts (0.15 s). Last full bar before the stop: 36.0 -> 38.1.
+
+ALL BEATS (t = 0.6*k; * = bar downbeat, D = drop, S = stop, H = final hit):
+   1:  0.0*   2:  0.6   3:  1.2   4:  1.8   5:  2.4*   6:  3.0   7:  3.6   8:  4.2
+   9:  4.8*  10:  5.4  11:  6.0  12:  6.6  13:  7.2D  14:  7.8  15:  8.4  16:  9.0
+  17:  9.6*  18: 10.2  19: 10.8  20: 11.4  21: 12.0*  22: 12.6  23: 13.2  24: 13.8
+  25: 14.4*  26: 15.0  27: 15.6  28: 16.2  29: 16.8*  30: 17.4  31: 18.0  32: 18.6
+  33: 19.2*  34: 19.8  35: 20.4  36: 21.0  37: 21.6*  38: 22.2  39: 22.8  40: 23.4
+  41: 24.0*  42: 24.6  43: 25.2  44: 25.8  45: 26.4*  46: 27.0  47: 27.6  48: 28.2
+  49: 28.8*  50: 29.4  51: 30.0  52: 30.6  53: 31.2*  54: 31.8  55: 32.4  56: 33.0
+  57: 33.6*  58: 34.2  59: 34.8  60: 35.4  61: 36.0*  62: 36.6  63: 37.2  64: 37.8
+  65: 38.4H  66: 39.0  67: 39.6  68: 40.2  69: 40.8*  70: 41.4  71: 42.0  72: 42.6
+  73: 43.2*  74: 43.8
+  (stop S at 38.1 sits half a beat before beat 65 = 38.4)
+
+SOURCE MAPPING (music_bed t -> original track main_menu_music t):  t + 108.1 s, for 0 <= t <= 38.1. Tail after 38.4 = original 146.5 s onward (low-passed 2.5 kHz). Original beat grid: 100 BPM, origin 0.1 s.
+LOUDNESS: music_bed.wav -15 LUFS integrated, true peak -2.1 dBFS (the original track is -12.9 LUFS and very dense/compressed, so I turned it down so effects can sit on top). music_bed_clean.wav = same without the added impacts (hit at 38.4 is then only the music's own downbeat).
+
+SFX FILES (folder sfx/, 48 kHz stereo, each starts at 0 with the front silence trimmed, peak -3 dBFS):
+  ak_burst.wav                   2.27 s
+  body_impact.wav                0.55 s
+  bomb_beep.wav                  0.08 s
+  bomb_beeps_x3.wav              1.28 s
+  bomb_plant.wav                 1.38 s
+  explosion_1.wav                4.71 s
+  explosion_2.wav                5.15 s
+  explosion_small.wav            2.01 s
+  flash_ring.wav                 4.20 s
+  flashbang.wav                  1.77 s
+  grenade_pin.wav                0.60 s
+  grenade_throw.wav              0.75 s
+  headshot.wav                   0.42 s
+  headshot_kill.wav              0.95 s
+  hitmarker.wav                  0.18 s
+  impact_deep_1.wav              7.00 s
+  impact_deep_2.wav              6.49 s
+  impact_sub_short.wav           2.20 s
+  reload_pistol_eject.wav        0.21 s
+  reload_pistol_insert.wav       0.22 s
+  reload_pistol_slide.wav        0.34 s
+  reload_rifle_mag.wav           0.39 s
+  reload_rifle_slide.wav         0.39 s
+  reload_shotgun_shell.wav       0.25 s
+  reload_sniper_bolt.wav         0.43 s
+  rifle_assault_burst.wav        2.00 s
+  rocket_inair_loop.wav          2.79 s
+  rocket_launch.wav              4.00 s
+  shotgun.wav                    3.00 s
+  smg_burst.wav                  1.62 s
+  smoke_hiss.wav                 4.98 s
+  sniper_shot.wav                2.48 s
+  sniper_shot_b.wav              3.50 s
+  war_ambience.wav              14.00 s
+  whoosh_dive.wav                1.62 s
+  whoosh_rise.wav                1.44 s
