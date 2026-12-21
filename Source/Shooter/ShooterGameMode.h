@@ -64,6 +64,8 @@ protected:
 	virtual void OnMatchStateSet() override;
 private:
 	bool bRestartRequested = false;
+	// Plays the same map, mode and bot settings again (RestartGame sent standalone matches to the main menu)
+	void RestartSameMatch();
 public:
 	FORCEINLINE float GetCountdownTime() const { return CountDownTime; }
 };
