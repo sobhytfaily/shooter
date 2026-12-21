@@ -152,6 +152,10 @@ private:
 	// Search and Destroy
 	bool bSearchMatch = false;
 	float SearchHoldUntil = 0.f;
+	/** Going for a dropped bomb: where and since when the bot has not got any closer, and until when it gives it up */
+	FVector BombWaitAt = FVector::ZeroVector;
+	float BombWaitSince = 0.f, BombLastLook = 0.f, BombGiveUpUntil = 0.f;
+	float BombWaitNearest = 0.f;
 	/** Everybody for himself: easy bots */
 	bool EvaluateSearch(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);
 	// As a team, implemented in BotBrainSearch.cpp

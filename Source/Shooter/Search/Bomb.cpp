@@ -20,6 +20,8 @@
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Shooter/Props/SmashProps.h"
+#include "NavigationSystem.h"
+#include "Components/CapsuleComponent.h"
 
 ABomb::ABomb()
 {
@@ -120,6 +122,22 @@ void ABomb::PutDown(const FVector& From)
 	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) Params.AddIgnoredActor(*It);
 	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, From, From - FVector(0.f, 0.f, 3000.f), ECC_Visibility, Params);
 	Ground = bHit ? Hit.ImpactPoint : From - FVector(0.f, 0.f, 80.f);
+
+	// Dropped straight down it could land on a box or a ledge that bots walk beside but never reach, and the last attacker
+	// stood next to it till the time ran out. It goes on the walkable floor close by instead
+	if (const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
+	{
+		FNavLocation OnNav;
+		if (Nav->ProjectPointToNavigation(Ground, OnNav, FVector(300.f, 300.f, 250.f)) && FVector::Dist2D(OnNav.Location, Ground) < 320.f)
+		{
+			FHitResult Floor;
+			const FVector Above = OnNav.Location + FVector(0.f, 0.f, 60.f);
+			const bool bFloor = GetWorld()->LineTraceSingleByChannel(Floor, Above, Above - FVector(0.f, 0.f, 200.f), ECC_Visibility, Params);
+			const FVector Before = Ground;
+			Ground = bFloor ? Floor.ImpactPoint : OnNav.Location;
+			if (FVector::Dist(Before, Ground) > 30.f) UE_LOG(LogTemp, Log, TEXT("[Search] bomb moved from %s to the floor at %s"), *Before.ToCompactString(), *Ground.ToCompactString());
+		}
+	}
 }
 
 void ABomb::OnRep_State()
@@ -250,7 +268,13 @@ void ABomb::UpdateServer()
 	{
 		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
 		{
-			if (*It == Sleeper.Get() || It->IsElimed() || It->GetTeam() != AShooterGameState::Attackers || FVector::DistSquared(It->GetActorLocation() - FVector(0.f, 0.f, 80.f), Ground) > FMath::Square(PickUpReach)) continue;
+			if (*It == Sleeper.Get() || It->IsElimed() || It->GetTeam() != AShooterGameState::Attackers) continue;
+			// Measured flat, with the height checked apart: on stairs the bomb lay a step above the last attacker,
+			// 1 m away, and counted as out of reach; he stood beside it till the time ran out.
+			// Bots stop 1.3 m short of where they go, so the reach is a bit more than that
+			const FVector At = It->GetActorLocation();
+			const float Feet = At.Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+			if (FVector::Dist2D(At, Ground) > PickUpReach || Ground.Z < Feet - 70.f || Ground.Z > Feet + 130.f) continue;
 			GiveTo(*It);
 			Game->OnBombTaken(*It);
 			return;

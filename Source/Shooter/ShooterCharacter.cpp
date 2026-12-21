@@ -2950,6 +2950,20 @@ bool AShooterCharacter::IsPlayingSwap() const
 void AShooterCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
+	// Stairs: the body goes up a step's height in one picture and the eyes went with it, step by step.
+	// The eyes now follow in a moment. Only sudden steps on the ground count; slopes, jumps, crouching and ladders are left alone
+	{
+		const double BodyZ = GetActorLocation().Z;
+		const double Rise = BodyZ - StepEyeLastZ;
+		const UCharacterMovementComponent* Move = GetCharacterMovement();
+		const bool bOnGround = Move && Move->IsMovingOnGround() && !bClimbs;
+		if (bOnGround && StepEyeLastZ != 0.0 && bIsCrouched == bStepEyeCrouched && FMath::Abs(Rise) > 6.0 && FMath::Abs(Rise) < 70.0) StepEye -= float(Rise);
+		StepEyeLastZ = BodyZ;
+		bStepEyeCrouched = bIsCrouched;
+		StepEye = FMath::Clamp(StepEye, -70.f, 70.f) * FMath::Exp(-StepEyeSpeed * DeltaTime);
+		if (!bOnGround && Move && Move->IsFalling()) StepEye = 0.f;
+		OutResult.Location.Z += StepEye;
+	}
 	// On a ladder the eyes are over the shoulders, not a hand's breadth from the rungs: the own arms come into view
 	ClimbEye = FMath::FInterpConstantTo(ClimbEye, bClimbs && Ladder.bValid && IsInFirstPersonView() ? 1.f : 0.f, DeltaTime, 5.f);
 	if (bClimbs && Ladder.bValid) ClimbOut = Ladder.Out;

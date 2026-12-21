@@ -283,6 +283,12 @@ protected:
 	bool bUsingBomb = false;
 	bool bKneltForBomb = false;
 	float BombEye = 0.f;
+	/** Stairs: how far the eyes are still behind the body after a step, and where the body stood last picture */
+	float StepEye = 0.f;
+	/** How fast the eyes catch up after a stair step: higher is snappier */
+	UPROPERTY(EditAnywhere, Category = "Camera") float StepEyeSpeed = 13.f;
+	double StepEyeLastZ = 0.0;
+	bool bStepEyeCrouched = false;
 	float LookAtBombUntil = 0.f;   // the view goes down to it at the start
 	float HandsFreeAt = 0.f;
 	FLadder Ladder;

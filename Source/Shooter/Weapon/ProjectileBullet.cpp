@@ -12,6 +12,7 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Shooter/Props/SmashProps.h"
 #include "Shooter/Weapon/ShotMarks.h"
+#include "Components/CapsuleComponent.h"
 
 AProjectileBullet::AProjectileBullet()
 {
@@ -40,12 +41,31 @@ void AProjectileBullet::PostEditChangeProperty(FPropertyChangedEvent& event)
 	}
 }
 #endif
-void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, UPrimitiveComponent *OtherComp, FVector NormalImpulse, const FHitResult &Hit)
+void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, UPrimitiveComponent *OtherComp, FVector NormalImpulse, const FHitResult &FirstHit)
 {
 	// Bullets don't damage owner
 	if (OtherActor == GetOwner() || OtherActor == GetInstigator())
 	{
 		return;
+	}
+
+	// The capsule round a soldier stops the bullet before it reaches the body, and a capsule has no bones:
+	// rifle bullets almost never counted as headshots. Follow the bullet on into the body to find the bone it really hits.
+	FHitResult Hit = FirstHit;
+	if (const AShooterCharacter* Body = Cast<AShooterCharacter>(OtherActor); Body && OtherComp == Body->GetCapsuleComponent() && Body->GetMesh())
+	{
+		const FVector Way = GetActorForwardVector();
+		const float Through = Body->GetCapsuleComponent()->GetScaledCapsuleRadius() * 2.f + 30.f;
+		FHitResult OnBody;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(BulletIntoBody), false);
+		if (Body->GetMesh()->LineTraceComponent(OnBody, Hit.ImpactPoint - Way * 10.f, Hit.ImpactPoint + Way * Through, Params) && OnBody.BoneName != NAME_None)
+		{
+			Hit.BoneName = OnBody.BoneName;
+			Hit.ImpactPoint = OnBody.ImpactPoint;
+			Hit.Location = OnBody.Location;
+			Hit.ImpactNormal = OnBody.ImpactNormal;
+			Hit.Component = Body->GetMesh();
+		}
 	}
 
 	if (Hit.IsValidBlockingHit()) Stopped = Hit;

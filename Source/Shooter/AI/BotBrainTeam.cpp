@@ -485,6 +485,26 @@ bool UBotBrainComponent::EvaluateSearch(AShooterCharacter* Pawn, AShooterAIContr
 		return Hold(At, 800.f, 3.f, 6.f);
 	}
 
+	// The last defender: holding a site alone it stood looking round one spot until the clock ran out. It goes and finds them
+	{
+		int32 Standing = 0;
+		FVector NearestEnemy = FVector::ZeroVector;
+		for (const TWeakObjectPtr<AShooterCharacter>& Weak : GetChars(World, Now))
+		{
+			AShooterCharacter* C = Weak.Get();
+			if (C == nullptr || C->IsElimed() || C->GetTeam() == ETeam::ET_NoTeam) continue;
+			if (C->GetTeam() == Pawn->GetTeam()) ++Standing;
+			else if (NearestEnemy.IsZero() || FVector::DistSquared(C->GetActorLocation(), MyLocation) < FVector::DistSquared(NearestEnemy, MyLocation)) NearestEnemy = C->GetActorLocation();
+		}
+		FBotTargetMemory Seen;
+		if (Standing == 1 && !NearestEnemy.IsZero() && !(AI->GetBestTarget(Seen) && Seen.bCurrentlyVisible))
+		{
+			bTeamDwelling = false;
+			const FVector Around = NearestEnemy + FRotator(0.f, float(Pawn->GetUniqueID() * 137 % 360), 0.f).Vector() * 500.f;
+			if (FVector::Dist2D(MyLocation, NearestEnemy) > 900.f ? GoTo(Around) || GoTo(NearestEnemy) : GoTo(NearestEnemy)) return true;
+		}
+	}
+
 	// Before that: half of them at each site
 	TArray<const ABombSite*> Sites;
 	for (TActorIterator<ABombSite> It(World); It; ++It) Sites.Add(*It);

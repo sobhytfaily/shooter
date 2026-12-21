@@ -19,6 +19,8 @@
 #include "Shooter/AI/BotBrainComponent.h"
 #include "Shooter/AI/BotAimComponent.h"
 #include "NavigationSystem.h"
+#include "Shooter/Search/Bomb.h"
+#include "EngineUtils.h"
 #include "NavigationPath.h"
 #include "Engine/PointLight.h"
 #include "Components/PointLightComponent.h"
@@ -1085,6 +1087,20 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		CastChecked<APointLight>(FillLight.Get())->PointLightComponent->SetIntensity(Num(0));
 	}
 	else if (Cmd == TEXT("here")) { if (Me) UE_LOG(LogPlaytest, Display, TEXT("[PT] found here %s yaw %.0f"), *Me->GetActorLocation().ToCompactString(), PC->GetControlRotation().Yaw); }
+	else if (Cmd == TEXT("whoall"))
+	{
+		// Everybody standing, and the bomb, at this moment
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			if (It->IsElimed()) continue;
+			const AShooterAIController* Bot = Cast<AShooterAIController>(It->GetController());
+			const UBotBrainComponent* Brain = Bot ? Bot->FindComponentByClass<UBotBrainComponent>() : nullptr;
+			UE_LOG(LogPlaytest, Display, TEXT("[WHERE] %s team %d at %s vel %.0f yaw %.0f %s"), *It->GetName(), (int32)It->GetTeam(), *It->GetActorLocation().ToCompactString(),
+				It->GetVelocity().Size2D(), It->GetActorRotation().Yaw, Brain ? *Brain->Describe() : TEXT("-"));
+		}
+		for (TActorIterator<ABomb> It(GetWorld()); It; ++It)
+			UE_LOG(LogPlaytest, Display, TEXT("[WHERE] bomb %d at %s carrier %s"), (int32)It->GetState(), *It->GetActorLocation().ToCompactString(), It->GetCarrier() ? *It->GetCarrier()->GetName() : TEXT("-"));
+	}
 	else if (Cmd == TEXT("god")) bGod = true;
 	else if (Cmd == TEXT("airscan")) { bAirScan = Step.Args != TEXT("off"); AirTime.Reset(); }
 	else if (Cmd == TEXT("evlive")) { bEvLive = bRecEvents = Step.Args != TEXT("off"); EvAmmo.Reset(); EvHealth.Reset(); EvDead.Reset(); EvShells.Reset(); EvScore = -1.f; }

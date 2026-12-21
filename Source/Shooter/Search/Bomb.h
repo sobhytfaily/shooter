@@ -44,7 +44,7 @@ public:
 	bool bCanPickUp = true;
 
 	static constexpr float DefuseReach = 190.f;
-	static constexpr float PickUpReach = 110.f;
+	static constexpr float PickUpReach = 150.f;
 	static constexpr float KillReach = 1700.f;
 
 private:

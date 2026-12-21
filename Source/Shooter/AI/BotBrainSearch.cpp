@@ -153,12 +153,15 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 	const float Left = GS->Search.PhaseEnd - Now;
 
 	TArray<const AShooterCharacter*> Mates;
-	FVector AttackersAt = FVector::ZeroVector;
+	FVector AttackersAt = FVector::ZeroVector, NearestEnemy = FVector::ZeroVector;
+	int32 Standing = 0;   // of this side, players as well
 	for (const TWeakObjectPtr<AShooterCharacter>& Weak : GetSoldiers(World, Now))
 	{
 		AShooterCharacter* C = Weak.Get();
 		if (C == nullptr || C->IsElimed()) continue;
 		if (C->GetTeam() == AShooterGameState::Attackers) AttackersAt = C->GetActorLocation();
+		if (C->GetTeam() == Pawn->GetTeam()) ++Standing;
+		else if (C->GetTeam() != ETeam::ET_NoTeam && (NearestEnemy.IsZero() || FVector::DistSquared(C->GetActorLocation(), My) < FVector::DistSquared(NearestEnemy, My))) NearestEnemy = C->GetActorLocation();
 		if (!C->IsPlayerControlled() && C->GetTeam() == Pawn->GetTeam()) Mates.Add(C);
 	}
 	// The last soldier has fallen but his bomb still ticks: somebody has to go and stop it
@@ -254,7 +257,26 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 			if (Bomb->GetUser() && Nearer(At) < 2) { bTeamDwelling = false; return GoTo(At); }
 			return Guard(At, 1250.f, At, 7.f, 14.f);
 		}
-		if (Bomb->GetState() == EBombState::Dropped) return Nearer(At) < 2 ? GoTo(At) : Guard(At, 900.f, At, 3.f, 6.f);
+		if (Bomb->GetState() == EBombState::Dropped)
+		{
+			// Not getting any nearer to it for a while: it cannot be reached from here. Fight instead of standing there
+			const float Gap = FVector::Dist(My, At);
+			if (Now - BombLastLook > 1.5f || Gap < BombWaitNearest - 120.f) { BombWaitSince = Now; BombWaitNearest = Gap; }
+			BombLastLook = Now;
+			if (Now - BombWaitSince > 6.f && Now >= BombGiveUpUntil)
+			{
+				BombGiveUpUntil = Now + 20.f;
+				BombWaitSince = Now;
+				UE_LOG(LogTemp, Log, TEXT("[Search] %s cannot get to the bomb at %s from %s"), *Pawn->GetName(), *At.ToCompactString(), *My.ToCompactString());
+			}
+			if (Now < BombGiveUpUntil && !NearestEnemy.IsZero())
+			{
+				bTeamDwelling = false;
+				if (!bThreat && GoTo(NearestEnemy)) return true;
+				if (bThreat) return false;
+			}
+			return Nearer(At) < 2 ? GoTo(At) : Guard(At, 900.f, At, 3.f, 6.f);
+		}
 		const ABombSite* Plan = Mode->GetPlan();
 		if (Plan == nullptr) return false;
 		const FVector Site = Plan->GetActorLocation();
@@ -369,6 +391,14 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 		// The others stand round it and look outwards
 		const FVector Out = At + FRotator(0.f, Rank * 137.f, 0.f).Vector() * 1500.f;
 		return Guard(At, 750.f, Out, 3.f, 6.f);
+	}
+
+	// The last defender: guarding a site alone it stood looking round one spot until the clock ran out. It goes and finds them
+	if (Standing == 1 && !NearestEnemy.IsZero() && !bThreat)
+	{
+		bTeamDwelling = false;
+		const FVector Around = NearestEnemy + FRotator(0.f, float(Pawn->GetUniqueID() * 137 % 360), 0.f).Vector() * 500.f;   // the same side of him each look, no zigzag
+		if (FVector::Dist2D(My, NearestEnemy) > 900.f ? GoTo(Around) || GoTo(NearestEnemy) : GoTo(NearestEnemy)) return true;
 	}
 
 	TArray<const ABombSite*> Sites;
