@@ -194,8 +194,15 @@ void AMatchIntroCamera::Tick(float DeltaTime)
 	FMinimalViewInfo End;
 	Pawn->CalcCamera(DeltaTime, End);
 	Fly(End, GetDive());
-	// The last metres go through the own head: the body and the guns it carries leave this view before the camera gets there
-	if (HiddenNear.Num() == 0 && GetDive() > 0.84f)
+	// Into first person the last metres go through the own head: the body and the guns it carries leave this view before the camera gets there.
+	// Over the shoulder the soldier is what the dive ends on, and stays in sight all the way
+	const bool bOwnEyes = Pawn->IsInFirstPersonView();
+	if (!bOwnEyes && HiddenNear.Num() > 0)
+	{
+		for (const TWeakObjectPtr<AActor>& Each : HiddenNear) Player->HiddenActors.Remove(Each.Get());
+		HiddenNear.Reset();
+	}
+	if (bOwnEyes && HiddenNear.Num() == 0 && GetDive() > 0.84f)
 	{
 		TArray<AActor*> Carried;
 		Pawn->GetAttachedActors(Carried, true, true);

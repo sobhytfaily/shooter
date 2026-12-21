@@ -2,6 +2,10 @@
 
 
 #include "Weapon.h"
+#include "Animation/AnimSequence.h"
+#include "UObject/ConstructorHelpers.h"
+#include "Animation/AnimSingleNodeInstance.h"
+#include "Components/StaticMeshComponent.h"
 #include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/WidgetComponent.h" 
@@ -22,6 +26,8 @@
 // Sets default values
 AWeapon::AWeapon()
 {
+	static ConstructorHelpers::FObjectFinder<USoundBase> Click(TEXT("/Game/Sound/GunShots/New/SW_Dry_Click"));
+	DryClick = Click.Object;
  	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
@@ -89,6 +95,78 @@ namespace
 	}
 }
 
+float AWeapon::ShowReload(float Load)
+{
+	if (!LoadsBelt() || WeaponMesh == nullptr) return 0.f;
+	if (Load < 0.f)
+	{
+		if (ReloadShown < 0.f) return 0.f;
+		ReloadShown = -1.f;
+		WeaponMesh->SetPosition(ReloadMotion->GetPlayLength(), false);   // everything back in its place, also when it was broken off
+		return 0.f;
+	}
+	if (ReloadShown < 0.f || WeaponMesh->GetSingleNodeInstance() == nullptr || WeaponMesh->GetSingleNodeInstance()->GetCurrentAsset() != ReloadMotion)
+	{
+		WeaponMesh->PlayAnimation(ReloadMotion, false);
+		WeaponMesh->Stop();
+	}
+	WeaponMesh->SetPosition(Load * ReloadMotion->GetPlayLength(), false);
+	float Jolt = 0.f;
+	for (const FReloadCue& Cue : ReloadCues)
+	{
+		if (Cue.At > Load || Cue.At <= ReloadShown) continue;
+		Jolt += Cue.Jolt;
+		if (Cue.Sound && GetNetMode() != NM_DedicatedServer) UGameplayStatics::SpawnSoundAttached(Cue.Sound, WeaponMesh, NAME_None, FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, Cue.Volume, FMath::FRandRange(0.98f, 1.02f));
+	}
+	ReloadShown = Load;
+	return Jolt;
+}
+
+FReloadKey AWeapon::GetReloadHand(float Load) const
+{
+	int32 Next = 0;
+	while (Next < ReloadHand.Num() && ReloadHand[Next].At <= Load) ++Next;
+	if (Next == 0) return ReloadHand[0];
+	if (Next >= ReloadHand.Num()) return ReloadHand.Last();
+	const FReloadKey& A = ReloadHand[Next - 1];
+	const FReloadKey& B = ReloadHand[Next];
+	const double T = (Load - A.At) / FMath::Max(B.At - A.At, 0.001f);   // the keys lie close together, the easing is in them
+	FReloadKey Out;
+	Out.At = Load;
+	Out.Wrist = FMath::Lerp(A.Wrist, B.Wrist, T);
+	Out.Fingers = FMath::Lerp(A.Fingers, B.Fingers, T).GetSafeNormal();
+	Out.Thumb = FMath::Lerp(A.Thumb, B.Thumb, T).GetSafeNormal();
+	Out.Open = FMath::Lerp(A.Open, B.Open, (float)T);
+	return Out;
+}
+
+void AWeapon::PlayDryClick()
+{
+	const double Now = FPlatformTime::Seconds();
+	if (DryClick == nullptr || WeaponType == EWeaponType::EWT_Flag || Now - DryClickedAt < 0.1) return;
+	DryClickedAt = Now;
+	// The same snap, lower on big guns and higher on small ones
+	float Pitch = 1.f;
+	switch (WeaponType)
+	{
+	case EWeaponType::EWT_Pistol:         Pitch = 1.14f; break;
+	case EWeaponType::EWT_SMG:            Pitch = 1.07f; break;
+	case EWeaponType::EWT_ShotGun:
+	case EWeaponType::EWT_SniperRifle:    Pitch = 0.92f; break;
+	case EWeaponType::EWT_LMG:            Pitch = 0.84f; break;
+	case EWeaponType::EWT_RocketLuncher:
+	case EWeaponType::EWT_GranadeLuncher: Pitch = 0.80f; break;
+	default: break;
+	}
+	UGameplayStatics::PlaySound2D(this, DryClick, 0.8f, Pitch * FMath::FRandRange(0.98f, 1.02f));
+	UE_LOG(LogTemp, Log, TEXT("[Dry] click %s"), *GetClass()->GetName());
+}
+
+void AWeapon::PlayTail()
+{
+	if (BurstTail && WeaponState == EWeaponState::EWS_Equipped && GetNetMode() != NM_DedicatedServer) PlayShotSound(BurstTail, ShotVolume, FMath::FRandRange(0.97f, 1.03f));
+}
+
 void AWeapon::PlayShotSound(USoundBase* Sound, float Volume, float Pitch)
 {
 	const APawn* Shooter = Cast<APawn>(GetOwner());
@@ -106,6 +184,23 @@ void AWeapon::PlayShotSound(USoundBase* Sound, float Volume, float Pitch)
 void AWeapon::BeginPlay()
 {
 	Super::BeginPlay();
+	// Whatever is mounted on the top cover opens with it
+	const int32 Lid = LoadsBelt() && WeaponMesh && WeaponMesh->GetSkeletalMeshAsset() ? WeaponMesh->GetBoneIndex(TEXT("Ammo")) : INDEX_NONE;
+	if (Lid != INDEX_NONE)
+	{
+		const FReferenceSkeleton& Bones = WeaponMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
+		FTransform Rest = FTransform::Identity;
+		for (int32 Bone = Lid; Bone != INDEX_NONE; Bone = Bones.GetParentIndex(Bone)) Rest = Rest * Bones.GetRefBonePose()[Bone];
+		TArray<UStaticMeshComponent*> Parts;
+		GetComponents(Parts);
+		for (UStaticMeshComponent* Part : Parts)
+		{
+			if (!Part->ComponentHasTag(TEXT("Cover"))) continue;
+			const FTransform OnLid = Part->GetRelativeTransform().GetRelativeTransform(Rest);
+			Part->AttachToComponent(WeaponMesh, FAttachmentTransformRules::KeepRelativeTransform, TEXT("Ammo"));
+			Part->SetRelativeTransform(OnLid);
+		}
+	}
 	if (GetNetMode() != NM_DedicatedServer) CentreCloseSounds();
 
 	// Attachments are part of the gun: ride on the gun mesh (so they drop, hide and highlight with it)
@@ -735,8 +830,8 @@ float AWeapon::GetBoltAge() const
 
 FVector AWeapon::GetBoltKnob() const
 {
-	const FVector Knob(-5.05, 3.35, 11.05);   // at rest, mesh space
-	const int32 Bolt = WeaponMesh ? WeaponMesh->GetBoneIndex(TEXT("Ammo")) : INDEX_NONE;
+	const FVector Knob = LoadsBelt() ? FVector(-6., 12.5, 12.4) : FVector(-5.05, 3.35, 11.05);   // at rest, mesh space
+	const int32 Bolt = WeaponMesh ? WeaponMesh->GetBoneIndex(LoadsBelt() ? TEXT("Slide_Bone") : TEXT("Ammo")) : INDEX_NONE;
 	if (Bolt == INDEX_NONE || WeaponMesh->GetSkeletalMeshAsset() == nullptr) return GetActorLocation();
 	const FReferenceSkeleton& Bones = WeaponMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
 	FTransform Rest = FTransform::Identity;
@@ -758,6 +853,7 @@ void AWeapon::Fire(const FVector& HitTarget)
 		PlayShotSound(ShotSounds[Pick], ShotVolume * FMath::FRandRange(0.93f, 1.f), ShotPitch * FMath::FRandRange(0.97f, 1.03f));
 	}
 	FiredAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	if (BurstTail) GetWorldTimerManager().SetTimer(TailTimer, this, &AWeapon::PlayTail, FireDelay * 1.5f, false);
 	// With a bolt the empty case comes out when it is pulled back
 	if (HasBolt()) GetWorldTimerManager().SetTimer(ShellTimer, this, &AWeapon::PullBolt, 0.56f, false);
 	else EjectShell();
@@ -801,6 +897,7 @@ FVector2D AWeapon::TakeRecoil(float Now, float& OutReturn)
 	switch (WeaponType)
 	{
 	case EWeaponType::EWT_AssualtRifle:     Up = 0.62f; Side = 0.24f; OutReturn = 0.65f; break;
+	case EWeaponType::EWT_LMG:              Up = 0.55f; Side = 0.36f; OutReturn = 0.6f; break;
 	case EWeaponType::EWT_SMG:              Up = 0.45f; Side = 0.34f; OutReturn = 0.7f; break;
 	case EWeaponType::EWT_Pistol:           Up = 1.5f;  Side = 0.45f; OutReturn = 0.9f; break;
 	case EWeaponType::EWT_ShotGun:          Up = 5.f;   Side = 1.1f;  OutReturn = 0.9f; break;
@@ -837,6 +934,7 @@ AWeapon::FBloomTuning AWeapon::GetBloomTuning() const
 	switch (WeaponType)
 	{
 	case EWeaponType::EWT_AssualtRifle: T = { 0.35f, 4.f, 14.f, 0.12f }; break;
+	case EWeaponType::EWT_LMG:          T = { 0.22f, 5.5f, 9.f, 0.18f }; break;   // little per round, but a belt adds up
 	case EWeaponType::EWT_SMG:          T = { 0.30f, 5.f, 18.f, 0.10f }; break;
 	case EWeaponType::EWT_Pistol:       T = { 0.90f, 3.5f, 9.f, 0.15f }; break;
 	case EWeaponType::EWT_ShotGun:      T = { 1.50f, 3.f, 5.f, 0.25f }; break;
@@ -896,6 +994,13 @@ FTransform AWeapon::GetLeftHandGrip(float OffsetAlpha) const
 {
 	if (WeaponMesh == nullptr) return GetActorTransform();
 	const FQuat Gun = WeaponMesh->GetComponentQuat();
+	if (ReloadShown >= 0.f && LoadsBelt())
+	{
+		// LeftHandRotation is the hold of the first key: turned by as much as the hand has turned since
+		const FReloadKey Now = GetReloadHand(ReloadShown), Start = GetReloadHand(0.f);
+		const FQuat Turn = FRotationMatrix::MakeFromXY(Now.Fingers, Now.Thumb).ToQuat() * FRotationMatrix::MakeFromXY(Start.Fingers, Start.Thumb).ToQuat().Inverse();
+		return FTransform(Gun * Turn * LeftHandRotation.Quaternion(), FTransform(Gun, WeaponMesh->GetComponentLocation()).TransformPositionNoScale(Now.Wrist));
+	}
 	return FTransform(Gun * LeftHandRotation.Quaternion(), WeaponMesh->GetSocketLocation(FName("LeftHandSocket")) + Gun.RotateVector(LeftHandOffset) * OffsetAlpha);
 }
 

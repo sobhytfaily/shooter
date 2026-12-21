@@ -173,6 +173,7 @@ private:
 
 	void ShowScoreboard();
 	void HideScoreboard();
+	void ToggleMap();
 
 	UPROPERTY()
 	class AShooterHud* ShooterHUD;

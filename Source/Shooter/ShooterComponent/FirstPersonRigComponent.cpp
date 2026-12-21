@@ -22,6 +22,7 @@ namespace FirstPersonRig
 	// The set is drawn at this size right in front of the eye, so a 70 cm gun needs only about 15 cm of free space
 	constexpr float Shrink = 0.2f;
 	constexpr float NearPlane = 1.f;
+	constexpr float BeltDrift = 1.f;   // how unsteady the gun is in one hand
 	constexpr float HipFov = 66.f;
 	constexpr float AimFov = 55.f;
 	constexpr float BoltRoll = 52.f;     // degrees the hand turns over to take the bolt
@@ -75,6 +76,27 @@ void UFirstPersonRigComponent::AddRecoil(float Strength)
 float UFirstPersonRigComponent::GetSightAlpha() const
 {
 	return bShowing ? FMath::SmoothStep(0.85f, 0.99f, AimAlpha) * FMath::SmoothStep(0.8f, 1.f, HoldAlpha) * (1.f - FMath::SmoothStep(0.f, 0.2f, SwapLower)) : 0.f;
+}
+
+void UFirstPersonRigComponent::Jolt(float Strength)
+{
+	DipSpeed -= Strength * 0.6f;
+	BeltSpeed += FVector(0.15, FMath::FRandRange(-0.25, 0.25), -1.) * Strength * 1.6;
+	BeltTurnSpeed += FVector(-3.2, FMath::FRandRange(-1.2, 1.2), FMath::FRandRange(-2.5, 2.5)) * Strength;
+}
+
+bool UFirstPersonRigComponent::GetOpticView(FVector2f& Middle, float& Half, float& Roll) const
+{
+	const AWeapon* Gun = GunFor.Get();
+	if (!bShowing || Gun == nullptr || Gun->OpticOpening <= 0.f) return false;
+	const FVector Glass = GunViewNow.TransformPositionNoScale(FVector(Gun->FirstPersonSight.X, Gun->OpticBack, Gun->FirstPersonSight.Z)) + FVector(GetFurtherAway(), 0.f, 0.f);
+	if (Glass.X < 1.) return false;
+	const double Lens = Glass.X * FMath::Tan(FMath::DegreesToRadians(FMath::Lerp(FirstPersonRig::HipFov, Gun->FirstPersonAimFov, AimAlpha) * 0.5f));
+	Middle = FVector2f(FVector2D(Glass.Y, -Glass.Z) / Lens);
+	Half = Gun->OpticOpening / Lens;
+	const FVector Up = GunViewNow.GetRotation().RotateVector(FVector::UpVector);
+	Roll = FMath::Atan2(Up.Y, Up.Z);
+	return true;
 }
 
 float UFirstPersonRigComponent::GetFurtherAway() const
@@ -201,7 +223,7 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 		const UCharacterMovementComponent* Legs = Character->GetCharacterMovement();
 		// Walking against a wall plays the walk as well, without any speed. Crouched, the trigger hand slips off the grip
 		const bool bOtherClip = (Legs && (Legs->IsFalling() || !Legs->GetCurrentAcceleration().IsNearlyZero())) || Character->IsSliding() || Character->IsSprinting() || Character->bIsCrouched || Character->GetVelocity().SizeSquared2D() > 400.f;
-		const bool bNormal = !bOtherClip && HoldAlpha >= 1.f && Character->GetLyraGripAlpha() > 0.98f;
+		const bool bNormal = Character->GetBeltLoad() < 0.f && !bOtherClip && HoldAlpha >= 1.f && Character->GetLyraGripAlpha() > 0.98f;
 		HeldAlpha = Character->IsPlayingSwap() ? 1.f : FMath::FInterpConstantTo(HeldAlpha, bNormal ? 0.f : 1.f, GetWorld()->GetDeltaSeconds(), bNormal ? 3.f : 10.f);
 		const bool bGuessFirst = LeftHand != INDEX_NONE && !HeldHands.Contains(LeftHand) && !Character->IsPlayingSwap();
 		for (int32 Bone = 0; Bone < Pose.Num(); ++Bone)
@@ -225,6 +247,51 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 		for (int32 Bone = 0; Bone < Pose.Num(); ++Bone)
 		{
 			if (Bone == LeftHand || Bone == RightHand || Skeleton.BoneIsChildOf(Bone, LeftHand) || Skeleton.BoneIsChildOf(Bone, RightHand)) Pose[Bone].AddToTranslation(Step);
+		}
+	}
+
+	// Laying in a belt: the left hand goes from part to part, open or closed
+	if (const float Belt = Character->GetBeltLoad(); Belt >= 0.f && GunFor.IsValid() && GunFor->GetWeaponMesh() && LeftHand != INDEX_NONE)
+	{
+		const FReloadKey Key = GunFor->GetReloadHand(Belt);
+		const FTransform Gun = FirstPersonRig::Rigid(GunFor->GetWeaponMesh()->GetComponentTransform());
+		FTransform Ref = FTransform::Identity;
+		for (int32 Bone = LeftHand; Bone != INDEX_NONE; Bone = Skeleton.GetParentIndex(Bone)) Ref = Ref * Skeleton.GetRefBonePose()[Bone];
+		const FQuat Aim = FRotationMatrix::MakeFromXY(Key.Fingers, Key.Thumb).ToQuat();
+		const FTransform Old = Pose[LeftHand];
+		FTransform New = Old;
+		New.SetLocation(BodyWorld.InverseTransformPosition(Gun.TransformPositionNoScale(Key.Wrist)));
+		// Never quite still, and on its way between two parts it trails behind side steps and footfalls
+		const float Time = GetWorld()->GetTimeSeconds(), Free = FMath::Clamp(Key.Open / 22.f, 0.f, 1.f);
+		const FVector Shake(FMath::PerlinNoise1D(Time * 3.1f + 5.f), FMath::PerlinNoise1D(Time * 2.7f + 31.f), FMath::PerlinNoise1D(Time * 3.4f + 67.f));
+		const FVector Trail(-MoveLag.X * 1.2f, -MoveLag.Y * 2.6f + FMath::Sin(BobPhase) * BobAmount * 0.8f, -FMath::Pow(FMath::Abs(FMath::Cos(BobPhase)), 1.6f) * BobAmount * 0.9f);
+		const FVector InView = Shake * (0.18f + 0.35f * Free) + Trail * Free;
+		New.AddToTranslation(BodyWorld.InverseTransformVector(Shift.Inverse().TransformVectorNoScale(Camera.TransformVectorNoScale(InView))));
+		const FQuat Wrist = FRotator(Shake.X * (1.5f + 3.f * Free), Shake.Y * (1.5f + 3.f * Free), Shake.Z * (2.f + 4.f * Free) + MoveLag.Y * 8.f * Free).Quaternion();
+		New.SetRotation(BodyWorld.InverseTransformRotation(Gun.GetRotation() * Wrist * Aim * Ref.GetRotation()));
+		const FTransform MoveHand = FirstPersonRig::Rigid(Old).Inverse() * FirstPersonRig::Rigid(New);
+		for (int32 Bone = LeftHand; Bone < Pose.Num(); ++Bone)
+		{
+			if (Bone == LeftHand || Skeleton.BoneIsChildOf(Bone, LeftHand)) Pose[Bone] = FirstPersonRig::Move(Pose[Bone], MoveHand);
+		}
+		if (Key.Open > 0.f)
+		{
+			static const FName Roots[4][3] = { { TEXT("index_01_l"), TEXT("index_02_l"), TEXT("index_03_l") }, { TEXT("middle_01_l"), TEXT("middle_02_l"), TEXT("middle_03_l") },
+				{ TEXT("ring_01_l"), TEXT("ring_02_l"), TEXT("ring_03_l") }, { TEXT("pinky_01_l"), TEXT("pinky_02_l"), TEXT("pinky_03_l") } };
+			for (const FName (&Joints)[3] : Roots)
+			{
+				const int32 A = Skeleton.FindBoneIndex(Joints[0]), B = Skeleton.FindBoneIndex(Joints[1]), C = Skeleton.FindBoneIndex(Joints[2]);
+				if (A == INDEX_NONE || B == INDEX_NONE || C == INDEX_NONE) continue;
+				const FVector Axis = FVector::CrossProduct((Pose[B].GetLocation() - Pose[A].GetLocation()).GetSafeNormal(), (Pose[C].GetLocation() - Pose[B].GetLocation()).GetSafeNormal());
+				if (Axis.Size() < 0.05) continue;
+				const FQuat Uncurl(Axis.GetSafeNormal(), FMath::DegreesToRadians(-Key.Open));
+				for (const int32 Joint : { A, B, C })
+				{
+					const FVector Pivot = Pose[Joint].GetLocation();
+					const FTransform Bend(Uncurl, Pivot - Uncurl.RotateVector(Pivot));
+					for (int32 Bone = Joint; Bone < Pose.Num(); ++Bone) if (Bone == Joint || Skeleton.BoneIsChildOf(Bone, Joint)) Pose[Bone] = FirstPersonRig::Move(Pose[Bone], Bend);
+				}
+			}
 		}
 	}
 
@@ -299,7 +366,7 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 		const FVector OldShoulder = Pose[Upper].GetLocation(), OldElbow = Pose[Lower].GetLocation(), OldWrist = Pose[Hand].GetLocation();
 		FVector Wrist = OldWrist;
 		// The skeleton's own lengths: the hand was already moved onto the gun, so measuring here gave a different arm, and elbow, every time
-		const double UpperLen = Skeleton.GetRefBonePose()[Lower].GetLocation().Size(), LowerLen = Skeleton.GetRefBonePose()[Hand].GetLocation().Size();
+		double UpperLen = Skeleton.GetRefBonePose()[Lower].GetLocation().Size(), LowerLen = Skeleton.GetRefBonePose()[Hand].GetLocation().Size();
 		// The shoulders stay with the body, or the ends of the sleeves would come into view
 		FVector Shoulder = ToBody((Side == 0 ? LeftShoulder : FVector(-2.f, 19.f, -32.f)) - FVector(GetFurtherAway(), 0.f, 0.f));
 		const FVector Pole = ToBody(Side == 0 ? LeftPole : FVector(-10.f, 60.f, -110.f));
@@ -325,6 +392,16 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 		double Reach = ToWrist.Size();
 		if (Reach < 1.) continue;
 		ToWrist /= Reach;
+		// Laying in a belt the hand goes far out over the gun. The shoulder stays behind the eyes and the arm grows to reach:
+		// pulled along with the hand, the cut end of the sleeve hung in the picture
+		double Stretch = 1.;
+		if (const float Belt = Side == 0 ? Character->GetBeltLoad() : -1.f; Belt >= 0.f)
+		{
+			const double Held = FMath::SmoothStep(0.f, 0.05f, Belt) * (1.f - FMath::SmoothStep(0.90f, 0.99f, Belt));
+			Stretch = FMath::Lerp(1., FMath::Max(1., Reach / ((UpperLen + LowerLen) * 0.96)), Held);
+			UpperLen *= Stretch;
+			LowerLen *= Stretch;
+		}
 		const double MaxReach = (UpperLen + LowerLen) * 0.96;
 		if (Reach > MaxReach)
 		{
@@ -365,6 +442,20 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 			if (Bone == Hand || Skeleton.BoneIsChildOf(Bone, Hand)) continue;
 			if (Bone == Lower || Skeleton.BoneIsChildOf(Bone, Lower)) Pose[Bone] = FirstPersonRig::Move(Pose[Bone], MoveLower);
 			else if (Bone == Upper || Skeleton.BoneIsChildOf(Bone, Upper)) Pose[Bone] = FirstPersonRig::Move(Pose[Bone], MoveUpper);
+		}
+		if (Stretch > 1.)
+		{
+			// Longer along each half of the arm, no thicker
+			const FVector UpperWay = (Elbow - Shoulder).GetSafeNormal(), LowerWay = (Wrist - Elbow).GetSafeNormal();
+			for (int32 Bone = Upper; Bone < Pose.Num(); ++Bone)
+			{
+				if (Bone == Hand || Skeleton.BoneIsChildOf(Bone, Hand) || (Bone != Upper && !Skeleton.BoneIsChildOf(Bone, Upper))) continue;
+				const bool bLower = Bone == Lower || Skeleton.BoneIsChildOf(Bone, Lower);
+				const FVector& From = bLower ? Elbow : Shoulder;
+				const FVector& Way = bLower ? LowerWay : UpperWay;
+				Pose[Bone].AddToTranslation(Way * (((Pose[Bone].GetLocation() - From) | Way) * (Stretch - 1.)));
+				Pose[Bone].SetScale3D(Pose[Bone].GetScale3D() * FVector(Stretch, 1., 1.));   // the arm bones lie along X
+			}
 		}
 	}
 	// The forearm turns with the hand, as a real one does: left to itself the sleeve kept its own roll and the glove was wrung at the wrist
@@ -648,7 +739,7 @@ void UFirstPersonRigComponent::RebuildGun(AWeapon* Weapon)
 
 	// A second copy whose magazine can leave the gun, shown only while it is out. The shotgun loads shells one by one
 	USkeletalMeshComponent* GunMesh = Weapon->GetWeaponMesh();
-	if (GunMesh && GunMesh->GetSkeletalMeshAsset() && Weapon->GetWeaponType() != EWeaponType::EWT_ShotGun)
+	if (GunMesh && GunMesh->GetSkeletalMeshAsset() && Weapon->GetWeaponType() != EWeaponType::EWT_ShotGun && !Weapon->LoadsBelt())
 	{
 		const FReferenceSkeleton& Bones = GunMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
 		MagBone = Bones.FindBoneIndex(TEXT("Clip_Bone"));
@@ -716,7 +807,7 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 	const bool bAir = Move && Move->IsFalling();
 	const bool bAim = Character->IsAiming();
 
-	AimAlpha = FMath::FInterpTo(AimAlpha, bAim ? 1.f : 0.f, DeltaTime, 16.f);
+	AimAlpha = FMath::FInterpTo(AimAlpha, bAim && Character->GetBeltLoad() < 0.f ? 1.f : 0.f, DeltaTime, 16.f);
 	SprintAlpha = FMath::FInterpTo(SprintAlpha, Character->IsSprinting() && !bAim && !bAir && Speed > 100.f ? 1.f : 0.f, DeltaTime, 9.f);
 	AirAlpha = FMath::FInterpTo(AirAlpha, bAir ? 1.f : 0.f, DeltaTime, 8.f);
 
@@ -814,11 +905,70 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 	// The bolt: rolled over to the hand, pulled back with it, pushed home again
 	const float Bolt = Weapon->GetBoltAge();
 	BoltHand = Bolt < 0.f || HoldAlpha < 1.f || SwapLower > 0.f ? 0.f : FMath::SmoothStep(0.24f, 0.45f, Bolt) * (1.f - FMath::SmoothStep(1.09f, 1.34f, Bolt));
+	// The machine gun's handle is racked with the same hand, last thing in its reload
+	const float Belt = Character->GetBeltLoad();
+	if (Belt >= 0.f) BoltHand = FMath::SmoothStep(0.84f, 0.88f, Belt) * (1.f - FMath::SmoothStep(0.955f, 0.99f, Belt));
 	if (BoltHand > 0.f)
 	{
 		const float Pulled = FMath::SmoothStep(0.57f, 0.73f, Bolt) * (1.f - FMath::SmoothStep(0.81f, 0.96f, Bolt));
 		Offset += FVector(3.5f - 1.6f * Pulled, -1.2f, 0.6f - 0.8f * Pulled) * BoltHand * Loose;
 		Turned += FRotator(3.f + 2.5f * Pulled, -4.f, -13.f + 3.f * Pulled) * BoltHand * Loose;
+	}
+
+	// Laying in a belt: the left hand's work goes through the gun. It is held in one hand, so it follows on springs and swings past a little
+	struct FBeat { float At; FVector Move; FVector Turn; };   // share of the reload; cm forward, right, up; pitch, yaw, roll
+	static const FBeat Beats[] = {
+		{ 0.00f, FVector(0., 0., 0.), FVector(0., 0., 0.) },
+		{ 0.045f, FVector(2.5, -1.8, -1.6), FVector(2., -2., 7.) },       // a short dip before it comes up
+		{ 0.10f, FVector(8.5, -5.5, 0.8), FVector(8., -8., 17.) },        // open side to the eyes
+		{ 0.18f, FVector(8., -5., 2.8), FVector(13., -7., 13.) },         // lifted along with the cover
+		{ 0.25f, FVector(9., -6., 1.), FVector(7., -9., 22.) },
+		{ 0.30f, FVector(9., -6.8, -1.2), FVector(3., -10., 27.) },       // the box tears at it
+		{ 0.355f, FVector(8.5, -4.8, 2.4), FVector(11., -6.5, 18.) },     // lighter now: springs up
+		{ 0.45f, FVector(10., -6., 1.2), FVector(7., -10., 23.) },        // a look inside
+		{ 0.565f, FVector(9., -6.2, 0.4), FVector(5., -9., 25.) },        // meets the new box
+		{ 0.60f, FVector(8.6, -5., 3.), FVector(11., -7., 17.) },
+		{ 0.632f, FVector(8.8, -5.4, 2.6), FVector(10., -8., 19.) },
+		{ 0.69f, FVector(10.5, -6.6, 1.4), FVector(6., -11., 26.) },      // held still for the belt
+		{ 0.765f, FVector(10., -6.2, 1.), FVector(8., -10., 23.) },
+		{ 0.80f, FVector(9., -5.6, 2.2), FVector(10., -8., 18.) },
+		{ 0.83f, FVector(9.5, -5.4, -1.4), FVector(1., -7., 20.) },       // under the slam
+		{ 0.872f, FVector(6.5, -3.2, 1.), FVector(8., -4., 3.) },         // rolled over to the other hand
+		{ 0.912f, FVector(2.8, -1.2, 0.6), FVector(10., -1., -9.) },      // back with the handle
+		{ 0.945f, FVector(6.2, -1.8, 0.), FVector(2., -2., -3.) },        // and forward as it snaps home
+		{ 1.00f, FVector(0., 0., 0.), FVector(0., 0., 0.) } };
+	FVector WantAt = FVector::ZeroVector, WantTurn = FVector::ZeroVector;
+	if (Belt >= 0.f)
+	{
+		int32 Next = 1;
+		while (Next + 1 < UE_ARRAY_COUNT(Beats) && Beats[Next].At <= Belt) ++Next;
+		const FBeat& From = Beats[Next - 1];
+		const FBeat& To = Beats[Next];
+		const double T = FMath::SmoothStep(0., 1., double((Belt - From.At) / FMath::Max(To.At - From.At, 0.001f)));
+		WantAt = FMath::Lerp(From.Move, To.Move, T);
+		WantTurn = FMath::Lerp(From.Turn, To.Turn, T);
+	}
+	BeltSway = FMath::FInterpConstantTo(BeltSway, Belt >= 0.f && Belt < 0.93f ? 1.f : 0.f, DeltaTime, 3.5f);
+	for (float Left = FMath::Min(DeltaTime, 0.1f); Left > 0.f; Left -= 1.f / 240.f)
+	{
+		const float Dt = FMath::Min(Left, 1.f / 240.f);
+		BeltSpeed += (260. * (WantAt - BeltAt) - 20. * BeltSpeed) * Dt;
+		BeltAt += BeltSpeed * Dt;
+		BeltTurnSpeed += (230. * (WantTurn - BeltTurn) - 17. * BeltTurnSpeed) * Dt;
+		BeltTurn += BeltTurnSpeed * Dt;
+	}
+	Offset += BeltAt;
+	Turned += FRotator(BeltTurn.X, BeltTurn.Y, BeltTurn.Z);
+	if (BeltSway > 0.f)
+	{
+		// One hand cannot hold it still: small drift, and it swings behind every side step and dips with every footfall
+		auto Drift = [Time](float Speed, float Seed) { return FMath::PerlinNoise1D(Time * Speed + Seed) * FirstPersonRig::BeltDrift; };
+		Offset += FVector(Drift(0.9f, 3.f) * 0.5f, Drift(1.3f, 17.f) * 0.8f, Drift(1.6f, 41.f) * 0.7f) * BeltSway;
+		Turned += FRotator(Drift(1.4f, 59.f) * 2.f, Drift(1.1f, 73.f) * 1.8f, Drift(1.2f, 97.f) * 2.8f) * BeltSway;
+		Offset += FVector(-MoveLag.X * 1.8f, -MoveLag.Y * 3.2f, -FMath::Abs(MoveLag.Y) * 0.8f) * BeltSway;
+		Turned += FRotator(-MoveLag.X * 3.f, -MoveLag.Y * 4.5f, MoveLag.Y * 9.f) * BeltSway;
+		Offset += FVector(0.f, Step * 0.9f, -Fall * 0.7f) * BobAmount * BeltSway;
+		Turned += FRotator(-Fall * 1.4f, 0.f, Step * 2.6f) * BobAmount * BeltSway;
 	}
 
 	// Turn about the grip in camera axes
@@ -944,6 +1094,7 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	}
 	else ThrowView = 0.f;
 	Shift = RealGun.Inverse() * GunView * Camera;
+	GunViewNow = GunView;
 	FTransform GunShift = Shift;
 	if (ThrowGun > 0.f)
 	{

@@ -103,6 +103,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 SetTransitionAutomatic(UAnimBlueprint* AnimBlueprint, const FString& Machine, const FString& From, const FString& To, float TriggerTime, float BlendTime);
 
+	/** Adds a section at the end of a montage: Clip stretched to Seconds, with the ReloadFinished notify at FinishAt. An existing section of that name stays as it is. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static bool AddMontageSection(class UAnimMontage* Montage, FName Section, UAnimSequence* Clip, float Seconds, float FinishAt);
 	/** The root bone's reference-pose rotation of the sequence's skeleton. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static FRotator GetRefRootRotation(UAnimSequence* Sequence);

@@ -322,7 +322,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 	}
 }
 
-void UMatchHudWidget::PaintSearchMap(const FHudPaint& P, int32 Layer, TFunctionRef<FVector2f(const FVector&)> ToMap, double Now) const
+void UMatchHudWidget::PaintSearchMap(const FHudPaint& P, int32 Layer, TFunctionRef<FVector2f(const FVector&)> ToMap, double Now, float Mark) const
 {
 	const AShooterGameState* GS = GetWorld()->GetGameState<AShooterGameState>();
 	const AShooterPlayerState* Mine = GetOwningPlayer() ? GetOwningPlayer()->GetPlayerState<AShooterPlayerState>() : nullptr;
@@ -333,9 +333,9 @@ void UMatchHudWidget::PaintSearchMap(const FHudPaint& P, int32 Layer, TFunctionR
 	for (TActorIterator<ABombSite> It(GetWorld()); It; ++It)
 	{
 		const FVector2f At = ToMap(It->GetActorLocation());
-		P.Spun(Layer, At, FVector2f(15.f), UE_PI * 0.25f, FLinearColor(0.02f, 0.02f, 0.03f, 0.85f), FHudPaint::Round());
-		P.Line(Layer + 1, { At + FVector2f(0.f, -10.f), At + FVector2f(10.f, 0.f), At + FVector2f(0.f, 10.f), At + FVector2f(-10.f, 0.f), At + FVector2f(0.f, -10.f) }, Tone, 1.6f);
-		P.Text(Layer + 2, At, It->GetLetter(), FHudPaint::Plain(8), Tone, 0.5f, 0.5f);
+		P.Spun(Layer, At, FVector2f(15.f * Mark), UE_PI * 0.25f, FLinearColor(0.02f, 0.02f, 0.03f, 0.85f), FHudPaint::Round());
+		P.Line(Layer + 1, { At + FVector2f(0.f, -10.f) * Mark, At + FVector2f(10.f, 0.f) * Mark, At + FVector2f(0.f, 10.f) * Mark, At + FVector2f(-10.f, 0.f) * Mark, At + FVector2f(0.f, -10.f) * Mark }, Tone, 1.6f);
+		P.Text(Layer + 2, At, It->GetLetter(), FHudPaint::Plain(FMath::RoundToInt(8.f * Mark)), Tone, 0.5f, 0.5f);
 	}
 	const ABomb* Bomb = ABomb::Get(this);
 	if (Bomb == nullptr || Bomb->IsHidden()) return;

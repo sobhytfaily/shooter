@@ -186,6 +186,7 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 			HUDPackage.bShowCrosshair = EquippedWeapon && !Character->IsSprinting() && !Character->IsElimed() && !Character->IsUsingBomb() && !Character->IsClimbing() && !bOwnSights;
 			HUDPackage.bDotOnly = bAiming;
 			HUDPackage.OpticAlpha = EquippedWeapon && EquippedWeapon->bOpticReticle && Character->FirstPersonRig ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
+			HUDPackage.OpticLabel = EquippedWeapon ? EquippedWeapon->OpticLabel : FString();
 			const bool bHasScope = Character->FirstPersonRig && EquippedWeapon && EquippedWeapon->bThroughScope;
 			HUDPackage.ScopeAlpha = bHasScope && Character->IsScoped() ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
 			HUDPackage.ScopeKick = bHasScope ? Character->FirstPersonRig->GetKick() : 0.f;
@@ -240,8 +241,9 @@ void UCombatComponent::InterpFov(float DeltaTime)
 	if (EquippedWeapon == nullptr || Character == nullptr) return;
 	if (bAiming)
 	{
+		const bool bShoulder = EquippedWeapon->ShoulderZoomFov > 0.f && !Character->IsInFirstPersonView();   // no scope at the eye, no scope zoom
 		// Never wider than the player's own field of view
-		CurrentFov = FMath::FInterpTo(CurrentFov, FMath::Min(Character->IsScoped() && EquippedWeapon->bThroughScope ? ScopeFovs[ScopeStep] : EquippedWeapon->GetZoomedFov(), DefualtFov), DeltaTime, EquippedWeapon->GetZoomInterpSpeed());
+		CurrentFov = FMath::FInterpTo(CurrentFov, FMath::Min(Character->IsScoped() && EquippedWeapon->bThroughScope ? ScopeFovs[ScopeStep] : bShoulder ? EquippedWeapon->ShoulderZoomFov : EquippedWeapon->GetZoomedFov(), DefualtFov), DeltaTime, bShoulder ? ZoomInterpSpeed : EquippedWeapon->GetZoomInterpSpeed());
 	}
 	else
 	{
@@ -275,6 +277,9 @@ void UCombatComponent::FireTimerFinished()
 	bCanFire = true;
 
 	if (EquippedWeapon == nullptr || Character == nullptr) return;
+
+	// The trigger still held as the magazine runs dry: a click where the next shot would have been, although the reload has begun
+	if (bFireButtonPressed && EquippedWeapon->bAutomatic && EquippedWeapon->IsEmpty() && IsHumanControlled()) EquippedWeapon->PlayDryClick();
 
 	if (BurstLeft > 0)
 	{
@@ -363,6 +368,8 @@ void UCombatComponent::Fire()
 	// Pressing fire on an empty weapon starts a reload (fallback for any missed auto-reload trigger)
 	if (EquippedWeapon && EquippedWeapon->IsEmpty())
 	{
+		// Heard on every pull, but not from the hands that are already loading, swapping or throwing
+		if (IsHumanControlled() && bCanFire && !bLocallyReloading && CombatState == ECombatState::ECS_Unoccupied && !Character->IsUsingBomb()) EquippedWeapon->PlayDryClick();
 		ReloadEmptyWeapon();
 		return;
 	}
@@ -489,6 +496,9 @@ void UCombatComponent::JumpToShotgunEnd()
 }
 bool UCombatComponent::PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount)
 {
+	// Rifle rounds fit the belt: whoever carries the machine gun and no rifle gets them for it
+	auto Has = [this](EWeaponType Type) { return (EquippedWeapon && EquippedWeapon->GetWeaponType() == Type) || (SecondaryWeapon && SecondaryWeapon->GetWeaponType() == Type); };
+	if (weaponType == EWeaponType::EWT_AssualtRifle && Has(EWeaponType::EWT_LMG) && !Has(EWeaponType::EWT_AssualtRifle)) weaponType = EWeaponType::EWT_LMG;
 	int32* Carried = CarriedAmmoMap.Find(weaponType);
 	if (Carried == nullptr || AmmoAmount <= 0 || *Carried >= MaxCarriedAmmo) return false;
 	*Carried = FMath::Clamp(*Carried + AmmoAmount, 0, MaxCarriedAmmo);
@@ -1509,6 +1519,7 @@ void UCombatComponent::OnRep_CarriedAmmo()
 void UCombatComponent::IntializeCarriedAmmo()
 {
 	CarriedAmmoMap.Emplace(EWeaponType::EWT_AssualtRifle, StartingAmmo);
+	CarriedAmmoMap.Emplace(EWeaponType::EWT_LMG, StartingLMGAmmo);
 	CarriedAmmoMap.Emplace(EWeaponType::EWT_RocketLuncher, StartingRocketAmmo);
 	CarriedAmmoMap.Emplace(EWeaponType::EWT_Pistol, StartingPistolAmmo);
 	CarriedAmmoMap.Emplace(EWeaponType::EWT_SMG, StartingSMGAmmo);

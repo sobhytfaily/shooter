@@ -23,7 +23,7 @@ namespace ShooterBindings
 			{ TEXT("Fire"), 0.f, TEXT("Fire") }, { TEXT("Aim"), 0.f, TEXT("Aim") }, { TEXT("Reload"), 0.f, TEXT("Reload") }, { TEXT("FireMode"), 0.f, TEXT("Fire Mode (Rifles)") },
 			{ TEXT("Gernade"), 0.f, TEXT("Frag Grenade (Hold To Cook)") }, { TEXT("SmokeGernade"), 0.f, TEXT("Smoke / Flashbang") }, { TEXT("SwapTactical"), 0.f, TEXT("Choose Smoke Or Flash") },
 			{ TEXT("Equip"), 0.f, TEXT("Pick Up") }, { TEXT("SwapToPrimary"), 0.f, TEXT("Primary Weapon") }, { TEXT("SwapToSecondary"), 0.f, TEXT("Secondary Weapon") }, { TEXT("NextWeapon"), 0.f, TEXT("Next Weapon") },
-			{ TEXT("ChangeFOV"), 0.f, TEXT("First / Third Person") }, { TEXT("Scoreboard"), 0.f, TEXT("Scoreboard") }, { TEXT("Quit"), 0.f, TEXT("Menu"), true, false } };
+			{ TEXT("ChangeFOV"), 0.f, TEXT("First / Third Person") }, { TEXT("Map"), 0.f, TEXT("Big Map") }, { TEXT("Scoreboard"), 0.f, TEXT("Scoreboard") }, { TEXT("Quit"), 0.f, TEXT("Menu"), true, false } };
 		return All;
 	}
 
@@ -39,6 +39,8 @@ namespace ShooterBindings
 	{
 		// Next Weapon has both directions of the wheel: it only gives up the one somebody else wants
 		if (Key.IsValid() && B.Name != TEXT("NextWeapon")) Input->RemoveActionMapping(FInputActionKeyMapping(TEXT("NextWeapon"), Key), false);
+		// The map came later than some players' own keys: whoever had M already keeps it
+		if (Key.IsValid() && B.Name != TEXT("Map")) Input->RemoveActionMapping(FInputActionKeyMapping(TEXT("Map"), Key), false);
 		if (B.Scale == 0.f)
 		{
 			TArray<FInputActionKeyMapping> Maps;
@@ -105,6 +107,7 @@ namespace ShooterBindings
 		auto Has = [Input](const TCHAR* Name) { TArray<FInputActionKeyMapping> Maps; Input->GetActionMappingByName(Name, Maps); return Maps.Num() > 0; };
 		auto Add = [Input](const TCHAR* Name, const FKey& Key) { Input->AddActionMapping(FInputActionKeyMapping(Name, Key), false); };
 		if (!Has(TEXT("FireMode"))) { Add(TEXT("FireMode"), EKeys::B); Add(TEXT("FireMode"), EKeys::Gamepad_DPad_Up); }
+		if (!Has(TEXT("Map"))) Add(TEXT("Map"), EKeys::M);
 		if (!Has(TEXT("CrouchHold"))) Add(TEXT("CrouchHold"), EKeys::C);
 		if (!Has(TEXT("NextWeapon"))) { Add(TEXT("NextWeapon"), EKeys::MouseScrollUp); Add(TEXT("NextWeapon"), EKeys::MouseScrollDown); }
 		if (!Has(TEXT("LeanLeft")) && !Has(TEXT("LeanRight")))

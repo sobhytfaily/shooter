@@ -31,6 +31,12 @@ public:
 	bool IsShowing() const { return bShowing; }
 	/** 0..1: the sights are up and the gun is held normally */
 	float GetSightAlpha() const;
+	/** Where the tube sight's glass is on the screen at this moment, from the gun itself: its middle off the screen's middle and half its opening
+	 *  (shares of half the width; X right, Y down), and how far the gun is rolled. False: no such sight */
+	bool GetOpticView(FVector2f& Middle, float& Half, float& Roll) const;
+	FTransform GunViewNow;   // the gun in camera axes, as placed for this picture
+	/** A knock through the gun, down for plus */
+	void Jolt(float Strength);
 	/** 0..1: how far the last shot still throws the gun */
 	float GetKick() const { return FMath::Clamp(Recoil, 0.f, 1.f); }
 	/** A shot was fired: kick the gun back */
@@ -101,6 +107,10 @@ private:
 	FVector ReachWithRocket(const TArray<FTransform>& Pose, const struct FReferenceSkeleton& Skeleton, const FVector& Moved);
 	void PoseShell(const TArray<FTransform>& Pose, const struct FReferenceSkeleton& Skeleton);
 	int32 MagBone = INDEX_NONE;
+	// Laying in a belt: the gun hangs on springs between the hands. Where it is off its hold, and how fast it moves (cm; pitch, yaw, roll in degrees)
+	FVector BeltAt = FVector::ZeroVector, BeltSpeed = FVector::ZeroVector;
+	FVector BeltTurn = FVector::ZeroVector, BeltTurnSpeed = FVector::ZeroVector;
+	float BeltSway = 0.f;   // 1 while it lasts: steps and strafing go through gun and free hand more
 	float MagInHand = 0.f;
 	float MagReach = 0.f;
 	float MagDistance = 0.f;   // from the hand to the magazine, before corrections

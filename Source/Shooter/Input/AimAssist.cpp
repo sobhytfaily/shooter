@@ -30,7 +30,8 @@ namespace AimAssist
 		Share = 1.f;
 		switch (Type)
 		{
-		case EWeaponType::EWT_AssualtRifle: Range = 6000.f; return true;
+		case EWeaponType::EWT_AssualtRifle:
+		case EWeaponType::EWT_LMG:          Range = 6000.f; return true;
 		case EWeaponType::EWT_SMG:          Range = 3500.f; return true;
 		case EWeaponType::EWT_Pistol:       Range = 4000.f; return true;
 		case EWeaponType::EWT_ShotGun:      Range = 1800.f; return true;

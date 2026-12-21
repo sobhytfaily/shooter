@@ -18,6 +18,7 @@ void UBotBrainComponent::GetPreferredRange(AShooterCharacter* Pawn, float& OutMi
 	if (Pawn == nullptr || !Pawn->GetBotLoadout(Prim, bHasSec, Sec, SecRounds, Frags, Smokes)) return;
 	switch (Prim)
 	{
+	case EWeaponType::EWT_LMG:            OutMin = 900.f;  OutMax = 3000.f; break;
 	case EWeaponType::EWT_ShotGun:        OutMin = 200.f;  OutMax = 650.f;  break;
 	case EWeaponType::EWT_SMG:            OutMin = 300.f;  OutMax = 1300.f; break;
 	case EWeaponType::EWT_Pistol:         OutMin = 300.f;  OutMax = 1200.f; break;

@@ -2,6 +2,8 @@
 
 #include "MatchHudWidget.h"
 #include "HudPaint.h"
+#include "MatchBoardWidget.h"
+#include "Shooter/Input/ShooterBindings.h"
 #include "CharacterOverlay.h"
 #include "Components/TextBlock.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -46,6 +48,7 @@ void UMatchHudWidget::LoadMap()
 		MapCenter = MatchMap::OilCenter;
 		MapSize = MatchMap::OilSize;
 	}
+	MapTitle = Map == TEXT("OilTown") ? TEXT("OIL TOWN") : TEXT("AIRFIELD");
 	MapBrush = FSlateBrush();
 	if (MapLook) MapBrush.SetResourceObject(MapLook);
 	MapBrush.ImageSize = FVector2D(Edge);
@@ -56,6 +59,15 @@ void UMatchHudWidget::LoadMap()
 		TeamPictures[i] = LoadObject<UTexture2D>(nullptr, i == 0 ? TEXT("/Game/BluePrints/HUD/Teams/T_Side_Soldiers.T_Side_Soldiers") : TEXT("/Game/BluePrints/HUD/Teams/T_Side_Locals.T_Side_Locals"));
 		if (TeamPictures[i]) TeamFaces[i].SetResourceObject(TeamPictures[i]);
 	}
+}
+
+void UMatchHudWidget::ToggleMap()
+{
+	if (MapBrush.GetResourceObject() == nullptr) return;
+	AShooterCharacter* Mine = Cast<AShooterCharacter>(GetOwningPlayerPawn());
+	if (!bMapOpen && Mine && Mine->IsAiming()) return;
+	bMapOpen = !bMapOpen;
+	MapOpenedAt = GetWorld()->GetTimeSeconds();
 }
 
 void UMatchHudWidget::PaintMinimap(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer, double Now) const
@@ -76,56 +88,127 @@ void UMatchHudWidget::PaintMinimap(const FGeometry& Geometry, FSlateWindowElemen
 	// Runs show more of what is ahead
 	MapRange = FMath::FInterpTo(MapRange, Me && Me->IsSprinting() ? 5200.f : 4200.f, Dt, 2.5f);
 
-	const FVector2f Pos(Geometry.GetLocalSize().X - Margin - Edge, Margin), Mid = Pos + FVector2f(Edge * 0.5f);
-	const float Scale = Edge * 0.5f / MapRange;
-	const float Turn = -FMath::DegreesToRadians(PC->PlayerCameraManager->GetCameraRotation().Yaw);
+	// Fighting needs the screen: shooting or aiming puts the big map away
+	AShooterCharacter* Mine = Cast<AShooterCharacter>(PC->GetPawn());
+	if (bMapOpen && Mine && (Mine->IsAiming() || Mine->GetLastShotTime() > MapOpenedAt)) bMapOpen = false;
+	// A spring, so pressing the key again half way turns it round smoothly. A touch too far on the way out, straight home on the way back
+	const float Pull = bMapOpen ? 12.5f : 15.f, Calm = bMapOpen ? 0.8f : 1.f;
+	for (float Left = Dt; Left > 0.f; Left -= 1.f / 240.f)
+	{
+		const float Step = FMath::Min(Left, 1.f / 240.f);
+		MapPush += (Pull * Pull * ((bMapOpen ? 1.f : 0.f) - MapOpen) - 2.f * Calm * Pull * MapPush) * Step;
+		MapOpen += MapPush * Step;
+	}
+	if (!bMapOpen && MapOpen < 0.002f) { MapOpen = 0.f; MapPush = 0.f; }
+	const float K = FMath::Clamp(MapOpen, 0.f, 1.f);
+	MapShow = FMath::FInterpConstantTo(MapShow, bMapOpen && MapOpen > 0.6f ? 1.f : 0.f, Dt, bMapOpen ? 1.25f : 7.f);
+	auto Late = [&](float From, float To) { const float T = FMath::Clamp((MapShow - From) / (To - From), 0.f, 1.f); return 1.f - FMath::Cube(1.f - T); };
+
+	const FVector2f S = FVector2f(Geometry.GetLocalSize());
+	const float Side = FMath::Lerp(Edge, FMath::Min(S.Y * 0.8f, S.X * 0.62f), MapOpen);
+	const FVector2f Corner(S.X - Margin - Edge * 0.5f, Margin + Edge * 0.5f);
+	const FVector2f Mid = FMath::Lerp(Corner, S * 0.5f + FVector2f(0.f, 12.f), MapOpen) + FVector2f(0.f, 46.f * FMath::Sin(UE_PI * K));   // swings down a little on its way
+	const FVector2f Pos = Mid - FVector2f(Side * 0.5f);
+	const float Mark = FMath::Lerp(1.f, 1.5f, K);   // the marks grow with it
+	if (K > 0.f)
+	{
+		Layer += 30;   // over everything else on the screen, which goes dark behind it
+		P.Box(Layer - 1, FVector2f(-S.X, 0.f), FVector2f(S.X * 3.f, S.Y), FLinearColor(0.004f, 0.004f, 0.007f, 0.62f * K));
+	}
+
+	// Round the player and turning with the view in the corner; the whole level with north up when it is open
+	const float Range = FMath::Exp(FMath::Lerp(FMath::Loge(MapRange), FMath::Loge(MapSize * 0.5f), K));
+	const FVector2D ViewAt = FMath::Lerp(MapAt, MapCenter, double(FMath::SmoothStep(0.f, 1.f, K)));
+	const float Scale = Side * 0.5f / Range;
+	const float Yaw = FMath::DegreesToRadians(PC->PlayerCameraManager->GetCameraRotation().Yaw);
+	const float Turn = -FMath::UnwindRadians(Yaw) * (1.f - K);
 	const float Sn = FMath::Sin(Turn), Cs = FMath::Cos(Turn);
 	auto ToMap = [&](const FVector2D& World)
 	{
-		const FVector2f D(float(World.Y - MapAt.Y) * Scale, -float(World.X - MapAt.X) * Scale);
+		const FVector2f D(float(World.Y - ViewAt.Y) * Scale, -float(World.X - ViewAt.X) * Scale);
 		return Mid + FVector2f(D.X * Cs - D.Y * Sn, D.X * Sn + D.Y * Cs);
 	};
 	auto ToEdge = [&](FVector2f At)
 	{
 		// A little rounder than the frame, so nothing sticks out of its corners
 		const FVector2f D = At - Mid;
-		const float Over = FMath::Pow(FMath::Pow(FMath::Abs(D.X), 5.f) + FMath::Pow(FMath::Abs(D.Y), 5.f), 0.2f) / (Edge * 0.5f - 10.f);
+		const float Over = FMath::Pow(FMath::Pow(FMath::Abs(D.X), 5.f) + FMath::Pow(FMath::Abs(D.Y), 5.f), 0.2f) / (Side * 0.5f - 10.f);
 		return Over > 1.f ? Mid + D / Over : At;
 	};
 
 	// Soft shadow, then the map itself: the material turns, rounds and shades it
 	for (int32 i = 0; i < 4; ++i)
 	{
-		const FSlateRoundedBoxBrush Shade(FLinearColor::White, 21.f + i * 2.f);
-		P.Box(Layer, Pos - FVector2f(1.f + i * 2.f, 0.f + i * 1.5f), FVector2f(Edge + 2.f + i * 4.f, Edge + 2.f + i * 4.f), FLinearColor(0.f, 0.f, 0.f, 0.16f), &Shade);
+		const float Soft = (i * 2.f) * (1.f + 3.f * K);
+		const FSlateRoundedBoxBrush Shade(FLinearColor::White, 21.f + Soft);
+		P.Box(Layer, Pos - FVector2f(1.f + Soft, Soft * 0.75f), FVector2f(Side + 2.f + Soft * 2.f), FLinearColor(0.f, 0.f, 0.f, 0.16f), &Shade);
 	}
 	if (MapLook)
 	{
-		const FVector2D From((MapAt.Y - MapCenter.Y) / MapSize + 0.5, 0.5 - (MapAt.X - MapCenter.X) / MapSize);
+		const FVector2D From((ViewAt.Y - MapCenter.Y) / MapSize + 0.5, 0.5 - (ViewAt.X - MapCenter.X) / MapSize);
 		MapLook->SetVectorParameterValue(TEXT("At"), FLinearColor(From.X, From.Y, 0.f, 0.f));
 		MapLook->SetVectorParameterValue(TEXT("Turn"), FLinearColor(Sn, Cs, 0.f, 0.f));
-		MapLook->SetScalarParameterValue(TEXT("Span"), MapRange * 2.f / MapSize);
-		MapLook->SetScalarParameterValue(TEXT("Px"), Edge);
+		MapLook->SetScalarParameterValue(TEXT("Span"), Range * 2.f / MapSize);
+		MapLook->SetScalarParameterValue(TEXT("Px"), Side);
+		MapLook->SetScalarParameterValue(TEXT("Light"), FMath::Lerp(1.f, 1.55f, K));   // easier to read when it is big
 	}
-	P.Box(Layer, Pos, FVector2f(Edge), FLinearColor::White, &MapBrush);
+	P.Box(Layer, Pos, FVector2f(Side), FLinearColor::White, &MapBrush);
+	const FVector2f Here = ToMap(MapAt);
+	auto Clip = [&]() { Out.PushClip(FSlateClippingZone(Geometry.MakeChild(FVector2f(Side - 4.f), FSlateLayoutTransform(Pos + FVector2f(2.f))))); };
+
+	if (MapShow > 0.f)
+	{
+		Clip();
+		// Fine squares, drawn from the middle outwards
+		const float Drawn = Side * 0.5f * Late(0.f, 0.55f);
+		for (int32 i = 1; i < 6; ++i)
+		{
+			const float At = Side * (i / 6.f - 0.5f);
+			const FLinearColor Fine(1.f, 0.96f, 0.9f, 0.075f);
+			P.Box(Layer + 1, Mid + FVector2f(At - 0.5f, -Drawn), FVector2f(1.f, Drawn * 2.f), Fine);
+			P.Box(Layer + 1, Mid + FVector2f(-Drawn, At - 0.5f), FVector2f(Drawn * 2.f, 1.f), Fine);
+		}
+		// One scan runs out from the player over the whole level
+		const float Scan = Late(0.f, 1.f);
+		if (bMapOpen && Scan < 1.f)
+		{
+			for (int32 i = 0; i < 9; ++i)
+			{
+				const float R = Side * 1.25f * Scan - i * 7.f;
+				if (R > 2.f) P.Ring(Layer + 1, Here, R, Amber * FLinearColor(1.f, 1.f, 1.f, (i == 0 ? 0.75f : 0.17f * (1.f - i / 9.f)) * (1.f - Scan * Scan)), i == 0 ? 2.f : 7.f);
+			}
+		}
+		Out.PopClip();
+	}
 
 	// What the player sees
 	const float HalfView = FMath::DegreesToRadians(FMath::Clamp(PC->PlayerCameraManager->GetFOVAngle(), 10.f, 120.f) * 0.5f);
-	for (const float Side : { -1.f, 1.f })
+	auto Look = [&](float Aside) { return FVector2f(FMath::Sin(Yaw + Turn + Aside), -FMath::Cos(Yaw + Turn + Aside)); };
+	for (const float Which : { -1.f, 1.f })
 	{
-		const FVector2f Way(FMath::Sin(HalfView * Side), -FMath::Cos(HalfView * Side));
-		P.Line(Layer + 1, { Mid + Way * 12.f, Mid + Way * 46.f }, FLinearColor(1.f, 1.f, 1.f, 0.22f), 1.5f);
+		const FVector2f Way = Look(HalfView * Which);
+		P.Line(Layer + 1, { Here + Way * 12.f * Mark, Here + Way * FMath::Lerp(46.f, 84.f, K) }, FLinearColor(1.f, 1.f, 1.f, 0.22f * (1.f - 0.5f * K)), 1.5f);
+	}
+	if (K > 0.f)
+	{
+		const FLinearColor Near = Amber * FLinearColor(1.f, 1.f, 1.f, 0.42f * K), Far = Amber * FLinearColor(1.f, 1.f, 1.f, 0.f);
+		constexpr int32 Slices = 8;
+		for (int32 i = 0; i < Slices; ++i)
+		{
+			const FVector2f A = Here + Look(HalfView * (2.f * i / Slices - 1.f)) * 92.f, B = Here + Look(HalfView * (2.f * (i + 1) / Slices - 1.f)) * 92.f;
+			P.Quad(Layer + 1, { Here, A, B, B }, { Near, Far, Far, Far });
+		}
 	}
 
-	const AShooterPlayerState* Mine = PC->GetPlayerState<AShooterPlayerState>();
-	const ETeam MyTeam = Mine ? Mine->GetTeam() : ETeam::ET_NoTeam;
+	const AShooterPlayerState* MyState = PC->GetPlayerState<AShooterPlayerState>();
+	const ETeam MyTeam = MyState ? MyState->GetTeam() : ETeam::ET_NoTeam;
 	auto FlagMark = [&](const FVector& At, ETeam Team, bool bHome)
 	{
 		const FVector2f M = ToEdge(ToMap(FVector2D(At)));
 		const FLinearColor C = Team == ETeam::ET_GreenTeam ? TeamGreen : White;
-		if (bHome) { P.Ring(Layer + 1, M, 8.f, C, 2.f); return; }
-		P.Box(Layer + 3, M + FVector2f(-5.f, -9.f), FVector2f(2.f, 16.f), FLinearColor(0.f, 0.f, 0.f, 0.8f));
-		P.Box(Layer + 4, M + FVector2f(-4.f, -8.f), FVector2f(11.f, 8.f), C);
+		if (bHome) { P.Ring(Layer + 1, M, 8.f * Mark, C, 2.f); return; }
+		P.Box(Layer + 3, M + FVector2f(-5.f, -9.f) * Mark, FVector2f(2.f, 16.f) * Mark, FLinearColor(0.f, 0.f, 0.f, 0.8f));
+		P.Box(Layer + 4, M + FVector2f(-4.f, -8.f) * Mark, FVector2f(11.f, 8.f) * Mark, C);
 	};
 	for (TActorIterator<AFlagZone> It(GetWorld()); It; ++It) FlagMark(It->GetActorLocation(), It->Team, true);
 	for (TActorIterator<AFlag> It(GetWorld()); It; ++It)
@@ -133,7 +216,7 @@ void UMatchHudWidget::PaintMinimap(const FGeometry& Geometry, FSlateWindowElemen
 		if (!It->IsHidden()) FlagMark(It->GetActorLocation(), It->GetTeam(), false);
 	}
 
-	PaintSearchMap(P, Layer + 1, [&](const FVector& At) { return ToEdge(ToMap(FVector2D(At))); }, Now);
+	PaintSearchMap(P, Layer + 1, [&](const FVector& At) { return ToEdge(ToMap(FVector2D(At))); }, Now, Mark);
 
 	const float World = GetWorld()->GetTimeSeconds();
 	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
@@ -146,8 +229,15 @@ void UMatchHudWidget::PaintMinimap(const FGeometry& Geometry, FSlateWindowElemen
 		{
 			// Friends always show, also from the edge
 			const FVector2f M = ToEdge(At);
-			P.Arrow(Layer + 2, M, 13.f, FMath::DegreesToRadians(Other->GetActorRotation().Yaw) + Turn, FLinearColor(0.f, 0.f, 0.f, 0.75f));
-			P.Arrow(Layer + 3, M, 9.f, FMath::DegreesToRadians(Other->GetActorRotation().Yaw) + Turn, HudColor::Friend);
+			P.Arrow(Layer + 2, M, 13.f * Mark, FMath::DegreesToRadians(Other->GetActorRotation().Yaw) + Turn, FLinearColor(0.f, 0.f, 0.f, 0.75f));
+			P.Arrow(Layer + 3, M, 9.f * Mark, FMath::DegreesToRadians(Other->GetActorRotation().Yaw) + Turn, HudColor::Friend);
+			if (const float Named = Late(0.35f, 0.8f); Named > 0.f)
+			{
+				FSlateFontInfo Small = FHudPaint::Plain(9);
+				Small.OutlineSettings.OutlineSize = 1;
+				Small.OutlineSettings.OutlineColor = FLinearColor(0.f, 0.f, 0.f, 0.8f * Named);
+				P.Text(Layer + 4, M + FVector2f(0.f, 12.f), PS->GetPlayerName(), Small, White * FLinearColor(1.f, 1.f, 1.f, 0.9f * Named), 0.5f, 0.f);
+			}
 			continue;
 		}
 		// Enemies only give themselves away by shooting. One wave at a time each
@@ -158,7 +248,7 @@ void UMatchHudWidget::PaintMinimap(const FGeometry& Geometry, FSlateWindowElemen
 			Wave.At = FVector2D(Other->GetActorLocation()) + FVector2D(1.0, 0.0).GetRotated(FMath::FRandRange(0.f, 360.f)) * FMath::FRandRange(MatchMap::MissNear, MatchMap::MissFar);
 		}
 	}
-	Out.PushClip(FSlateClippingZone(Geometry.MakeChild(FVector2f(Edge - 4.f), FSlateLayoutTransform(Pos + FVector2f(2.f)))));
+	Clip();
 	for (auto It = ShotWaves.CreateIterator(); It; ++It)
 	{
 		const float T = (World - It->Value.Start) / MatchMap::WaveSeconds;
@@ -166,7 +256,7 @@ void UMatchHudWidget::PaintMinimap(const FGeometry& Geometry, FSlateWindowElemen
 		const FVector2f At = ToMap(It->Value.At);
 		const float Reach = MatchMap::WaveReach * Scale;
 		const FLinearColor WaveRed(1.f, 0.035f, 0.025f, 1.f);
-		if (FMath::Max(FMath::Abs(At.X - Mid.X), FMath::Abs(At.Y - Mid.Y)) > Edge * 0.5f + Reach * 0.5f) continue;
+		if (FMath::Max(FMath::Abs(At.X - Mid.X), FMath::Abs(At.Y - Mid.Y)) > Side * 0.5f + Reach * 0.5f) continue;
 		// Soft red haze, then three rings running out of it
 		const float Haze = FMath::Sin(UE_PI * FMath::Min(1.f, T * 1.15f));
 		for (int32 i = 1; i <= 5; ++i)
@@ -176,22 +266,65 @@ void UMatchHudWidget::PaintMinimap(const FGeometry& Geometry, FSlateWindowElemen
 		}
 		for (int32 i = 0; i < 3; ++i)
 		{
-			const float K = T * 1.45f - i * 0.2f;
-			if (K <= 0.f || K >= 1.f) continue;
-			const float Grow = 1.f - FMath::Square(1.f - K);
-			P.Ring(Layer + 2, At, 3.f + Reach * Grow, WaveRed * FLinearColor(1.f, 1.f, 1.f, (1.f - i * 0.2f) * (1.f - K * K)), 2.6f - i * 0.4f);
+			const float Out01 = T * 1.45f - i * 0.2f;
+			if (Out01 <= 0.f || Out01 >= 1.f) continue;
+			const float Grow = 1.f - FMath::Square(1.f - Out01);
+			P.Ring(Layer + 2, At, 3.f + Reach * Grow, WaveRed * FLinearColor(1.f, 1.f, 1.f, (1.f - i * 0.2f) * (1.f - Out01 * Out01)), 2.6f - i * 0.4f);
 		}
 	}
 	Out.PopClip();
 
-	// The player, always pointing up
-	P.Arrow(Layer + 4, Mid, 17.f, 0.f, FLinearColor(0.f, 0.f, 0.f, 0.8f));
-	P.Arrow(Layer + 5, Mid + FVector2f(0.f, 0.5f), 12.f, 0.f, Amber);
+	// The player: pointing up in the corner, the way they look on the big map
+	if (K > 0.f)
+	{
+		const float Beat = FMath::Frac(float(Now) * 0.7f);
+		P.Ring(Layer + 3, Here, 12.f + 20.f * Beat, Amber * FLinearColor(1.f, 1.f, 1.f, 0.8f * K * FMath::Square(1.f - Beat)), 2.f);
+	}
+	P.Arrow(Layer + 4, Here, 17.f * Mark, Yaw + Turn, FLinearColor(0.f, 0.f, 0.f, 0.8f));
+	P.Arrow(Layer + 5, Here + FVector2f(0.f, 0.5f), 12.f * Mark, Yaw + Turn, Amber);
 
 	// North, riding on the frame
-	const FVector2f NorthAt = ToEdge(Mid + FVector2f(Sn, -Cs) * Edge);
+	const FVector2f NorthAt = ToEdge(Mid + FVector2f(Sn, -Cs) * Side);
 	P.Box(Layer + 5, NorthAt - FVector2f(8.f), FVector2f(16.f), FLinearColor(0.03f, 0.03f, 0.04f, 0.92f), FHudPaint::Disc());
 	P.Text(Layer + 6, NorthAt, TEXT("N"), FHudPaint::Plain(8), White, 0.5f, 0.5f);
+
+	if (MapShow <= 0.f) return;
+	// Corners closing in on the frame, the name of the place running in above, what the marks mean below
+	const float In = Late(0.f, 0.5f);
+	const float Gap = FMath::Lerp(34.f, 9.f, In), Arm = 30.f * In;
+	for (const float X : { -1.f, 1.f })
+	{
+		for (const float Y : { -1.f, 1.f })
+		{
+			const FVector2f C = Mid + FVector2f(X, Y) * (Side * 0.5f + Gap);
+			P.Line(Layer + 5, { C - FVector2f(X * Arm, 0.f), C, C - FVector2f(0.f, Y * Arm) }, Amber * FLinearColor(1.f, 1.f, 1.f, In), 2.5f);
+		}
+	}
+	const float Word = Late(0.12f, 0.6f);
+	auto Faded = [&](int32 Size) { FSlateFontInfo F = P.Font(Size); F.OutlineSettings.OutlineColor.A *= Word; return F; };
+	const float Top = Pos.Y - 22.f, Bottom = Pos.Y + Side + 24.f;
+	P.Text(Layer + 6, FVector2f(Pos.X + 6.f - 40.f * (1.f - Word), Top), MapTitle, Faded(24), White * FLinearColor(1.f, 1.f, 1.f, Word), 0.f, 1.f);
+	P.Text(Layer + 6, FVector2f(Pos.X + Side - 6.f + 40.f * (1.f - Word), Top - 3.f), UMatchBoardWidget::ModeName(this), Faded(13), Amber * FLinearColor(1.f, 1.f, 1.f, Word), 1.f, 1.f);
+
+	const float Foot = Late(0.3f, 0.85f);
+	const FLinearColor Faint = Muted * FLinearColor(1.f, 1.f, 1.f, Foot);
+	const FSlateFontInfo Small = FHudPaint::Plain(10);
+	float X = Pos.X + 14.f;
+	P.Arrow(Layer + 6, FVector2f(X, Bottom), 11.f, 0.f, Amber * FLinearColor(1.f, 1.f, 1.f, Foot));
+	X += 14.f; X += P.Text(Layer + 6, FVector2f(X, Bottom), TEXT("YOU"), Small, Faint, 0.f, 0.5f).X + 26.f;
+	if (MyTeam != ETeam::ET_NoTeam)
+	{
+		P.Arrow(Layer + 6, FVector2f(X, Bottom), 11.f, 0.f, HudColor::Friend * FLinearColor(1.f, 1.f, 1.f, Foot));
+		X += 14.f; X += P.Text(Layer + 6, FVector2f(X, Bottom), TEXT("TEAM"), Small, Faint, 0.f, 0.5f).X + 26.f;
+	}
+	P.Ring(Layer + 6, FVector2f(X, Bottom), 5.f, FLinearColor(1.f, 0.05f, 0.035f, Foot), 2.f);
+	X += 14.f; P.Text(Layer + 6, FVector2f(X, Bottom), TEXT("GUNFIRE"), Small, Faint, 0.f, 0.5f);
+	const FString Key = ShooterBindings::PromptFor(this, TEXT("Map"));
+	const FVector2f Shut = P.Text(Layer + 6, FVector2f(Pos.X + Side - 6.f, Bottom), TEXT("CLOSE"), Small, Faint, 1.f, 0.5f);
+	const float Wide = FMath::Max(22.f, P.Measure(Key, Small).X + 12.f);
+	const FVector2f Cap(Pos.X + Side - 14.f - Shut.X - Wide, Bottom - 11.f);
+	P.Box(Layer + 5, Cap, FVector2f(Wide, 22.f), White * FLinearColor(1.f, 1.f, 1.f, 0.92f * Foot), FHudPaint::Round());
+	P.Text(Layer + 6, Cap + FVector2f(Wide * 0.5f, 11.f), Key, Small, FLinearColor(0.02f, 0.02f, 0.03f, Foot), 0.5f, 0.5f);
 }
 
 void UMatchHudWidget::PaintStats(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer, double Now) const

@@ -431,6 +431,7 @@ void AShooterPlayerController::SetupInputComponent()
 	InputComponent->BindAction("Quit", IE_Pressed, this, &AShooterPlayerController::ShowReturnToMainMenu);
 	InputComponent->BindAction("Scoreboard", IE_Pressed,  this, &AShooterPlayerController::ShowScoreboard);
 	InputComponent->BindAction("Scoreboard", IE_Released, this, &AShooterPlayerController::HideScoreboard);
+	InputComponent->BindAction("Map", IE_Pressed, this, &AShooterPlayerController::ToggleMap);
 }
 
 void AShooterPlayerController::ShowScoreboard()
@@ -439,6 +440,12 @@ void AShooterPlayerController::ShowScoreboard()
 	if (Screen == nullptr || Screen->IsResult() || Screen->IsInViewport()) return;
 	Screen->Open();
 	Screen->AddToViewport(10);   // above the game HUD
+}
+
+void AShooterPlayerController::ToggleMap()
+{
+	ShooterHUD = ShooterHUD == nullptr ? Cast<AShooterHud>(GetHUD()) : ShooterHUD;
+	if (ShooterHUD && ShooterHUD->CharaterOverlay && !(Board && Board->IsResult())) ShooterHUD->CharaterOverlay->ToggleMap();
 }
 
 void AShooterPlayerController::HideScoreboard()

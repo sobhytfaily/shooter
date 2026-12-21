@@ -1737,6 +1737,18 @@ void AShooterCharacter::PlayFireMontage(bool bAiming)
 			}
 	}
 }
+float AShooterCharacter::GetBeltLoad() const
+{
+	const AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr;
+	const UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (Gun == nullptr || !Gun->LoadsBelt() || Anim == nullptr || ReloadMontage == nullptr || bElimed || !Anim->Montage_IsPlaying(ReloadMontage)) return -1.f;
+	const int32 Section = ReloadMontage->GetSectionIndex(FName("LMG"));
+	const float At = Anim->Montage_GetPosition(ReloadMontage);
+	if (Section == INDEX_NONE || ReloadMontage->GetSectionIndexFromPosition(At) != Section) return -1.f;
+	const float Load = (At - ReloadMontage->GetAnimCompositeSection(Section).GetTime()) / FMath::Max(ReloadMontage->GetSectionLength(Section), 0.1f);
+	return Load < 0.995f ? Load : -1.f;
+}
+
 float AShooterCharacter::GetRocketLoad() const
 {
 	const AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr;
@@ -1797,6 +1809,11 @@ void AShooterCharacter::UpdateReloadRound()
 {
 	if (GetNetMode() == NM_DedicatedServer || GetMesh() == nullptr) return;
 	AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr;
+	if (Gun && Gun->LoadsBelt())
+	{
+		const float Jolt = Gun->ShowReload(GetBeltLoad());
+		if (Jolt != 0.f && FirstPersonRig) FirstPersonRig->Jolt(Jolt);
+	}
 	const float Load = GetRocketLoad();
 	const bool bShow = Load > 0.22f && Load < 0.97f;
 	if (ReloadRound == nullptr)
@@ -1840,12 +1857,15 @@ void AShooterCharacter::PlayReloadMontage()
 	{
 		if (ReloadMontage)
 		{			
-			AnimInstance->Montage_Play(ReloadMontage);
+			AnimInstance->Montage_Play(ReloadMontage, FMath::Max(Combat->EquippedWeapon->ReloadSpeed, 0.1f));
 			FName SectionName;
 			switch (Combat->EquippedWeapon->GetWeaponType())
 			{
 			case EWeaponType::EWT_AssualtRifle:
 				SectionName = FName("Rifle");
+				break;
+			case EWeaponType::EWT_LMG:
+				SectionName = FName("LMG");
 				break;
 
 			case EWeaponType::EWT_RocketLuncher:
@@ -2612,11 +2632,12 @@ void AShooterCharacter::ClientSprintRejected_Implementation()
 
 float AShooterCharacter::GetGroundMoveSpeed(bool bAim, bool bSprint) const
 {
+	const float Load = Combat && Combat->EquippedWeapon ? Combat->EquippedWeapon->CarrySpeed : 1.f;
 	if (bAim && Combat)
 	{
-		return Combat->AimWalkSpeed;
+		return Combat->AimWalkSpeed * Load;
 	}
-	return bSprint ? SprintSpeed : WalkSpeed;
+	return (bSprint ? SprintSpeed : WalkSpeed) * Load;
 }
 
 bool AShooterCharacter::IsAimingConst() const
@@ -2936,6 +2957,8 @@ bool AShooterCharacter::IsPlayingHandsAction() const
 	for (const UAnimMontage* Montage : { ReloadMontage, ThrowGrenadeMontage, SwapMontage, ElimMontage })
 	{
 		// Active, not playing: a held grenade is a paused montage
+		// The belt is laid in with the gun held as ever: only the left hand works
+		if (Montage && Montage == ReloadMontage && Anim->Montage_GetCurrentSection(Montage) == FName("LMG")) continue;
 		if (Montage && Anim->Montage_IsActive(Montage)) return true;
 	}
 	return false;

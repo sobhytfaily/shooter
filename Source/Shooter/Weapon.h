@@ -64,6 +64,38 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		float FireDelay = 0.5f;
 
+	/** Share of the usual walking, running and aiming speed while this is in the hands: a heavy gun is slower to carry */
+	UPROPERTY(EditAnywhere, Category = "Combat")
+		float CarrySpeed = 1.f;
+	/** How fast the reload is played: below 1 takes longer */
+	UPROPERTY(EditAnywhere, Category = "Combat")
+		float ReloadSpeed = 1.f;
+
+	// ---------------- A gun loaded with a belt: its own parts, hand and sounds, all led by how far the reload is (0..1)
+	/** Cover, box, belt and handle over the whole reload */
+	UPROPERTY(EditAnywhere, Category = "Reload") TObjectPtr<class UAnimSequence> ReloadMotion;
+	UPROPERTY(EditAnywhere, Category = "Reload") TArray<FReloadKey> ReloadHand;
+	UPROPERTY(EditAnywhere, Category = "Reload") TArray<FReloadCue> ReloadCues;
+	bool LoadsBelt() const { return ReloadMotion != nullptr && ReloadHand.Num() > 1; }
+	/** Shows the parts at this share of the reload and plays what is due; below 0: not reloading. Returns the jolt of this moment */
+	float ShowReload(float Load);
+	FReloadKey GetReloadHand(float Load) const;
+	float ReloadShown = -1.f;
+	/** Rings out after the last shot of a burst */
+	UPROPERTY(EditAnywhere, Category = "Combat") TObjectPtr<class USoundBase> BurstTail;
+	FTimerHandle TailTimer;
+	void PlayTail();
+	/** The trigger on an empty magazine. Only the player hears it */
+	void PlayDryClick();
+	UPROPERTY(EditAnywhere, Category = "Combat") TObjectPtr<class USoundBase> DryClick;
+	double DryClickedAt = -10.0;
+	/** Field of view when aiming over the shoulder, for a gun whose own zoom belongs to its scope; 0 = ZoomedFov there as well */
+	UPROPERTY(EditAnywhere, Category = "Zoom") float ShoulderZoomFov = 0.f;
+	/** Tube sight with its own reticle: half its opening and how far its back end is ahead of the grip, cm. 0 = none */
+	UPROPERTY(EditAnywhere, Category = "First Person") float OpticOpening = 0.f;
+	UPROPERTY(EditAnywhere, Category = "First Person") float OpticBack = 0.f;
+	UPROPERTY(EditAnywhere, Category = "First Person") FString OpticLabel;
+
 	/** Worked by hand after every shot. The bolt itself moves in the fire animation, see docs/props/make_bolt.py */
 	bool HasBolt() const { return WeaponType == EWeaponType::EWT_SniperRifle; }
 	/** Seconds since the shot while the bolt is being worked, else -1 */

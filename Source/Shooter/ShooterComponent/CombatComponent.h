@@ -378,6 +378,8 @@ protected:
 	UPROPERTY(EditAnywhere)
 	int32 StartingAmmo = 30;
 	UPROPERTY(EditAnywhere)
+	int32 StartingLMGAmmo = 100;
+	UPROPERTY(EditAnywhere)
 	int32 StartingRocketAmmo = 4;
 	UPROPERTY(EditAnywhere)
 		int32 StartingPistolAmmo = 15;

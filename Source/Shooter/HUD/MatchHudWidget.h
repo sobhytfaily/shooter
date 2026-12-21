@@ -19,6 +19,8 @@ class SHOOTER_API UMatchHudWidget : public UUserWidget
 public:
 	/** Font family to draw with (the overlay passes its own ammo text font) */
 	void SetBaseFont(const FSlateFontInfo& InFont) { BaseFont = InFont; bHasFont = true; }
+	/** The minimap comes out of its corner and shows the whole level, or goes back */
+	void ToggleMap();
 
 	// Top right corner: the map, the player's numbers under it, then the kill feed
 	static constexpr float Margin = 28.f;
@@ -39,6 +41,12 @@ private:
 	TMap<uint8, TObjectPtr<class UTexture2D>> WeaponIcons;
 	class UTexture2D* IconFor(uint8 WeaponType) const;
 
+	/** Tube sight: darker outside it, shaded glass, etched lines and a lit reticle. MatchHudOptic.cpp */
+	void PaintOptic(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Base, FVector2f Glass, float R, float Roll, float Alpha, const FString& Label) const;
+
+	/** The machine gun's magazine: its box with the count, and the belt running out of it into the gun. MatchHudBelt.cpp */
+	void PaintBeltBox(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer, FVector2f Pos, const class AWeapon* Weapon, int32 Rounds, int32 Cap, bool bLow, float SinceShot) const;
+
 	// MatchHudTop.cpp
 	void LoadMap();
 	void PaintMinimap(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer, double Now) const;
@@ -46,7 +54,7 @@ private:
 	void PaintScore(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer, double Now) const;
 	// MatchHudSearch.cpp
 	void PaintSearch(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer, double Now) const;
-	void PaintSearchMap(const struct FHudPaint& P, int32 Layer, TFunctionRef<FVector2f(const FVector&)> ToMap, double Now) const;
+	void PaintSearchMap(const struct FHudPaint& P, int32 Layer, TFunctionRef<FVector2f(const FVector&)> ToMap, double Now, float Mark) const;
 	mutable int32 AliveShown[2] = { 0, 0 };
 	mutable double AlivePop[2] = { -10.0, -10.0 };
 	void PaintKill(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer, double Now) const;
@@ -63,6 +71,13 @@ private:
 	mutable FVector2D MapAt = FVector2D::ZeroVector;   // stays where the player died
 	mutable float MapRange = 4200.f;
 	mutable double MapTime = 0.0;
+	// The big map: a spring carries it between the corner (0) and the middle (1); then its details come in
+	mutable bool bMapOpen = false;
+	mutable float MapOpen = 0.f;
+	mutable float MapPush = 0.f;
+	mutable float MapShow = 0.f;
+	mutable float MapOpenedAt = 0.f;
+	FString MapTitle;
 	mutable int32 TeamShown[2] = { -1, -1 };
 	mutable double TeamPop[2] = { -10.0, -10.0 };
 	mutable float TeamShare[2] = { 0.f, 0.f };   // of the leader's score

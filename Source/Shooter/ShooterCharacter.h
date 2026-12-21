@@ -788,6 +788,8 @@ public:
 
 	FORCEINLINE bool getDisabledGameplay() const { return bDisableGameplay; }
 	FORCEINLINE UAnimMontage* GetReloadMontage() const { return ReloadMontage; }
+	/** How far the machine gun's reload is, 0..1; below 0 when there is none */
+	float GetBeltLoad() const;
 	FORCEINLINE UStaticMeshComponent* GetAttachedGernade() const { return AttachedGernade; }
 	FORCEINLINE ULagCompensationComponent* GetLagCompansationComponent() const { return LagCompensation; }
 	void SetHoldingTheFlag(bool bHolding);

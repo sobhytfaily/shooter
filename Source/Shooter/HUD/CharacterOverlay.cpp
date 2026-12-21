@@ -58,6 +58,11 @@ namespace
 	}
 }
 
+void UCharacterOverlay::ToggleMap()
+{
+	if (MatchHud) MatchHud->ToggleMap();
+}
+
 void UCharacterOverlay::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);

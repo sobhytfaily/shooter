@@ -3,6 +3,7 @@
 #include "Camera/PlayerCameraManager.h"
 
 #include "HudPaint.h"
+#include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 #include "ShooterUITheme.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Fonts/FontMeasure.h"
@@ -41,6 +42,7 @@ namespace MatchHud
 		case EWeaponType::EWT_AssualtRifle:   return TEXT("ASSAULT RIFLE");
 		case EWeaponType::EWT_RocketLuncher:  return TEXT("ROCKET LAUNCHER");
 		case EWeaponType::EWT_Pistol:         return TEXT("PISTOL");
+		case EWeaponType::EWT_LMG:            return TEXT("LMG");
 		case EWeaponType::EWT_SMG:            return TEXT("SMG");
 		case EWeaponType::EWT_ShotGun:        return TEXT("SHOTGUN");
 		case EWeaponType::EWT_SniperRifle:    return TEXT("SNIPER RIFLE");
@@ -71,7 +73,7 @@ void UMatchHudWidget::NativeConstruct()
 		{ EWeaponType::EWT_AssualtRifle, TEXT("AR") }, { EWeaponType::EWT_RocketLuncher, TEXT("Rocket") },
 		{ EWeaponType::EWT_Pistol, TEXT("Pistol") }, { EWeaponType::EWT_SMG, TEXT("SMG") },
 		{ EWeaponType::EWT_ShotGun, TEXT("Shotgun") }, { EWeaponType::EWT_SniperRifle, TEXT("Sniper") },
-		{ EWeaponType::EWT_GranadeLuncher, TEXT("GrenadeLauncher") } };
+		{ EWeaponType::EWT_GranadeLuncher, TEXT("GrenadeLauncher") }, { EWeaponType::EWT_LMG, TEXT("LMG") } };
 	for (const TPair<EWeaponType, const TCHAR*>& It : Icons)
 	{
 		const FString Path = FString::Printf(TEXT("/Game/BluePrints/HUD/WeaponIcons/T_WeaponIcon_%s.T_WeaponIcon_%s"), It.Value, It.Value);
@@ -138,7 +140,15 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 		CrosshairTime = Now;
 		CrosshairAlpha = FMath::FInterpConstantTo(CrosshairAlpha, Cross.bShowCrosshair ? 1.f : 0.f, Dt, Cross.bShowCrosshair ? 8.f : 14.f);
 		CrosshairOpen = FMath::FInterpConstantTo(CrosshairOpen, Cross.bDotOnly ? 0.f : 1.f, Dt, 9.f);
-		if (Cross.OpticAlpha > 0.f)
+		// The glass of a tube sight sits in the tube: asked for now, not taken from the last tick, or it would trail behind the gun
+		const AShooterCharacter* Holder = Cast<AShooterCharacter>(PC->GetPawn());
+		FVector2f GlassAt;
+		float Opening = 0.f, Roll = 0.f;
+		if (Cross.OpticAlpha > 0.f && Holder && Holder->FirstPersonRig && Holder->FirstPersonRig->GetOpticView(GlassAt, Opening, Roll))
+		{
+			PaintOptic(AllottedGeometry, OutDrawElements, Base, S * 0.5f + GlassAt * S.X * 0.5f, Opening * S.X * 0.5f, Roll, Cross.OpticAlpha, Cross.OpticLabel);
+		}
+		else if (Cross.OpticAlpha > 0.f)
 		{
 			// Red dot sight: one crisp dot, exactly on the aim point
 			const FVector2f C = S * 0.5f;
@@ -419,6 +429,8 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 	const bool bClip = WType == EWeaponType::EWT_SniperRifle;
 	// Rifles: the curve of their own magazine, from the top down its middle
 	const bool bCurved = WType == EWeaponType::EWT_AssualtRifle;
+	// Machine gun: its box, with the belt folded in it
+	const bool bBelt = WType == EWeaponType::EWT_LMG;
 	constexpr int32 Steps = 24;
 	TArray<FVector2f> Spine;
 	FVector2f CurveMin(0.f), CurveMax(0.f);
@@ -439,7 +451,7 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			CurveMax = FVector2f::Max(CurveMax, Spine[i] + Half);
 		}
 	}
-	const FVector2f MagSize = bClip ? FVector2f(Cap * 9.f + (Cap - 1) * 3.f + 8.f, 62.f) : bCurved ? CurveMax - CurveMin : FVector2f(24.f, 100.f);
+	const FVector2f MagSize = bClip ? FVector2f(Cap * 9.f + (Cap - 1) * 3.f + 8.f, 62.f) : bCurved ? CurveMax - CurveMin : bBelt ? FVector2f(96.f, 100.f) : FVector2f(24.f, 100.f);
 	const FVector2f MagPos(S.X - M - MagSize.X, S.Y - M - MagSize.Y);
 	const FGeometry MagGeo = Slanted(MagPos, MagSize);
 	const FSlateBrush* Solid = FCoreStyle::Get().GetBrush("WhiteBrush");
@@ -556,6 +568,10 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			Box(MagGeo, LText, FVector2f(X, PadR + BulletH), FVector2f(RW, 2.f), BrassDark, Solid);                              // neck line
 			Box(MagGeo, LFill, FVector2f(X - 0.5f, PadR + RH - 3.f), FVector2f(RW + 1.f, 3.f), BrassDark, Solid);                  // rim
 		}
+	}
+	else if (bBelt)
+	{
+		PaintBeltBox(AllottedGeometry, OutDrawElements, LBack, MagPos, Weapon, FMath::RoundToInt(Shown), Cap, bLow, (float)(Now - FiredFlashTime));
 	}
 	else if (WType == EWeaponType::EWT_ShotGun)
 	{
@@ -706,6 +722,7 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 		{
 			switch (T)
 			{
+			case EWeaponType::EWT_LMG:            return 146.f;
 			case EWeaponType::EWT_SniperRifle:    return 146.f;
 			case EWeaponType::EWT_RocketLuncher:  return 142.f;
 			case EWeaponType::EWT_AssualtRifle:   return 128.f;

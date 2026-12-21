@@ -657,6 +657,8 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		}
 			bUseAimOffsets = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
 			bTransformRightHand = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
+			// Laying in a belt: the gun stays up, the left hand goes from part to part
+			if (ShooterCharacter->GetBeltLoad() >= 0.f) bUseFabrick = bUseAimOffsets = bTransformRightHand = true;
 			if (ShooterCharacter->IsUsingBomb())
 			{
 				bUseFabrick = false;

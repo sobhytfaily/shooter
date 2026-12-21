@@ -29,6 +29,7 @@ public:
 	 bool bShowCrosshair = false;
 	 bool bDotOnly = false;   // third-person aiming: just the aim point
 	 uint8 WeaponType = 0;
+	 FString OpticLabel;
 	 float OpticAlpha = 0.f;   // glowing reticle inside a first-person optic
 	 float ScopeAlpha = 0.f;   // looking through the sniper's scope
 	 float ScopeRadius = 0.f;  // its opening, as a share of the screen height

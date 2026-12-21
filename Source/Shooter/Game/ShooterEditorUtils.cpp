@@ -3,6 +3,7 @@
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimationAsset.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/Skeleton.h"
 #include "Misc/FileHelper.h"
 #include "Components/StaticMeshComponent.h"
@@ -739,6 +740,41 @@ bool UShooterEditorUtils::LeanBoneForward(UAnimSequence* Sequence, FName Bone, f
 	const bool bSet = Sequence->GetController().SetBoneTrackKeys(Bone, Pos, Rot, Scale, false);
 	Sequence->MarkPackageDirty();
 	return bSet;
+#else
+	return false;
+#endif
+}
+
+bool UShooterEditorUtils::AddMontageSection(UAnimMontage* Montage, FName Section, UAnimSequence* Clip, float Seconds, float FinishAt)
+{
+#if WITH_EDITOR
+	if (Montage == nullptr || Clip == nullptr || Seconds <= 0.f || Montage->SlotAnimTracks.Num() == 0) return false;
+	if (Montage->GetSectionIndex(Section) != INDEX_NONE) return true;
+	const FAnimNotifyEvent* Finish = Montage->Notifies.FindByPredicate([](const FAnimNotifyEvent& E) { return E.NotifyName.ToString().Contains(TEXT("ReloadFinished")); });
+	if (Finish == nullptr) return false;
+	const FAnimNotifyEvent Copy = *Finish;
+	const float Start = Montage->GetPlayLength();
+	Montage->Modify();
+	FAnimSegment Segment;
+	Segment.SetAnimReference(Clip, true);
+	Segment.StartPos = Start;
+	Segment.AnimStartTime = 0.f;
+	Segment.AnimEndTime = FMath::Min(Clip->GetPlayLength(), Seconds);
+	Segment.LoopingCount = 1;
+	Segment.AnimPlayRate = Segment.AnimEndTime / Seconds;
+	Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.Add(Segment);
+	Montage->SetCompositeLength(Start + Seconds);
+	const int32 Added = Montage->AddAnimCompositeSection(Section, Start);
+	if (Added == INDEX_NONE) return false;
+	Montage->CompositeSections[Added].NextSectionName = NAME_None;
+	FAnimNotifyEvent& Event = Montage->Notifies.Add_GetRef(Copy);
+	Event.Link(Montage, Start + FinishAt);
+	Event.TriggerTimeOffset = GetTriggerTimeOffsetForType(Montage->CalculateOffsetForNotify(Start + FinishAt));
+	Event.Guid = FGuid::NewGuid();
+	Montage->PostEditChange();
+	Montage->RefreshCacheData();
+	Montage->MarkPackageDirty();
+	return true;
 #else
 	return false;
 #endif
