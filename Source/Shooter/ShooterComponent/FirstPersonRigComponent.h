@@ -59,6 +59,8 @@ public:
 	float FlashSizeAiming = 0.28f;
 	/** This machine's player looks through these eyes */
 	bool IsOwnView() const;
+	/** The gun comes up from below, as after the bomb: the end of the opening dive */
+	void ComeUp() { SwapLower = 1.f; }
 	void Flash(class UParticleSystem* Look);
 	/** The same for a gun whose fire animation holds the flash: the animation lights it some frames after the shot */
 	void FlashOf(const class UAnimationAsset* FireAnimation);

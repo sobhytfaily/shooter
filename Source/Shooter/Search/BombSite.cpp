@@ -35,7 +35,8 @@ void ABombSite::OnConstruction(const FTransform& Transform)
 void ABombSite::OnRep_Look()
 {
 	Paint->SetDecalMaterial(Letters[FMath::Clamp(Index, 0, 1)]);
-	Paint->DecalSize = FVector(120.f, Radius * 0.5f, Radius * 0.5f);
+	// Only the ground: deeper, the letters were painted over the soldiers and the bomb standing on the site
+	Paint->DecalSize = FVector(25.f, Radius * 0.5f, Radius * 0.5f);
 	Paint->MarkRenderStateDirty();
 }
 

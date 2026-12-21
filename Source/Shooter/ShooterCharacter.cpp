@@ -92,6 +92,7 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 	GetMesh()->SetCollisionResponseToChannel(ECC_SkeletalMesh, ECollisionResponse::ECR_Ignore);
 	GetMesh()->SetCollisionResponseToChannel(ECC_HitBox, ECollisionResponse::ECR_Ignore);
 	GetMesh()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	GetMesh()->SetReceivesDecals(false);   // site letters and bullet holes were painted over the body
 	GetMesh()->SetCollisionObjectType(ECollisionChannel::ECC_Pawn);
 
 	// Movement component settings

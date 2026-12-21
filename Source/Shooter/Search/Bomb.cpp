@@ -31,6 +31,7 @@ ABomb::ABomb()
 	RootComponent = Mesh;
 	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Mesh->SetCanEverAffectNavigation(false);
+	Mesh->SetReceivesDecals(false);   // the site letters under it
 	Lamp = CreateDefaultSubobject<UPointLightComponent>(TEXT("Lamp"));
 	Lamp->SetupAttachment(Mesh);
 	Lamp->SetRelativeLocation(FVector(0.f, 0.f, 30.f));

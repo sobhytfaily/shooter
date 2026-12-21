@@ -86,6 +86,8 @@ private:
 	UPROPERTY()
 	TObjectPtr<UMatchIntroWidget> Screen;
 	TWeakObjectPtr<APawn> Soldier;
+	/** The own body and guns, hidden from this view for the last metres of the dive */
+	TArray<TWeakObjectPtr<AActor>> HiddenNear;
 	FVector Middle = FVector::ZeroVector;
 	float Distance = 0.f;
 	float LookPitch = 0.f;

@@ -18,6 +18,7 @@
 #include "Shooter/Search/SpectateCamera.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterHud.h"
+#include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 
 namespace MatchIntro
 {
@@ -193,6 +194,18 @@ void AMatchIntroCamera::Tick(float DeltaTime)
 	FMinimalViewInfo End;
 	Pawn->CalcCamera(DeltaTime, End);
 	Fly(End, GetDive());
+	// The last metres go through the own head: the body and the guns it carries leave this view before the camera gets there
+	if (HiddenNear.Num() == 0 && GetDive() > 0.84f)
+	{
+		TArray<AActor*> Carried;
+		Pawn->GetAttachedActors(Carried, true, true);
+		Carried.Add(Pawn);
+		for (AActor* Each : Carried)
+		{
+			Player->HiddenActors.AddUnique(Each);
+			HiddenNear.Add(Each);
+		}
+	}
 }
 
 void AMatchIntroCamera::Fly(const FMinimalViewInfo& Low, float T)
@@ -249,7 +262,11 @@ void AMatchIntroCamera::Finish()
 	{
 		Pawn->EnableInput(Player);
 		Player->SetViewTarget(Pawn);
+		// The own arms do not pop in: the gun comes up from below, as after the bomb
+		if (const AShooterCharacter* Mine = Cast<AShooterCharacter>(Pawn); Mine && Mine->FirstPersonRig && HiddenNear.Num() > 0) Mine->FirstPersonRig->ComeUp();
 	}
+	for (const TWeakObjectPtr<AActor>& Each : HiddenNear) Player->HiddenActors.Remove(Each.Get());
+	HiddenNear.Reset();
 	HideHud(false);
 	if (Screen) Screen->RemoveFromParent();
 	Destroy();
