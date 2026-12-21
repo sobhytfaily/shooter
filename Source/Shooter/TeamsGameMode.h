@@ -41,6 +41,9 @@ public:
 	float PickedSeconds = 4.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Sides")
 	int32 MaxPerSide = 6;
+	/** How much of a hit a teammate takes: 0 nothing, 1 the same as an enemy */
+	UPROPERTY(EditDefaultsOnly, Category = "Sides")
+	float FriendlyDamage = 0.f;
 protected:
 	void MoveToTeam(AShooterPlayerState* ShooterState, ETeam Side);
 	/** Nobody fills the gaps: real players are spread evenly, whatever they picked */

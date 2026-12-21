@@ -30,6 +30,7 @@
 #include "Shooter/Interfaces/BotAimInterface.h"
 #include "Components/SplineComponent.h"
 #include "Components/SplineMeshComponent.h"
+#include "Shooter/Weapon/ProjectileGranade.h"
 #include "Components/DecalComponent.h"
 #include "Kismet/GameplayStaticsTypes.h"
 #include "Shooter/Weapon/SmokeCloud.h"
@@ -226,13 +227,21 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 		}
 	}
 }
+void UCombatComponent::StepScope(int32 Way)
+{
+	const int32 Last = UE_ARRAY_COUNT(ScopeFovs) - 1;
+	const int32 Next = Way == 0 ? (ScopeStep + 1) % (Last + 1) : FMath::Clamp(ScopeStep + Way, 0, Last);
+	ScopeSteppedAt = FPlatformTime::Seconds();
+	bKnowsScopeZoom = bKnowsScopeZoom || Next != ScopeStep;
+	ScopeStep = Next;
+}
 void UCombatComponent::InterpFov(float DeltaTime)
 {
 	if (EquippedWeapon == nullptr || Character == nullptr) return;
 	if (bAiming)
 	{
 		// Never wider than the player's own field of view
-		CurrentFov = FMath::FInterpTo(CurrentFov, FMath::Min(EquippedWeapon->GetZoomedFov(), DefualtFov), DeltaTime, EquippedWeapon->GetZoomInterpSpeed());
+		CurrentFov = FMath::FInterpTo(CurrentFov, FMath::Min(Character->IsScoped() && EquippedWeapon->bThroughScope ? ScopeFovs[ScopeStep] : EquippedWeapon->GetZoomedFov(), DefualtFov), DeltaTime, EquippedWeapon->GetZoomInterpSpeed());
 	}
 	else
 	{
@@ -504,6 +513,7 @@ void UCombatComponent::UpdateShotBlocked()
 	Params.AddIgnoredActor(EquippedWeapon);
 	FHitResult Hit;
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, FVector(HitTarget), ECC_Visibility, Params)
+		&& Hit.Distance <= ShotBlockedMaxRange
 		&& FVector::DistSquared(Hit.ImpactPoint, FVector(HitTarget)) > FMath::Square(ShotBlockedMinGap))
 	{
 		HUDPackage.bShotBlocked = true;
@@ -642,6 +652,7 @@ void UCombatComponent::LocalFire(const FVector_NetQuantize& TraceHitTarget)
 		Character->PlayFireMontage(bAiming);
 		Character->LastShotTime = GetWorld()->GetTimeSeconds();
 		EquippedWeapon->Fire(TraceHitTarget);
+		CheckNearMiss(TraceHitTarget);
 	}
 }
 
@@ -655,6 +666,7 @@ void UCombatComponent::LocalShotgunFire(const TArray<FVector_NetQuantize>& Trace
 		bLocallyReloading = false;
 		Character->PlayFireMontage(bAiming);
 		Shotgun->FireShotgun(TraceHitTargets);
+		for (const FVector_NetQuantize& Pellet : TraceHitTargets) CheckNearMiss(Pellet);
 		CombatState = ECombatState::ECS_Unoccupied;
 	}
 }
@@ -737,8 +749,43 @@ void UCombatComponent::TakeStartRifle(AWeapon* Rifle)
 	Character->bUseControllerRotationYaw = true;
 }
 
+void UCombatComponent::CheckNearMiss(const FVector& Target) const
+{
+	const UWorld* World = GetWorld();
+	const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	AShooterCharacter* Me = PC ? Cast<AShooterCharacter>(PC->GetPawn()) : nullptr;
+	if (Me == nullptr || Me == Character || Character == nullptr || EquippedWeapon == nullptr || !Me->IsLocallyControlled() || Me->IsElimed() || PC->PlayerCameraManager == nullptr) return;
+	// Teammates' fire is no threat (no teams: everyone is)
+	const ETeam Mine = Me->GetTeam(), Theirs = Character->GetTeam();
+	if (Mine != ETeam::ET_NoTeam && Mine == Theirs) return;
+	const FVector From = EquippedWeapon->GetMuzzleLocation();
+	const FVector Head = PC->PlayerCameraManager->GetCameraLocation();
+	const FVector Body = Me->GetActorLocation();
+	// It hit this player: the blood says so
+	if (FVector::DistSquared2D(Target, Body) < FMath::Square(55.f) && FMath::Abs(Target.Z - Body.Z) < 110.f) return;
+	const FVector Way = Target - From;
+	const float Long = Way.Size();
+	if (Long < 100.f) return;
+	const float Along = FVector::DotProduct(Head - From, Way / Long);
+	if (Along < 100.f || Along > Long + 60.f) return;   // stopped short of the player, or fired from right beside them
+	const FVector Passed = From + Way / Long * FMath::Min(Along, Long);
+	const float Close = FVector::Dist(Passed, Head);
+	constexpr float Near = 25.f, Far = 160.f;
+	if (Close > Far) return;
+	Me->NoteNearMiss(1.f - FMath::SmoothStep(Near, Far, Close), Passed);
+}
+
+void UCombatComponent::CancelReload()
+{
+	bLocallyReloading = false;
+	UAnimInstance* Anim = Character && Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
+	if (UAnimMontage* Montage = Character ? Character->GetReloadMontage() : nullptr; Anim && Montage && Anim->Montage_IsPlaying(Montage)) Anim->Montage_Stop(0.15f, Montage);
+	if (Character && Character->HasAuthority() && CombatState == ECombatState::ECS_Reloading) CombatState = ECombatState::ECS_Unoccupied;
+}
+
 void UCombatComponent::SwapWeapon()
 {
+	if (CombatState == ECombatState::ECS_Reloading && EquippedWeapon && SecondaryWeapon) CancelReload();
 	if (CombatState != ECombatState::ECS_Unoccupied || Character == nullptr || EquippedWeapon == nullptr || SecondaryWeapon == nullptr) return;
 
 	Character->PlaySwapMontage();
@@ -749,6 +796,7 @@ void UCombatComponent::SwapWeapon()
 	AWeapon* TempWeapon = EquippedWeapon;
 	EquippedWeapon = SecondaryWeapon;
 	SecondaryWeapon = TempWeapon;
+	if (Character->HasAuthority()) UpdateCarriedAmmo();   // or the display counts the old gun's magazines until the new one is up
 }
 void UCombatComponent::ServerSwapWeapon_Implementation()
 {
@@ -1174,6 +1222,12 @@ void UCombatComponent::ShowAttachedGernade(bool bShowGerande)
 		{
 			Character->GetAttachedGernade()->SetStaticMesh(Thrown->GetMesh()->GetStaticMesh());
 			Character->GetAttachedGernade()->SetMaterial(0, Thrown->GetMesh()->GetMaterial(0));
+			// As big too, and held by its lower part, so the top looks out of the fist
+			const FVector Size = Thrown->GetMesh()->GetRelativeScale3D();
+			const FBox Box = Thrown->GetMesh()->GetStaticMesh()->GetBoundingBox();
+			constexpr float BelowPalm = 3.5f;
+			Character->GetAttachedGernade()->SetRelativeScale3D(Size);
+			Character->GetAttachedGernade()->SetRelativeLocation(FVector(-Box.GetCenter().X * Size.X, -Box.GetCenter().Y * Size.Y, -BelowPalm - Box.Min.Z * Size.Z));
 		}
 		Character->GetAttachedGernade()->SetVisibility(bShowGerande);
 	}
@@ -1358,7 +1412,7 @@ void UCombatComponent::OnRep_HoldingTheFlag()
 }
 bool UCombatComponent::ShouldSwapWeapons()
 {
-	return EquippedWeapon != nullptr && SecondaryWeapon != nullptr && !bLocallyReloading;
+	return EquippedWeapon != nullptr && SecondaryWeapon != nullptr;
 }
 
 void UCombatComponent::ThrowSmokeGernade()
@@ -1588,26 +1642,30 @@ void UCombatComponent::SpawnGrenade(const FVector_NetQuantize& Target, bool bSmo
 	}
 }
 
+void UCombatComponent::GetThrowStart(const FVector& Target, FVector& OutStart, FVector& OutDirection) const
+{
+	// Beside the eyes, where the hand lets go. Not the hand itself: it is still held low while the line is drawn, so the line was never quite true
+	const FVector Eye = Character->GetPawnViewLocation();
+	const FRotator Aim = Character->GetBaseAimRotation();
+	const FVector Shoulder = Eye + FRotator(0.f, Aim.Yaw, 0.f).RotateVector(FVector(0.f, 20.f, 0.f));
+	OutDirection = FVector::DistSquared(Target, Shoulder) < FMath::Square(80.f) ? Aim.Vector() : (Target - Shoulder).GetSafeNormal();
+	OutStart = Shoulder + OutDirection * 35.f;
+	// Standing against a wall: not on its far side
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GrenadeStart), true, Character);
+	Params.AddIgnoredActor(EquippedWeapon);
+	FHitResult Wall;
+	if (GetWorld()->LineTraceSingleByChannel(Wall, Eye, OutStart, ECC_Visibility, Params)) OutStart = Wall.Location + (Eye - Wall.Location).GetSafeNormal() * 15.f;
+}
+
 bool UCombatComponent::SpawnGrenadeProjectile(const FVector_NetQuantize& Target, bool bSmoke)
 {
 	TSubclassOf<AProjectile> ProjectileClass = GetSlotClass(bSmoke);
 	UWorld* World = GetWorld();
 	if (Character == nullptr || World == nullptr || ProjectileClass == nullptr || Character->GetAttachedGernade() == nullptr) return false;
 
-	const FVector StartingLocation = Character->GetAttachedGernade()->GetComponentLocation();
-	FVector ToTarget = Target - StartingLocation;
-	FVector ThrowDirection = ToTarget.GetSafeNormal();
-
-	// Spawn grenade with forward offset to clear character's body
-	FVector SpawnLocation = StartingLocation + FVector(0.f, 0.f, 20.f) + (ThrowDirection * 50.f);
-	// Standing against a wall: not on its far side
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(GrenadeStart), true, Character);
-	Params.AddIgnoredActor(EquippedWeapon);
-	FHitResult Wall;
-	const FVector Eye = Character->GetPawnViewLocation();
-	if (World->LineTraceSingleByChannel(Wall, Eye, SpawnLocation, ECC_Visibility, Params)) SpawnLocation = Wall.Location + (Eye - Wall.Location).GetSafeNormal() * 15.f;
-
-	const FTransform At(ToTarget.Rotation(), SpawnLocation);
+	FVector SpawnLocation, ThrowDirection;
+	GetThrowStart(Target, SpawnLocation, ThrowDirection);
+	const FTransform At(ThrowDirection.Rotation(), SpawnLocation);
 	AProjectile* Grenade = World->SpawnActorDeferred<AProjectile>(ProjectileClass, At, Character, Character, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (Grenade == nullptr) return false;
 	const float FuseLeft = bSmoke ? 0.f : GetFragFuseLeft();
@@ -1762,57 +1820,30 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 	if (!bIsAimingGrenade && !bIsAimingSmokeGrenade) return;
 	if (!Character) return;
 
-	// Get starting position (from hand socket, offset up a bit)
-	FVector StartLocation;
-	if (Character->GetAttachedGernade())
-	{
-		StartLocation = Character->GetAttachedGernade()->GetComponentLocation() + FVector(0.f, 0.f, 20.f);
-	}
-	else
-	{
-		StartLocation = Character->GetActorLocation() + FVector(0, 0, 70);
-	}
+	const bool bSmoke = bIsAimingSmokeGrenade;
+	FVector StartLocation, LaunchDirection;
+	GetThrowStart(HitTarget, StartLocation, LaunchDirection);
 
-	// Calculate throw direction - same as actual grenade launch
-	FVector ToTarget = HitTarget - StartLocation;
-	FVector LaunchDirection = ToTarget.GetSafeNormal();
+	TArray<FVector> PathPoints;
+	FHitResult Landing;
+	const bool bHit = AProjectileGranade::PredictThrow(GetWorld(), GetSlotClass(bSmoke), StartLocation, LaunchDirection, { Character, EquippedWeapon }, PathPoints, Landing);
 
-	// Use the correct speed and gravity based on grenade type
-	float ThrowSpeed = bIsAimingSmokeGrenade ? SmokeGrenadeThrowSpeed : GrenadeThrowSpeed;
-	float GravityScale = bIsAimingSmokeGrenade ? SmokeGrenadeGravityScale : GrenadeGravityScale;
-	FVector LaunchVelocity = LaunchDirection * ThrowSpeed;
-
-	// Predict projectile path
-	FPredictProjectilePathParams PredictParams;
-	PredictParams.StartLocation = StartLocation;
-	PredictParams.LaunchVelocity = LaunchVelocity;
-	PredictParams.bTraceWithCollision = true;
-	PredictParams.ProjectileRadius = 10.f;
-	PredictParams.MaxSimTime = 4.f;
-	PredictParams.bTraceWithChannel = true;
-	PredictParams.TraceChannel = ECollisionChannel::ECC_Visibility;
-	PredictParams.ActorsToIgnore.Add(Character);
-	PredictParams.SimFrequency = 30.f;
-	PredictParams.DrawDebugType = EDrawDebugTrace::None;
-
-	// Apply custom gravity scale
-	PredictParams.OverrideGravityZ = GetWorld()->GetGravityZ() * GravityScale;
-
-	FPredictProjectilePathResult PredictResult;
-	bool bHit = UGameplayStatics::PredictProjectilePath(this, PredictParams, PredictResult);
-
-	// Arc in the UI's colours: amber for frag, cool white for smoke. Even dashes that march toward the target and grow
-	// brighter / thicker with distance, plus a landing marker lying on the hit surface that shows the blast radius.
+	// A hairline in the UI's colours: amber for frag, cool white for smoke. Short dashes march toward the target,
+	// a thin ring on the surface shows how far the blast reaches. All as thick on screen near and far.
 	// Uses the world line batcher because DrawDebug* is stripped from Shipping builds (ENABLE_DRAW_DEBUG=0).
-	const TArray<FPredictProjectilePathPointData>& PathPoints = PredictResult.PathData;
 	UWorld* World = GetWorld();
 	ULineBatchComponent* LineBatcher = World ? World->GetLineBatcher(UWorld::ELineBatcherType::World) : nullptr;
 	const int32 NumPoints = PathPoints.Num();
 	if (!LineBatcher || NumPoints < 2) return;
 
-	const bool bSmoke = bIsAimingSmokeGrenade;
-	const FLinearColor Bright = bSmoke ? FLinearColor(0.70f, 0.88f, 1.f, 1.f) : FLinearColor(1.f, 0.55f, 0.05f, 1.f);
-	const FLinearColor Dim(Bright.R * 0.3f, Bright.G * 0.3f, Bright.B * 0.3f, 1.f);
+	// World size of one pixel of a 1080p picture, one centimetre away from the eye
+	const APlayerCameraManager* Eye = Controller ? Controller->PlayerCameraManager.Get() : nullptr;
+	const FVector EyeAt = Eye ? Eye->GetCameraLocation() : StartLocation;
+	const float Pixel = 2.f * FMath::Tan(FMath::DegreesToRadians((Eye ? Eye->GetFOVAngle() : 90.f) * 0.5f)) / 1920.f;
+	auto Thin = [&](const FVector& At, float Pixels) { return FVector::Dist(EyeAt, At) * Pixel * Pixels; };
+
+	const FLinearColor Bright = bSmoke ? FLinearColor(0.70f, 0.88f, 1.f, 1.f) : FLinearColor(1.f, 0.72f, 0.16f, 1.f);
+	const FLinearColor Dim(Bright.R * 0.55f, Bright.G * 0.55f, Bright.B * 0.55f, 1.f);
 	const FLinearColor Hot = bSmoke ? FLinearColor(1.f, 1.f, 1.f, 1.f) : FLinearColor(1.f, 0.85f, 0.45f, 1.f);
 	const float Now = World->GetTimeSeconds();
 
@@ -1822,7 +1853,7 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 	Along[0] = 0.f;
 	for (int32 i = 1; i < NumPoints; ++i)
 	{
-		Along[i] = Along[i - 1] + FVector::Dist(PathPoints[i - 1].Location, PathPoints[i].Location);
+		Along[i] = Along[i - 1] + FVector::Dist(PathPoints[i - 1], PathPoints[i]);
 	}
 	const float Total = Along.Last();
 	if (Total < 1.f) return;
@@ -1833,7 +1864,7 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 		int32 i = 1;
 		while (i < NumPoints - 1 && Along[i] < D) ++i;
 		const float SegLen = FMath::Max(Along[i] - Along[i - 1], KINDA_SMALL_NUMBER);
-		return FMath::Lerp(PathPoints[i - 1].Location, PathPoints[i].Location, (D - Along[i - 1]) / SegLen);
+		return FMath::Lerp(PathPoints[i - 1], PathPoints[i], (D - Along[i - 1]) / SegLen);
 	};
 
 	// Marching dashes
@@ -1849,14 +1880,17 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 		if (D1 <= D0) continue;
 		const float T = FMath::Clamp(D0 / Total, 0.f, 1.f);
 		const FLinearColor Color = FLinearColor::LerpUsingHSV(Dim, Bright, FMath::Clamp(T * 1.6f, 0.f, 1.f));
-		LineBatcher->DrawLine(PointAt(D0), PointAt(D1), Color, SDPG_World, FMath::Lerp(1.2f, 3.2f, T), 0.f);
+		LineBatcher->DrawLine(PointAt(D0), PointAt(D1), Color, SDPG_World, Thin(PointAt(D0), ThrowLinePixels), 0.f);
 	}
 
+	UE_LOG(LogTemp, VeryVerbose, TEXT("[Throw] lands at %s on %s"), *PathPoints.Last().ToCompactString(), *GetNameSafe(Landing.GetActor()));
 	if (!bHit) return;
 
 	// Landing marker, flat on the surface it hits
-	const FVector Normal = PredictResult.HitResult.ImpactNormal.GetSafeNormal(KINDA_SMALL_NUMBER, FVector::UpVector);
-	const FVector Center = PredictResult.HitResult.ImpactPoint + Normal * 3.f;
+	const FVector Normal = Landing.ImpactNormal.GetSafeNormal(KINDA_SMALL_NUMBER, FVector::UpVector);
+	const FVector Center = Landing.ImpactPoint + Normal * 3.f;
+	LineBatcher->DrawPoint(Center, Hot, 5.f, SDPG_World, 0.f);
+	if (Normal.Z < 0.6f) return;   // off a wall or a soldier it falls on: the dot is enough, the circle would stand in the air
 	FVector AxisX, AxisY;
 	Normal.FindBestAxisVectors(AxisX, AxisY);
 
@@ -1864,17 +1898,17 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 	const AProjectile* ThrownCDO = ThrownClass ? ThrownClass->GetDefaultObject<AProjectile>() : nullptr;
 	const float BlastRadius = (ThrownCDO && ThrownCDO->GetDamageOuterRadius() > 0.f) ? ThrownCDO->GetDamageOuterRadius() : (bSmoke ? 350.f : 500.f);
 
-	// One thin circle for the blast and a dot where it lands
+	// One faint circle for the blast
+	const FLinearColor Faint = FLinearColor::LerpUsingHSV(Dim, Bright, 0.45f);
 	constexpr int32 Sides = 64;
 	FVector Last = Center + AxisX * BlastRadius;
 	for (int32 k = 1; k <= Sides; ++k)
 	{
 		const float Angle = k * UE_TWO_PI / Sides;
 		const FVector Next = Center + (AxisX * FMath::Cos(Angle) + AxisY * FMath::Sin(Angle)) * BlastRadius;
-		LineBatcher->DrawLine(Last, Next, Bright, SDPG_World, 1.5f, 0.f);
+		LineBatcher->DrawLine(Last, Next, Faint, SDPG_World, Thin(Next, ThrowRingPixels), 0.f);
 		Last = Next;
 	}
-	LineBatcher->DrawPoint(Center, Hot, 8.f, SDPG_World, 0.f);
 }
 
 float UCombatComponent::GetCurrentSpreadDeg() const

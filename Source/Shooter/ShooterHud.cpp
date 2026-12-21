@@ -69,10 +69,11 @@ void AShooterHud::AddFeedMessage(const FString& Message)
 	}
 }
 
-void AShooterHud::SetLastKill(const FString& Name, bool bHeadShot)
+void AShooterHud::SetLastKill(const FString& Name, bool bHeadShot, bool bMate)
 {
 	LastKillName = Name;
 	bLastKillHeadShot = bHeadShot;
+	bLastKillMate = bMate;
 	LastKillTime = FPlatformTime::Seconds();
 }
 

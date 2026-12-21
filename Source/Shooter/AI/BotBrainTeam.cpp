@@ -72,6 +72,9 @@ namespace
 	}
 }
 
+constexpr float MateBlastDistance = 600.f;   // a teammate this near the target: no rockets and launcher grenades
+constexpr float MatePastTarget = 1500.f;     // a miss flies on
+
 const TArray<TWeakObjectPtr<AShooterCharacter>>& UBotBrainComponent::GetSoldiers(UWorld* World, double Now) { return GetChars(World, Now); }
 
 bool UBotBrainComponent::IsAllyInLineOfFire(AShooterCharacter* Pawn, AShooterAIController* AI, const FVector& TargetLocation) const
@@ -91,6 +94,23 @@ bool UBotBrainComponent::IsAllyInLineOfFire(AShooterCharacter* Pawn, AShooterAIC
 		const float Along = FVector::DotProduct(ToOther, Dir);
 		if (Along < 0.f || Along > Length) continue;
 		if ((ToOther - Dir * Along).SizeSquared() < 90.f * 90.f) return true;
+	}
+	if (!bHurtsMates) return false;
+
+	// Friendly damage: also look where the gun really points, past the target too, and where a rocket or grenade would land
+	const AWeapon* Gun = Pawn->GetEqiuppedWeapon();
+	const bool bBlast = Gun && (Gun->GetWeaponTypeConst() == EWeaponType::EWT_RocketLuncher || Gun->GetWeaponTypeConst() == EWeaponType::EWT_GranadeLuncher);
+	if (bBlast && IsAllyNear(Pawn, AI, TargetLocation, MateBlastDistance)) return true;
+	const FVector Gaze = AI->GetControlRotation().Vector();
+	for (const TWeakObjectPtr<AShooterCharacter>& Weak : GetChars(World, World->GetTimeSeconds()))
+	{
+		const AShooterCharacter* Other = Weak.Get();
+		if (Other == nullptr || Other == Pawn || Other->IsElimed() || AI->IsEnemy(Other)) continue;
+		// Where they are in a moment: teammates run into the line
+		const FVector ToOther = Other->GetActorLocation() + Other->GetVelocity() * 0.15f - Eye;
+		const float Along = FVector::DotProduct(ToOther, Gaze);
+		if (Along < 0.f || Along > Length + MatePastTarget) continue;
+		if ((ToOther - Gaze * Along).SizeSquared() < FMath::Square(80.f + Along * 0.035f)) return true;
 	}
 	return false;
 }

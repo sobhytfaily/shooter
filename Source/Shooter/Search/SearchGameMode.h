@@ -41,6 +41,8 @@ class SHOOTER_API ASearchGameMode : public ATeamsGameMode
 {
 	GENERATED_BODY()
 public:
+	ASearchGameMode() { FriendlyDamage = 1.f; }   // look before you shoot
+
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
 	int32 RoundsToWin = 4;
 	UPROPERTY(EditDefaultsOnly, Category = "Search")

@@ -12,6 +12,7 @@
 #include "Shooter/AI/BotManagerComponent.h"
 #include "Shooter/PlayerStart/TeamPlayerStart.h"
 #include "MultiplayerSessionsSubsystem.h"
+#include "Shooter/Props/SmashProps.h"
 namespace MatchState
 {
 	const FName Cooldown = FName("Cooldown");
@@ -26,6 +27,7 @@ void AShooterGameMode::BeginPlay()
 {
 	Super::BeginPlay();
 	LevelStartingTime = GetWorld()->GetTimeSeconds();
+	GetWorld()->SpawnActor<ASmashProps>();
 	// First-launch "Medium quality" default now lives in AShooterPlayerController::BeginPlay (local controller only).
 }
 void AShooterGameMode::Tick(float DeltaTime)
@@ -89,7 +91,9 @@ void AShooterGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, ACon
 	// Only score while the match is running (not during warmup/cooldown)
 	const bool bMatchInProgress = GetMatchState() == MatchState::InProgress;
 
-	if (bMatchInProgress && AttackerPlayerState && AttackerPlayerState != VictemPlayerState && ShooterGameState)
+	// A teammate is nobody's kill
+	const bool bMate = AttackerPlayerState && AttackerPlayerState->IsMateOf(VictemPlayerState);
+	if (bMatchInProgress && AttackerPlayerState && AttackerPlayerState != VictemPlayerState && !bMate && ShooterGameState)
 	{
 		AttackerPlayerState->AddToScore(1.f);
 		ShooterGameState->UpdateTopScore(AttackerPlayerState);

@@ -147,6 +147,7 @@ private:
 
 	// ---- Team play (T-0027 team deathmatch, T-0028 capture the flag), implemented in BotBrainTeam.cpp ----
 	bool bTeamsMatch = false;
+	bool bHurtsMates = false;   // this mode has friendly damage
 	bool bCtfMatch = false;
 	// Search and Destroy
 	bool bSearchMatch = false;

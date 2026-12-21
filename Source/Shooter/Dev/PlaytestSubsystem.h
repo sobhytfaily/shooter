@@ -25,6 +25,7 @@ public:
 	virtual TStatId GetStatId() const override;
 
 private:
+	FVector LastSmash = FVector::ZeroVector;
 	struct FStep { float Time = 0.f; FString Command; FString Args; };
 	void Run(const FStep& Step, class APlayerController* PC, class AShooterCharacter* Me);
 	void LogState(const TCHAR* Label, APlayerController* PC, AShooterCharacter* Me) const;

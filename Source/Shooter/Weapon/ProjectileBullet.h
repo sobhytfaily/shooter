@@ -22,4 +22,9 @@ public:
 protected:
 	virtual void OnHit(UPrimitiveComponent* HitCom, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit) override;
 	virtual void BeginPlay() override;
+	virtual void Destroyed() override;
+
+private:
+	/** What stopped it, where this machine knows it */
+	FHitResult Stopped;
 };

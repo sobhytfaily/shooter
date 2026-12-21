@@ -109,6 +109,27 @@ struct FHudPaint
 		}
 		FSlateDrawElement::MakeCustomVerts(Out, L, Handle, Points, { 0, 1, 2, 1, 3, 2 }, nullptr, 0, 0);
 	}
+	/** A round piece of a picture: Middle and Reach are where in the picture, 0..1 */
+	void Portrait(int32 L, FVector2f Mid, float Radius, const FSlateBrush& Picture, FVector2f Middle, float Reach, bool bMirror, float Bright = 1.f) const
+	{
+		const FSlateResourceHandle Handle = FSlateApplication::Get().GetRenderer()->GetResourceHandle(Picture);
+		const FSlateShaderResourceProxy* Proxy = Handle.GetResourceProxy();
+		if (Proxy == nullptr) return;
+		const FSlateRenderTransform ToScreen = G.ToPaintGeometry().GetAccumulatedRenderTransform();
+		const uint8 Tone = (uint8)FMath::RoundToInt(FMath::Clamp(Bright, 0.f, 1.f) * 255.f);
+		const FColor Tint(Tone, Tone, Tone, (uint8)FMath::RoundToInt(Alpha * 255.f));
+		TArray<FSlateVertex> Points;
+		TArray<SlateIndex> Corners;
+		constexpr int32 Sides = 40;
+		for (int32 i = 0; i <= Sides; ++i)
+		{
+			const FVector2f Way = i == Sides ? FVector2f::ZeroVector : FVector2f(FMath::Cos(UE_TWO_PI * i / Sides), FMath::Sin(UE_TWO_PI * i / Sides));
+			const FVector2f UV = Middle + FVector2f(bMirror ? -Way.X : Way.X, Way.Y) * Reach;
+			Points.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(ToScreen, Mid + Way * Radius, Proxy->StartUV + Proxy->SizeUV * UV, Tint));
+			if (i < Sides) Corners.Append({ (SlateIndex)Sides, (SlateIndex)i, (SlateIndex)((i + 1) % Sides) });
+		}
+		FSlateDrawElement::MakeCustomVerts(Out, L, Handle, Points, Corners, nullptr, 0, 0);
+	}
 	/** Leaning panel round the box Pos, Size; left and right colour */
 	void Panel(int32 L, FVector2f Pos, FVector2f Size, const FLinearColor& Left, const FLinearColor& Right, const FSlateBrush* Picture = nullptr, const FVector2f* UV = nullptr) const
 	{
@@ -130,7 +151,7 @@ struct FHudPaint
 	void Ring(int32 L, FVector2f Mid, float Radius, const FLinearColor& C, float Width) const
 	{
 		TArray<FVector2f> Points;
-		for (int32 i = 0; i <= 32; ++i) Points.Add(Mid + FVector2f(FMath::Cos(UE_TWO_PI * i / 32.f), FMath::Sin(UE_TWO_PI * i / 32.f)) * Radius);
+		for (int32 i = 0; i <= 33; ++i) Points.Add(Mid + FVector2f(FMath::Cos(UE_TWO_PI * i / 32.f), FMath::Sin(UE_TWO_PI * i / 32.f)) * Radius);
 		Line(L, Points, C, Width);
 	}
 	/** Solid triangle pointing up, from thin slices; Radians turns it */

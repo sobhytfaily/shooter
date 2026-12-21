@@ -52,6 +52,18 @@ public:
 	/** Radius of the picture in a scope, as a share of the screen height */
 	UPROPERTY(EditAnywhere, Category = "First Person")
 	float ScopeSize = 0.42f;
+	/** The flash at the barrel as the shooter sees it: 1 is the size everybody else sees. Each gun has its own share on top (FirstPersonFlash) */
+	UPROPERTY(EditAnywhere, Category = "First Person")
+	float FlashSize = 0.55f;
+	UPROPERTY(EditAnywhere, Category = "First Person")
+	float FlashSizeAiming = 0.28f;
+	/** This machine's player looks through these eyes */
+	bool IsOwnView() const;
+	void Flash(class UParticleSystem* Look);
+	/** The same for a gun whose fire animation holds the flash: the animation lights it some frames after the shot */
+	void FlashOf(const class UAnimationAsset* FireAnimation);
+	/** The smoke behind a shot: the kick throws the view and the gun up, its start has to go with them */
+	void AddTrail(class UParticleSystemComponent* Trail);
 
 private:
 	struct FCopy
@@ -91,6 +103,8 @@ private:
 	float MagReach = 0.f;
 	float MagDistance = 0.f;   // from the hand to the magazine, before corrections
 	float MagDrop = 0.f;       // and how far above the magazine the hand is
+	float MagDoneFor = 0.f;    // time since the hand came back to the gun with it
+	float MagClosest = 100.f;  // and the nearest it has come to the gun since
 	TWeakObjectPtr<AWeapon> StrapFor;
 	float StrapSwing = 1.f;
 	/** The hold of a gun that was never held normally yet, worked out from the previous gun's fingers */
@@ -99,6 +113,13 @@ private:
 	float GetFurtherAway() const;
 	/** Gun pose relative to the camera */
 	FTransform ComputeGunView(const AWeapon* Weapon, float DeltaTime);
+	/** The fire animation lights the flash on the real gun, which its owner does not see: only the others get that one */
+	void TakeFlash(const AWeapon* Weapon);
+	TWeakObjectPtr<class UParticleSystemComponent> FlashNow;
+	float FlashTime = -1.f;
+	TArray<TWeakObjectPtr<class UParticleSystemComponent>> Trails;
+	float TrailTime = -1.f;
+	UPROPERTY() TObjectPtr<class UParticleSystem> RifleFlash;   // the same flash with far less light: see docs/props/make_flash.py
 	AShooterCharacter* GetCharacter() const;
 
 	/** Keeps the runtime-made components alive */
@@ -118,11 +139,19 @@ private:
 	bool bHasChestView = false;
 	/** Both arms relative to the gun, taken from the normal hold. Sprint and slide clips grip the gun differently, so they use this. */
 	TMap<int32, FTransform> HeldHands;
+	/** The left hand's grip on this gun is known: only then can it keep the gun while the other hand throws */
+	bool bLeftHoldKnown = false;
+	static TMap<TWeakObjectPtr<UClass>, TMap<int32, FTransform>>& TypeHolds();
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	TMap<TWeakObjectPtr<AWeapon>, TMap<int32, FTransform>> KnownHolds;   // per gun, so a gun coming up is already held right
 	/** 1 = the gun is down out of view: the old one sinks, the new one comes up */
 	float SwapLower = 0.f;
+	bool bComesUp = false;
 	float HeldAlpha = 0.f;
 	float ThrowView = 0.f;   // 1 = the grenade hand is brought into view
+	float BoltHand = 0.f;    // 1 = the right hand is on the bolt
+	float ThrowGun = 0.f;    // 1 = the left hand has the gun, lowered, while the right one throws
+	FTransform GunOnScreen = FTransform::Identity;   // world, where the gun is drawn
 	float HoldAlpha = 1.f;
 	float AimAlpha = 0.f;
 	float SprintAlpha = 0.f;

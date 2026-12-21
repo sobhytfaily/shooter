@@ -10,6 +10,8 @@
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
+#include "Shooter/Props/SmashProps.h"
+#include "Shooter/Weapon/ShotMarks.h"
 
 AProjectileBullet::AProjectileBullet()
 {
@@ -45,6 +47,9 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 	{
 		return;
 	}
+
+	if (Hit.IsValidBlockingHit()) Stopped = Hit;
+	if (Hit.IsValidBlockingHit()) ASmashProps::Shot(GetInstigator(), FVector(TraceStart), Hit.ImpactPoint, FMath::Clamp(damage / 25.f, 0.8f, 2.f));
 
 	// Always destroy on any valid blocking hit — prevents bullets sticking in the world
 	if (!OtherActor || !Hit.IsValidBlockingHit())
@@ -136,6 +141,27 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 	// Always call Super and Destroy — handles world/static hits and cosmetic effects
 	Super::OnHit(HitCom, OtherActor, OtherComp, NormalImpulse, Hit);
 	Destroy();
+}
+
+void AProjectileBullet::Destroyed()
+{
+	if (GetWorld() && !GetWorld()->bIsTearingDown && GetNetMode() != NM_DedicatedServer)
+	{
+		if (!Stopped.bBlockingHit)
+		{
+			// Somebody else's bullet: the server stopped it, this machine looks for the wall itself
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(BulletWall), true, this);
+			Params.AddIgnoredActor(GetInstigator());
+			const FVector Dir = GetActorForwardVector();
+			GetWorld()->LineTraceSingleByChannel(Stopped, GetActorLocation() - Dir * 250.f, GetActorLocation() + Dir * 150.f, ECC_Visibility, Params);
+		}
+		if (Cast<AShooterCharacter>(Stopped.GetActor()) == nullptr)
+		{
+			AShotMarks::Hit(this, Stopped, FMath::Clamp(damage / 28.f, 0.75f, 1.7f));
+			ImpactParticles = nullptr;   // the big sparks are for soldiers only
+		}
+	}
+	Super::Destroyed();
 }
 
 void AProjectileBullet::BeginPlay()

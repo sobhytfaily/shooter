@@ -37,6 +37,8 @@ private:
 
 public:
 	FORCEINLINE ETeam GetTeam() const { return Team; }
+	/** Somebody else on the same side */
+	bool IsMateOf(const AShooterPlayerState* Other) const { return Other && Other != this && Team != ETeam::ET_NoTeam && Team == Other->Team; }
 	void SetTeam(ETeam TeamToSet);
 	FORCEINLINE int32 GetDeaths() const { return Deaths; }
 	/** The player whose machine runs the match */

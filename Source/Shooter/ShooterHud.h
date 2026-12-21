@@ -68,9 +68,10 @@ public:
 	EFeedSide NextKillerSide = EFeedSide::None;
 	EFeedSide NextVictimSide = EFeedSide::None;
 	/** The local player's latest kill, for the pop under the aim point */
-	void SetLastKill(const FString& Name, bool bHeadShot);
+	void SetLastKill(const FString& Name, bool bHeadShot, bool bMate = false);
 	FString LastKillName;
 	bool bLastKillHeadShot = false;
+	bool bLastKillMate = false;   // shot one of their own
 	double LastKillTime = -100.0;
 	// Plain line in the kill feed ("X joined the match")
 	void AddFeedMessage(const FString& Message);

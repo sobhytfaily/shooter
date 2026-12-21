@@ -64,6 +64,23 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Combat")
 		float FireDelay = 0.5f;
 
+	/** Worked by hand after every shot. The bolt itself moves in the fire animation, see docs/props/make_bolt.py */
+	bool HasBolt() const { return WeaponType == EWeaponType::EWT_SniperRifle; }
+	/** Seconds since the shot while the bolt is being worked, else -1 */
+	float GetBoltAge() const;
+	/** Where the knob of the bolt is now (world) */
+	FVector GetBoltKnob() const;
+	void EjectShell();
+	/** The bolt starts back: its sound, and the case right after */
+	void PullBolt();
+	/** One clip for back and home again, as long as the hand takes for it */
+	UPROPERTY(EditAnywhere, Category = "Combat")
+	class USoundBase* BoltSound = nullptr;
+	UPROPERTY(EditAnywhere, Category = "Combat")
+	float BoltVolume = 0.7f;
+	float FiredAt = -100.f;
+	FTimerHandle ShellTimer;
+
 	// How this gun sits in the right hand with the Lyra poses: offset in the gun's own axes (X left, Y barrel, Z up), in cm
 	UPROPERTY(EditAnywhere, Category = "Grip")
 		FTransform GripOffset = FTransform::Identity;
@@ -93,6 +110,12 @@ public:
 		float FirstPersonAimDistance = 24.f;
 	UPROPERTY(EditAnywhere, Category = "First Person")
 		float FirstPersonRecoil = 1.f;
+	// How much of the muzzle flash the shooter sees on this gun, on top of the sizes in the first-person rig; fast guns need less
+	UPROPERTY(EditAnywhere, Category = "First Person", meta = (ClampMin = "0"))
+		float FirstPersonFlash = 1.f;
+	// The same while aiming: a bulky gun hides more of it
+	UPROPERTY(EditAnywhere, Category = "First Person", meta = (ClampMin = "0"))
+		float FirstPersonFlashAiming = 1.f;
 	// A variant of a weapon type (the AK is an assault rifle): its own name and picture on the HUD. Empty: the type's
 	UPROPERTY(EditAnywhere, Category = "HUD")
 		FString HudName;

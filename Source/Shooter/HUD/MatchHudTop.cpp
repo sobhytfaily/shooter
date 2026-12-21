@@ -237,26 +237,27 @@ void UMatchHudWidget::PaintScore(const FGeometry& Geometry, FSlateWindowElementL
 	const FHudPaint P(Geometry, Out, BaseFont, bHasFont);
 	using namespace HudColor;
 	const FVector2f S = FVector2f(Geometry.GetLocalSize());
-	const float Top = 20.f, H = 58.f, TimeW = 150.f, Gap = 5.f, Foot = 4.f;
-	const FVector2f TimeAt(S.X * 0.5f - TimeW * 0.5f, Top);
-	const FLinearColor Plate(0.018f, 0.018f, 0.026f, 0.8f);
+	// One small bar: face, score, time, score, face
+	const float Top = 24.f, H = 38.f, TimeW = 100.f, ScoreW = 54.f, FaceR = 25.f;
+	const float MidX = S.X * 0.5f, MidY = Top + H * 0.5f;
+	const bool bTeams = PC->IsTeamMatch();
+	const float HalfW = TimeW * 0.5f + (bTeams ? ScoreW + FaceR : 0.f);
 	auto Thin = [](FLinearColor C, float A) { C.A *= A; return C; };
+	const FVector2f BarAt(MidX - HalfW, Top), BarSize(HalfW * 2.f, H);
+	P.Box(Layer, BarAt, BarSize, FLinearColor(0.02f, 0.02f, 0.03f, 0.74f), FHudPaint::Disc());
 
 	// ---- time ----
 	const int32 Left = FMath::Max(0, FMath::CeilToInt(PC->GetPhaseTimeLeft()));
 	const bool bBomb = GS->Search.Phase == ESearchPhase::Planted;
 	const bool bLast = Left > 0 && (bBomb || (Left <= 30 && GS->Search.Phase != ESearchPhase::Prepare && GS->Search.Phase != ESearchPhase::RoundOver));
 	const float Beat = bLast ? 0.5f + 0.5f * FMath::Cos(float(Now) * UE_TWO_PI) : 0.f;
-	P.Panel(Layer, TimeAt, FVector2f(TimeW, H), Plate);
-	if (bLast) P.Panel(Layer + 1, TimeAt, FVector2f(TimeW, H), Thin(Red, 0.12f + 0.3f * Beat));
-	P.Panel(Layer + 1, FVector2f(TimeAt.X - H * FHudPaint::Slant * 0.5f, Top + H), FVector2f(TimeW, Foot), bLast ? Red : Amber);
-	P.Text(Layer + 3, TimeAt + FVector2f(TimeW, H) * 0.5f, FString::Printf(TEXT("%02d:%02d"), Left / 60, Left % 60), P.Font(29), bLast ? FMath::Lerp(Red, White, 0.35f + 0.4f * Beat) : White, 0.5f, 0.5f);
-	if (!PC->IsTeamMatch()) return;
+	if (bLast) P.Fade(Layer + 1, FVector2f(MidX - TimeW * 0.5f, Top), FVector2f(TimeW, H), Thin(Red, 0.3f + 0.4f * Beat), { 0.f, 1.f, 1.f, 0.f });
+	P.Text(Layer + 3, FVector2f(MidX, MidY), FString::Printf(TEXT("%d:%02d"), Left / 60, Left % 60), P.Font(19), bLast ? FMath::Lerp(Red, White, 0.45f + 0.4f * Beat) : White, 0.5f, 0.5f);
+	if (!bTeams) return;
 
 	const AShooterPlayerState* Mine = PC->GetPlayerState<AShooterPlayerState>();
 	const ETeam MyTeam = Mine ? Mine->GetTeam() : ETeam::ET_NoTeam;
 	const int32 Scores[2] = { FMath::RoundToInt(GS->GreenTeamScore), FMath::RoundToInt(GS->GreyTeamScore) };
-	const float W = 262.f, FaceW = 66.f, ScoreW = 92.f;
 	for (int32 i = 0; i < 2; ++i)
 	{
 		const ETeam Team = i == 0 ? ETeam::ET_GreenTeam : ETeam::ET_GreyTeam;
@@ -265,47 +266,23 @@ void UMatchHudWidget::PaintScore(const FGeometry& Geometry, FSlateWindowElementL
 		if (TeamShown[i] >= 0 && Scores[i] > TeamShown[i]) TeamPop[i] = Now;
 		TeamShown[i] = Scores[i];
 		const float Since = float(Now - TeamPop[i]), Pop = FMath::Square(FMath::Clamp(1.f - Since / 0.8f, 0.f, 1.f));
-		// From the clock outwards: score, name, face
-		const float In = i == 0 ? TimeAt.X - Gap : TimeAt.X + TimeW + Gap, Dir = i == 0 ? -1.f : 1.f;
-		auto Part = [&](float From, float Width) { return FVector2f(i == 0 ? In - From - Width : In + From, Top); };
-		auto Sides = [&](int32 L, float From, float Width, const FLinearColor& Inner, const FLinearColor& Outer) { P.Panel(L, Part(From, Width), FVector2f(Width, H), i == 0 ? Outer : Inner, i == 0 ? Inner : Outer); };
+		const float Dir = i == 0 ? -1.f : 1.f, In = MidX + Dir * TimeW * 0.5f, ScoreX = In + Dir * ScoreW * 0.5f;
+		const FVector2f Face(In + Dir * (ScoreW + FaceR), MidY);
 
-		Sides(Layer, 0.f, W - FaceW, Plate, Thin(Plate, 0.72f));
-		Sides(Layer + 1, 0.f, W - FaceW, Thin(C, 0.34f + 0.5f * Pop), Thin(C, 0.04f));
-		// The number stands on its own plate in the team's colour, full when it is yours
-		Sides(Layer + 2, 0.f, ScoreW, Thin(C, bMine ? 0.62f : 0.3f), Thin(C, bMine ? 0.22f : 0.1f));
-		P.Text(Layer + 4, Part(0.f, ScoreW) + FVector2f(ScoreW * 0.5f, H * 0.5f), FString::FromInt(Scores[i]), P.Font(34 + FMath::RoundToInt(12.f * Pop)), bAhead ? White : Thin(White, 0.66f), 0.5f, 0.5f);
-		const float TextX = In + Dir * (ScoreW + 14.f);
-		P.Text(Layer + 4, FVector2f(TextX, Top + H * 0.5f - (bMine ? 8.f : 0.f)), i == 0 ? TEXT("GREEN") : TEXT("GREY"), P.Font(17), FMath::Lerp(C, White, 0.25f), i == 0 ? 1.f : 0.f, 0.5f);
-		if (bMine) P.Text(Layer + 4, FVector2f(TextX - Dir * 1.f, Top + H * 0.5f + 13.f), !GS->IsSearch() ? TEXT("YOUR TEAM") : Team == AShooterGameState::Attackers ? TEXT("YOU ATTACK") : TEXT("YOU DEFEND"), FHudPaint::Plain(9), Amber, i == 0 ? 1.f : 0.f, 0.5f);
-
-		// Face, looking at the other side
-		const FVector2f FaceAt = Part(W - FaceW + 3.f, FaceW - 3.f);
-		const FVector2f FaceSize(FaceW - 3.f, H);
-		P.Panel(Layer, FaceAt, FaceSize, Plate);
-		if (TeamFaces[i].GetResourceObject())
-		{
-			const float O = H * FHudPaint::Slant / FaceSize.X * 0.5f;
-			const float V0 = i == 0 ? 0.262f : 0.297f, Size = 0.27f, U0 = 0.545f;
-			auto UV = [&](float X, float Y) { return FVector2f(U0 + Size * (i == 0 ? 1.f - X : X), V0 + Size * Y); };
-			const FVector2f UVs[] = { UV(O, 0.f), UV(1.f + O, 0.f), UV(-O, 1.f), UV(1.f - O, 1.f) };
-			P.Panel(Layer + 1, FaceAt, FaceSize, FLinearColor::White, FLinearColor::White, &TeamFaces[i], UVs);
-		}
-		P.Panel(Layer + 2, FaceAt, FaceSize, Thin(C, i == 0 ? 0.05f : 0.3f), Thin(C, i == 0 ? 0.3f : 0.05f));
-
-		// Foot: how close this side is to the leader
+		// The team's colour comes in from its face and lights up with a point
+		P.Fade(Layer + 1, FVector2f(i == 0 ? In - ScoreW - FaceR : In, Top), FVector2f(ScoreW + FaceR, H), Thin(C, 0.42f + 0.5f * Pop), i == 0 ? std::initializer_list<float>{ 1.f, 0.f } : std::initializer_list<float>{ 0.f, 1.f });
+		P.Text(Layer + 3, FVector2f(ScoreX - Dir * 2.f, MidY), FString::FromInt(Scores[i]), P.Font(23 + FMath::RoundToInt(8.f * Pop)), bAhead ? White : Thin(White, 0.62f), 0.5f, 0.5f);
+		// How close this side is to the leader
 		const float Share = float(Scores[i]) / FMath::Max3(1, Scores[0], Scores[1]);
 		TeamShare[i] = FMath::FInterpTo(TeamShare[i], Share, FMath::Min(GetWorld()->GetDeltaSeconds(), 0.05f), 5.f);
-		const float Shift = H * FHudPaint::Slant * 0.5f, Long = W * TeamShare[i];
-		P.Panel(Layer + 1, FVector2f((i == 0 ? In - W : In) - Shift, Top + H), FVector2f(W, Foot), Thin(C, 0.22f));
-		if (Long > 1.f) P.Panel(Layer + 2, FVector2f((i == 0 ? In - Long : In) - Shift, Top + H), FVector2f(Long, Foot), C);
+		const float Long = (ScoreW - 8.f) * TeamShare[i];
+		if (Long > 1.f) P.Box(Layer + 2, FVector2f(i == 0 ? In - Long : In, Top + H - 2.5f), FVector2f(Long, 2.5f), C);
 
-		// A point: light runs outwards over the whole wing
-		if (Since < 0.6f)
-		{
-			const float At = FMath::Lerp(-60.f, W, Since / 0.6f), From = FMath::Max(At, 0.f), To = FMath::Min(At + 60.f, W);
-			if (To > From) Sides(Layer + 3, From, To - From, Thin(White, 0.f), Thin(White, 0.45f * (1.f - Since / 0.6f)));
-		}
+		// Faces look at each other. Yours has the bright ring
+		P.Box(Layer + 2, Face - FVector2f(FaceR + 2.f), FVector2f(FaceR * 2.f + 4.f), FLinearColor(0.02f, 0.02f, 0.03f, 0.92f), FHudPaint::Disc());
+		if (TeamFaces[i].GetResourceObject()) P.Portrait(Layer + 3, Face, FaceR, TeamFaces[i], FVector2f(0.68f, i == 0 ? 0.397f : 0.432f), 0.142f, i == 0, bMine ? 1.f : 0.72f);
+		P.Ring(Layer + 4, Face, FaceR, bMine ? FMath::Lerp(Amber, White, Pop) : Thin(FMath::Lerp(C, White, Pop), 0.75f), bMine ? 3.f : 2.f);
+		if (Since < 0.6f) P.Ring(Layer + 4, Face, FaceR + 16.f * Since / 0.6f, Thin(bMine ? Amber : C, 1.f - Since / 0.6f), 2.f);
 	}
 }
 
@@ -320,5 +297,5 @@ void UMatchHudWidget::PaintKill(const FGeometry& Geometry, FSlateWindowElementLi
 	// Right under the kills and deaths
 	const float Bottom = Margin + (MapBrush.GetResourceObject() ? Edge + 8.f : 0.f) + StatsH;
 	const FVector2f At(Geometry.GetLocalSize().X - Margin, Bottom + 17.f);
-	P.Text(Layer + 1, At, Hud->bLastKillHeadShot ? TEXT("+1 HEADSHOT") : TEXT("+1 ELIMINATION"), P.Font(13), Hud->bLastKillHeadShot ? FLinearColor(1.f, 0.25f, 0.2f) : Amber, 1.f, 0.5f);
+	P.Text(Layer + 1, At, Hud->bLastKillMate ? TEXT("TEAMMATE KILLED") : Hud->bLastKillHeadShot ? TEXT("+1 HEADSHOT") : TEXT("+1 ELIMINATION"), P.Font(13), Hud->bLastKillMate || Hud->bLastKillHeadShot ? FLinearColor(1.f, 0.25f, 0.2f) : Amber, 1.f, 0.5f);
 }

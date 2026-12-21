@@ -307,12 +307,13 @@ void AShooterPlayerController::ClientElimAnnoucement_Implementation(AShooterPlay
 			ShooterHUD->NextVictimSide = SideOf(Victim);
 			if (Attacker == Self && Victim != Self)
 			{
-				if (bHeadShot)
+				const bool bMate = Attacker->IsMateOf(Victim);
+				if (bHeadShot && !bMate)
 				{
 					if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Headshot_Kill"));
 				}
-				ShooterHUD->SetLastKill(Victim->GetPlayerName(), bHeadShot);
-				ShooterHUD->AddElimAnnouncement("You", Victim->GetPlayerName(), true);
+				ShooterHUD->SetLastKill(Victim->GetPlayerName(), bHeadShot, bMate);
+				ShooterHUD->AddElimAnnouncement("You", Victim->GetPlayerName(), !bMate);
 				return;
 			}
 			if (Victim == Self && Attacker != Self)

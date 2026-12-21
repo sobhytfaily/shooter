@@ -1,0 +1,197 @@
+#include "ShotMarks.h"
+#include "Components/DecalComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
+#include "Particles/ParticleSystem.h"
+#include "Particles/ParticleSystemComponent.h"
+#include "UObject/ConstructorHelpers.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogMarks, Log, All);
+
+AShotMarks::AShotMarks()
+{
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	for (const TCHAR* Kind : { TEXT("Concrete"), TEXT("Metal"), TEXT("Wood"), TEXT("Glass") })
+	{
+		for (int32 i = 1; i <= 3; ++i) Looks.Add(ConstructorHelpers::FObjectFinder<UMaterialInterface>(*FString::Printf(TEXT("/Game/BluePrints/Weapon/Marks/MI_Hole_%s_%d"), Kind, i)).Object);
+	}
+	Sparks = ConstructorHelpers::FObjectFinder<UParticleSystem>(TEXT("/Game/MilitaryWeapSilver/FX/P_Impact_Metal_Small_01")).Object;
+	auto Make = [this](const TCHAR* Name, const TCHAR* Mesh, const TCHAR* Material)
+	{
+		UInstancedStaticMeshComponent* New = CreateDefaultSubobject<UInstancedStaticMeshComponent>(Name);
+		New->SetupAttachment(RootComponent);
+		New->SetStaticMesh(ConstructorHelpers::FObjectFinder<UStaticMesh>(Mesh).Object);
+		New->SetMaterial(0, ConstructorHelpers::FObjectFinder<UMaterialInterface>(Material).Object);
+		New->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		New->SetGenerateOverlapEvents(false);
+		New->SetCanEverAffectNavigation(false);
+		New->SetCastShadow(false);
+		New->SetReceivesDecals(false);
+		New->NumCustomDataFloats = 4;   // strength, red, green, blue
+		return New;
+	};
+	Dust = Make(TEXT("Dust"), TEXT("/Engine/BasicShapes/Plane"), TEXT("/Game/BluePrints/Weapon/Marks/M_Dust"));
+	Chips = Make(TEXT("Chips"), TEXT("/Engine/BasicShapes/Cube"), TEXT("/Game/BluePrints/Weapon/Marks/M_Chip"));
+	DustBits.SetNum(NumBits);
+	ChipBits.SetNum(NumBits);
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+}
+
+void AShotMarks::Burst(const FVector& At, const FVector& Out, ESurface Surface, float Scale, bool bFull)
+{
+	// Broken stone is paler than its wall: that is what makes the dust show
+	static const FLinearColor DustColour[] = { FLinearColor(0.72f, 0.64f, 0.54f), FLinearColor(0.5f, 0.5f, 0.5f), FLinearColor(0.6f, 0.45f, 0.3f), FLinearColor(0.75f, 0.82f, 0.85f), FLinearColor(0.74f, 0.52f, 0.32f) };
+	static const FLinearColor ChipColour[] = { FLinearColor(0.5f, 0.42f, 0.34f), FLinearColor(0.25f, 0.25f, 0.27f), FLinearColor(0.34f, 0.2f, 0.1f), FLinearColor(0.7f, 0.85f, 0.9f), FLinearColor(0.5f, 0.3f, 0.16f) };
+	const int32 Puffs = bFull ? 4 : 1, Bits = bFull ? 6 : 2;
+	for (int32 i = 0; i < Puffs; ++i)
+	{
+		FBit& Bit = DustBits[NextDust];
+		NextDust = (NextDust + 1) % NumBits;
+		Bit.Age = 0.f;
+		Bit.Life = FMath::FRandRange(0.4f, 0.75f);
+		Bit.At = At + (Out * 8.f + FVector::VectorPlaneProject(FMath::VRand(), Out) * (i * 3.f)) * Scale;
+		Bit.Speed = FMath::VRandCone(Out, 0.7f) * FMath::FRandRange(30.f, 110.f) * Scale + FVector(0.f, 0.f, 12.f);
+		Bit.Size = DustSize * FMath::FRandRange(0.45f, 1.f) * Scale;
+		Bit.Strength = DustStrength * FMath::FRandRange(0.7f, 1.f) * (Surface == Metal ? 0.35f : 1.f);
+		Bit.Colour = DustColour[Surface];
+		Bit.Turn = FQuat(FVector::UpVector, FMath::FRandRange(0.f, UE_TWO_PI));
+	}
+	for (int32 i = 0; i < Bits; ++i)
+	{
+		FBit& Bit = ChipBits[NextChip];
+		NextChip = (NextChip + 1) % NumBits;
+		Bit.Age = 0.f;
+		Bit.Life = FMath::FRandRange(0.35f, 0.7f);
+		Bit.At = At + Out * 2.f;
+		Bit.Speed = FMath::VRandCone(Out, 0.95f) * FMath::FRandRange(120.f, 380.f);
+		Bit.Size = ChipSize * FMath::FRandRange(0.45f, 1.f) * Scale;
+		Bit.Strength = 1.f;
+		Bit.Colour = ChipColour[Surface] * FMath::FRandRange(0.7f, 1.15f);
+		Bit.Turn = FQuat(FMath::VRand(), FMath::FRandRange(0.f, UE_PI));
+		Bit.Spin = FMath::VRand() * FMath::FRandRange(5.f, 25.f);
+	}
+	SetActorTickEnabled(true);
+}
+
+void AShotMarks::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	const APlayerController* Viewer = GetWorld()->GetFirstPlayerController();
+	const FVector Eye = Viewer && Viewer->PlayerCameraManager ? Viewer->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+	bool bAny = false;
+	Draw(Dust, DustBits, true, Eye, DeltaTime, bAny);
+	Draw(Chips, ChipBits, false, Eye, DeltaTime, bAny);
+	if (!bAny) SetActorTickEnabled(false);
+}
+
+void AShotMarks::Draw(UInstancedStaticMeshComponent* Mesh, TArray<FBit>& Bits, bool bDust, const FVector& Eye, float DeltaTime, bool& bAny)
+{
+	TArray<FTransform> Shown;
+	TArray<float> Data;
+	for (FBit& Bit : Bits)
+	{
+		if (Bit.Age >= Bit.Life) continue;
+		const float Share = Bit.Age / Bit.Life;
+		Bit.Age += DeltaTime;
+		FTransform At;
+		if (bDust)
+		{
+			Bit.Speed *= FMath::Exp(-5.f * DeltaTime);
+			// Fast out of the wall, then it hangs and thins
+			const float Wide = Bit.Size * FMath::Lerp(0.3f, 1.f, FMath::Sqrt(Share));
+			At = FTransform(FRotationMatrix::MakeFromZ(Eye - Bit.At).ToQuat() * Bit.Turn, Bit.At, FVector(Wide / 100.f));
+			Data.Add(Bit.Strength * FMath::Pow(1.f - Share, 1.4f));
+		}
+		else
+		{
+			Bit.Speed.Z -= 980.f * DeltaTime;
+			Bit.Turn = FQuat::MakeFromRotationVector(Bit.Spin * DeltaTime) * Bit.Turn;
+			At = FTransform(Bit.Turn, Bit.At, FVector(1.f, 0.7f, 0.4f) * Bit.Size / 100.f * FMath::Min(1.f, (1.f - Share) * 4.f));
+			Data.Add(1.f);
+		}
+		Data.Append({ Bit.Colour.R, Bit.Colour.G, Bit.Colour.B });
+		Bit.At += Bit.Speed * DeltaTime;
+		Shown.Add(At);
+	}
+	bAny |= Shown.Num() > 0;
+	while (Mesh->GetInstanceCount() > Shown.Num()) Mesh->RemoveInstance(Mesh->GetInstanceCount() - 1);
+	if (Shown.Num() == 0) return;
+	const int32 Have = Mesh->GetInstanceCount();
+	if (Have > 0) Mesh->BatchUpdateInstancesTransforms(0, TArray<FTransform>(Shown.GetData(), Have), true, false, true);
+	for (int32 i = Have; i < Shown.Num(); ++i) Mesh->AddInstance(Shown[i], true);
+	for (int32 i = 0; i < Shown.Num(); ++i) Mesh->SetCustomData(i, MakeArrayView(&Data[i * 4], 4), false);
+	Mesh->MarkRenderStateDirty();
+}
+
+AShotMarks::ESurface AShotMarks::SurfaceOf(const UPrimitiveComponent* Part)
+{
+	// The maps have no physical surfaces: the name of the mesh says what it is
+	FString Name = Part->GetClass()->GetName();
+	if (const UStaticMeshComponent* Static = Cast<UStaticMeshComponent>(Part)) Name += TEXT(" ") + GetNameSafe(Static->GetStaticMesh());
+	auto Has = [&Name](std::initializer_list<const TCHAR*> Words) { for (const TCHAR* Word : Words) if (Name.Contains(Word)) return true; return false; };
+	if (Has({ TEXT("Landscape"), TEXT("Sand"), TEXT("Dirt"), TEXT("Ground"), TEXT("Terrain"), TEXT("Grass"), TEXT("Dune"), TEXT("Plant"), TEXT("Bush"), TEXT("Flower"), TEXT("Rug"), TEXT("Sack"), TEXT("Bag"), TEXT("Cloth"), TEXT("Tarp"), TEXT("Canopy"), TEXT("Pillow"), TEXT("Bed_"), TEXT("Leaves"), TEXT("Tire"), TEXT("Rubbish"), TEXT("Cardboard"), TEXT("Paper"), TEXT("Poster"), TEXT("Book"), TEXT("Couch"), TEXT("CamoNet"), TEXT("Tent_"), TEXT("Shoes") })) return Soft;
+	if (Has({ TEXT("Glass"), TEXT("Window"), TEXT("_Tv_"), TEXT("_TV_"), TEXT("Monitor") })) return Glass;
+	if (Has({ TEXT("Garage"), TEXT("Locker"), TEXT("Fridge"), TEXT("Washer"), TEXT("Veh_"), TEXT("Metal") })) return Metal;   // some of these have "Door" or "Table" in the name too
+	if (Has({ TEXT("Wood"), TEXT("Crate"), TEXT("Pallet"), TEXT("Plank"), TEXT("Door"), TEXT("Table"), TEXT("Chair"), TEXT("Stool"), TEXT("Shelf"), TEXT("Tree"), TEXT("Palm"), TEXT("Powerline"), TEXT("Powerpole"), TEXT("Cabinet"), TEXT("Basket"), TEXT("Shack"), TEXT("Stall"), TEXT("Shelves"), TEXT("Desk"), TEXT("Wardrobe"), TEXT("Briefing") })) return Wood;
+	if (Has({ TEXT("Steel"), TEXT("Container"), TEXT("Tank"), TEXT("Vehicle"), TEXT("Grate"), TEXT("Ladder"), TEXT("Corrugated"), TEXT("Catwalk"), TEXT("Hangar"), TEXT("Barrel"), TEXT("Pipe"), TEXT("Fence"), TEXT("Generator"), TEXT("Airconditioner"), TEXT("Gunrack"), TEXT("AmmoBox"), TEXT("Propane"), TEXT("GasCan"), TEXT("Antenna"), TEXT("Satellite"), TEXT("Missle"), TEXT("PowerBox"), TEXT("GasTower"), TEXT("OilTower"), TEXT("Gaspump"), TEXT("Gunlocker") })) return Metal;
+	return Stone;
+}
+
+void AShotMarks::Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull)
+{
+	UWorld* World = Context ? Context->GetWorld() : nullptr;
+	const UPrimitiveComponent* Part = Hit.GetComponent();
+	if (World == nullptr || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer || Part == nullptr || !Hit.bBlockingHit) return;
+	TActorIterator<AShotMarks> It(World);
+	AShotMarks* Me = It ? *It : World->SpawnActor<AShotMarks>();
+	if (Me == nullptr) return;
+	const ESurface Surface = SurfaceOf(Part);
+	UE_LOG(LogMarks, Verbose, TEXT("%d on %s at %s"), (int32)Surface, Cast<UStaticMeshComponent>(Part) ? *GetNameSafe(Cast<UStaticMeshComponent>(Part)->GetStaticMesh()) : *Part->GetName(), *Hit.ImpactPoint.ToCompactString());
+	const FVector Out = Hit.ImpactNormal.IsNearlyZero() ? FVector(FVector::UpVector) : FVector(Hit.ImpactNormal);
+
+	const APlayerController* Viewer = World->GetFirstPlayerController();
+	const float Away = Viewer && Viewer->PlayerCameraManager ? FVector::Dist(Viewer->PlayerCameraManager->GetCameraLocation(), Hit.ImpactPoint) : 0.f;
+	if (Away < 8000.f)
+	{
+		// Through a scope everything is close already: no growing with distance, and less of it, or the puff hides the target
+		const float Zoom = Viewer && Viewer->PlayerCameraManager ? FMath::Min(1.f, FMath::Tan(FMath::DegreesToRadians(Viewer->PlayerCameraManager->GetFOVAngle() * 0.5f))) : 1.f;
+		const float Far = FMath::Clamp(Size, 0.7f, 1.4f) * FMath::GetMappedRangeValueClamped(FVector2f(300.f, 3000.f), FVector2f(1.f, Me->FarSize), Away * Zoom) * FMath::Clamp(FMath::Sqrt(Zoom), 0.4f, 1.f);
+		Me->Burst(Hit.ImpactPoint, Out, Surface, Far, bFull);
+		if (Surface == Metal && bFull && Me->Sparks) UGameplayStatics::SpawnEmitterAtLocation(World, Me->Sparks, Hit.ImpactPoint + Out, Out.Rotation(), FVector(Me->SparkSize * Far), true, EPSCPoolMethod::AutoRelease);
+	}
+	// Sand closes again, cloth shows nothing; and what moves or has just been shot to pieces keeps no hole (the parked cars are set to movable, but they are scenery)
+	const AActor* Struck = Hit.GetActor();
+	if (Surface == Soft || (Part->Mobility == EComponentMobility::Movable && (Part->IsSimulatingPhysics() || !Struck || !Struck->IsA<AStaticMeshActor>())) || (Struck && Struck->IsHidden())) return;
+	UMaterialInterface* Look = Me->Looks.IsValidIndex(Surface * 3 + 2) ? Me->Looks[Surface * 3 + FMath::RandHelper(3)].Get() : nullptr;
+	if (Look == nullptr) return;
+	UDecalComponent* Hole = nullptr;
+	if (Me->Holes.Num() < Me->MaxHoles)
+	{
+		Hole = NewObject<UDecalComponent>(Me, NAME_None, RF_Transient);
+		Hole->SetUsingAbsoluteScale(true);
+		Hole->FadeScreenSize = 0.002f;
+		Hole->RegisterComponent();
+		Me->Holes.Add(Hole);
+	}
+	else
+	{
+		Hole = Me->Holes[Me->Next];
+		Me->Next = (Me->Next + 1) % Me->Holes.Num();
+	}
+	if (Hole == nullptr) return;
+	const float Half = Me->HoleSize * 0.5f * Size * FMath::FRandRange(0.85f, 1.15f) * (Surface == Glass ? 1.5f : 1.f);
+	FRotator Turn = (-Out).Rotation();
+	Turn.Roll = FMath::FRandRange(0.f, 360.f);
+	Hole->DecalSize = FVector(4.f, Half, Half);
+	Hole->SetDecalMaterial(Look);
+	Hole->SetWorldLocationAndRotation(Hit.ImpactPoint, Turn);
+	Hole->MarkRenderStateDirty();
+}

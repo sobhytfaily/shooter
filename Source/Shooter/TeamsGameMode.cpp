@@ -216,7 +216,7 @@ float ATeamsGameMode::CalculateDamage(AController* Attacker, AController* Victim
 	AShooterPlayerState* VictimPState = Victim->GetPlayerState<AShooterPlayerState>();
 	if (AttackerPState == nullptr || VictimPState == nullptr) return BaseDamage;
 	if (AttackerPState == VictimPState) return BaseDamage;
-	if (AttackerPState->GetTeam() == VictimPState->GetTeam()) return 0.f;
+	if (AttackerPState->IsMateOf(VictimPState)) return BaseDamage * FriendlyDamage;
 	return BaseDamage;
 }
 
@@ -246,7 +246,7 @@ void ATeamsGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AContr
 	AShooterPlayerState* VictimPlayerState = VictemController ? Cast<AShooterPlayerState>(VictemController->PlayerState) : nullptr;
 	// No team point outside InProgress or for self-kills
 	if (GetMatchState() != MatchState::InProgress) return;
-	if (ShooterGameState && AttackerPlayerState && AttackerPlayerState != VictimPlayerState)
+	if (ShooterGameState && AttackerPlayerState && AttackerPlayerState != VictimPlayerState && !AttackerPlayerState->IsMateOf(VictimPlayerState))
 	{
 		if (AttackerPlayerState->GetTeam() == ETeam::ET_GreenTeam)
 		{

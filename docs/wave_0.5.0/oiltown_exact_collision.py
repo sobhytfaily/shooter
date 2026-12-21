@@ -41,6 +41,9 @@ for a in list(EA.get_all_level_actors()):
                 mats=c.get_materials(); c.set_static_mesh(e)
                 for i,x in enumerate(mats): c.set_material(i,x)
         c.set_collision_profile_name('BlockAll'); c.set_collision_enabled(U.CollisionEnabled.QUERY_AND_PHYSICS); c.set_editor_property('can_ever_affect_navigation',True); N['solid '+f]+=1
+        if f=='Art/Clad' and a.get_actor_label().startswith('OT_Clad_Stair'):
+            # The stair boxes under this skin carry the walk; the skin's thin slabs, 4 cm proud of each step, stopped bodies dead on the steps. Shots still stop on the skin
+            c.set_collision_response_to_channel(Ch.ECC_PAWN,Re.ECR_IGNORE); N['stair skin, shots only']+=1
     else:
         a.modify(); a.set_actor_enable_collision(True); c.set_collision_profile_name('BlockAll'); c.set_collision_enabled(U.CollisionEnabled.QUERY_ONLY); c.set_editor_property('can_ever_affect_navigation',False)
         for ch in (Ch.ECC_PAWN,Ch.ECC_VEHICLE,Ch.ECC_CAMERA,Ch.ECC_PHYSICS_BODY): c.set_collision_response_to_channel(ch,Re.ECR_IGNORE)

@@ -79,6 +79,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static bool LeanBoneForward(UAnimSequence* Sequence, FName Bone, float Degrees);
 
+	/** Every loose piece of a mesh that lies wholly inside the box (mesh space) goes with another bone. Returns how many points. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 GivePiecesToBone(USkeletalMesh* Mesh, const FVector& Min, const FVector& Max, FName Bone);
+
 	/** For a clip that ends one frame short of its start: adds that closing frame, a copy of the first. bEaseLast also halves the step before it. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 AddClosingFrame(UAnimSequence* Sequence, bool bEaseLast);

@@ -11,6 +11,7 @@
 #include "Shooter/AI/ShooterAIController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Shooter/Props/SmashProps.h"
 
 AShooterGameState* ASearchGameMode::State() const { return GetGameState<AShooterGameState>(); }
 float ASearchGameMode::GetPhaseEnd() const { const AShooterGameState* GS = State(); return GS ? GS->Search.PhaseEnd : 0.f; }
@@ -21,6 +22,7 @@ void ASearchGameMode::InitGame(const FString& MapName, const FString& Options, F
 	MatchTime = 36000.f;   // the rounds decide when it ends
 	CooldownTime = FMath::Max(CooldownTime, 10.f);
 #if !UE_BUILD_SHIPPING
+	FParse::Value(FCommandLine::Get(), TEXT("-FriendlyDamage="), FriendlyDamage);
 	FParse::Value(FCommandLine::Get(), TEXT("-SearchWins="), RoundsToWin);
 	FParse::Value(FCommandLine::Get(), TEXT("-SearchHalf="), RoundsPerHalf);
 	FParse::Value(FCommandLine::Get(), TEXT("-SearchTime="), RoundSeconds);
@@ -81,6 +83,7 @@ void ASearchGameMode::ClearField()
 		It->DropOrDestroyWeapons();
 		It->Destroy();
 	}
+	if (ASmashProps* Things = ASmashProps::Get(this)) Things->PutBack();
 	// What lies around from the last round; guns that wait at their own place stay
 	for (TActorIterator<AWeapon> It(GetWorld()); It; ++It) if (It->IsLeftBehind()) It->Destroy();
 }
@@ -159,6 +162,18 @@ void ASearchGameMode::RestartPlayerAtPlayerStart(AController* NewPlayer, AActor*
 	const AShooterGameState* GS = State();
 	if (GS && GS->Search.Phase != ESearchPhase::None && GS->Search.Phase != ESearchPhase::Prepare) return;
 	Super::RestartPlayerAtPlayerStart(NewPlayer, StartSpot);
+	// Facing into the town, between the two sites: some starts faced the edge of the map, and the opening dive ended at a wall
+	APawn* Pawn = NewPlayer ? NewPlayer->GetPawn() : nullptr;
+	FVector Middle = FVector::ZeroVector;
+	int32 Sites = 0;
+	for (TActorIterator<ABombSite> It(GetWorld()); It; ++It) { Middle += It->GetActorLocation(); ++Sites; }
+	if (Pawn && Sites > 0 && FVector::Dist2D(Middle / Sites, Pawn->GetActorLocation()) > 200.f)
+	{
+		const FRotator Face(0.f, (Middle / Sites - Pawn->GetActorLocation()).Rotation().Yaw, 0.f);
+		Pawn->SetActorRotation(Face);
+		NewPlayer->SetControlRotation(Face);
+		NewPlayer->ClientSetRotation(Face, true);
+	}
 	if (GS && GS->Search.Phase == ESearchPhase::Prepare) ArmPlayer(NewPlayer ? Cast<AShooterCharacter>(NewPlayer->GetPawn()) : nullptr);
 }
 
@@ -311,7 +326,9 @@ void ASearchGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, ACont
 		float Site = 1e6f;
 		for (TActorIterator<ABombSite> It(GetWorld()); It; ++It) Site = FMath::Min(Site, (float)FVector::Dist2D(It->GetActorLocation(), ElimedCharacter->GetActorLocation()));
 		const AShooterAIController* Bot = Cast<AShooterAIController>(VictemController);
-		UE_LOG(LogTemp, Log, TEXT("[Kill] %s falls dist %.0f off %.0f speed %.0f site %.0f state %s"), ElimedCharacter->GetTeam() == AShooterGameState::Attackers ? TEXT("attacker") : TEXT("defender"), Way.Size(),
+		const AShooterPlayerState* Killer = AttackerController->GetPlayerState<AShooterPlayerState>();
+		const bool bMate = Killer && VictemController && Killer->IsMateOf(VictemController->GetPlayerState<AShooterPlayerState>());
+		UE_LOG(LogTemp, Log, TEXT("[Kill] %s falls%s dist %.0f off %.0f speed %.0f site %.0f state %s"), ElimedCharacter->GetTeam() == AShooterGameState::Attackers ? TEXT("attacker") : TEXT("defender"), bMate ? TEXT(" BY A TEAMMATE") : TEXT(""), Way.Size(),
 			FMath::RadiansToDegrees(FMath::Acos(FVector::DotProduct(Way.GetSafeNormal2D(), ElimedCharacter->GetControlRotation().Vector().GetSafeNormal2D()))), ElimedCharacter->GetVelocity().Size2D(), Site, Bot && Bot->GetBotBrain() ? *Bot->GetBotBrain()->Describe() : TEXT("-"));
 	}
 	if (ElimedCharacter)

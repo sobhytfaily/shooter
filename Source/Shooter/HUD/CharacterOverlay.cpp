@@ -11,6 +11,7 @@
 
 #include "ShooterUITheme.h"
 #include "MatchHudWidget.h"
+#include "BloodOverlay.h"
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
 #include "Components/CanvasPanel.h"
@@ -144,6 +145,18 @@ void UCharacterOverlay::NativeConstruct()
 			Full->SetZOrder(-100);
 		}
 		LowHealth->SetRenderTransform(FWidgetTransform());
+		// The old picture is replaced by splashes and a red edge drawn in code; it stays bound, just hidden
+		LowHealth->SetVisibility(ESlateVisibility::Collapsed);
+		if (!Blood) Blood = CreateWidget<UBloodOverlay>(this, UBloodOverlay::StaticClass());
+		if (Blood && !Blood->GetParent())
+		{
+			if (UCanvasPanelSlot* Full = Root->AddChildToCanvas(Blood))
+			{
+				Full->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+				Full->SetOffsets(FMargin(0.f));
+				Full->SetZOrder(-100);
+			}
+		}
 	}
 
 	if (!MatchHud)

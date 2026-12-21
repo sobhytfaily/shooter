@@ -38,6 +38,8 @@
 #include "EngineUtils.h"
 #include "Shooter/PlayerStart/TeamPlayerStart.h"
 #include "Shooter/Search/Bomb.h"
+#include "Shooter/Props/SmashProps.h"
+#include "Engine/StaticMeshActor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -353,6 +355,66 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	else if (Cmd == TEXT("look")) PC->SetControlRotation(FRotator(Num(0), Num(1), 0.f));
 	else if (Cmd == TEXT("turn")) PC->SetControlRotation(PC->GetControlRotation() + FRotator(0.f, Num(0), 0.f));
 	else if (Cmd == TEXT("tp") && Me) Me->TeleportTo(FVector(Num(0), Num(1), Num(2)), Me->GetActorRotation());
+	else if (Cmd == TEXT("smashcount"))   // what fell or broke, as this machine sees it
+	{
+		const ASmashProps* Things = ASmashProps::Get(this);
+		UE_LOG(LogPlaytest, Display, TEXT("[PT] %s props: %s"), *Tag, Things ? *Things->Count() : TEXT("none here"));
+	}
+	else if (Cmd == TEXT("gosmash") && Me && A.Num() > 2)   // gosmash mesh nth distance [other]: stands before that prop and looks at it; other = the host puts another player there
+	{
+		const ASmashProps* Things = ASmashProps::Get(this);
+		FVector Where = FVector::ZeroVector;
+		bool bDone = false;
+		AShooterCharacter* Who = Me;
+		if (A.Num() > 3) for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (*It != Me && It->IsPlayerControlled()) Who = *It;
+		if (Things && Things->Find(A[0], (int32)Num(1), Where)) LastSmash = Where;   // distance 0: only to aim at
+		if (Num(2) > 0.f && !Where.IsZero()) for (int32 i = 0; i < 24 && !bDone; ++i)
+		{
+			const FVector Spot = Where + FRotator(0.f, i * 45.f, 0.f).Vector() * Num(2) * (i < 8 ? 1.f : i < 16 ? 0.7f : 1.4f) + FVector(0.f, 0.f, 70.f);
+			FHitResult Wall, Floor;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(GoSmash), false, Who);
+			Params.AddIgnoredActor(Me);
+			if (GetWorld()->LineTraceSingleByChannel(Wall, Spot, Where + FVector(0.f, 0.f, 5.f), ECC_Visibility, Params) && FVector::Dist(Wall.ImpactPoint, Where) > 60.f) continue;
+			if (!GetWorld()->LineTraceSingleByChannel(Floor, Spot, Spot - FVector(0.f, 0.f, 260.f), ECC_Visibility, Params) || Floor.bStartPenetrating) continue;
+			if (!Who->TeleportTo(Floor.ImpactPoint + FVector(0.f, 0.f, 92.f), Who->GetActorRotation())) continue;
+			bDone = true;
+			if (Who != Me) break;
+			PC->SetControlRotation((Where - (Floor.ImpactPoint + FVector(0.f, 0.f, 155.f))).Rotation());
+			LastSmash = Where;
+		}
+		UE_LOG(LogPlaytest, Display, TEXT("[PT] %s gosmash %s %s at %s"), *Tag, *A[0], bDone ? TEXT("ok") : TEXT("NO PLACE"), *Where.ToCompactString());
+	}
+	else if (Cmd == TEXT("gowall") && Me && A.Num() > 2)   // gowall word nth distance: stands that far from a mesh with the word in its name and looks at it
+	{
+		TArray<AStaticMeshActor*> Found;
+		for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It) if (It->GetStaticMeshComponent()->GetStaticMesh() && It->GetStaticMeshComponent()->GetStaticMesh()->GetName().Contains(A[0])) Found.Add(*It);
+		Found.Sort([](const AStaticMeshActor& L, const AStaticMeshActor& R) { return L.GetName() < R.GetName(); });
+		bool bDone = false;
+		for (int32 n = (int32)Num(1); n < Found.Num() && !bDone; ++n)
+		{
+			const FBox Box = Found[n]->GetComponentsBoundingBox();
+			const float Reach = Box.GetExtent().Size2D() + Num(2) + 300.f;
+			for (int32 i = 0; i < 16 && !bDone; ++i)
+			{
+				const FVector Dir = FRotator(0.f, i * 22.5f, 0.f).Vector();
+				const FVector Mid(Box.GetCenter().X, Box.GetCenter().Y, FMath::Min(Box.GetCenter().Z, Box.Min.Z + 170.f));
+				FHitResult Wall, Floor, Back;
+				const FCollisionQueryParams Params(SCENE_QUERY_STAT(GoWall), true, Me);
+				if (!GetWorld()->LineTraceSingleByChannel(Wall, Mid + Dir * Reach, Mid, ECC_Visibility, Params) || Wall.GetActor() != Found[n] || Wall.bStartPenetrating) continue;
+				const FVector Flat = FVector(Wall.ImpactNormal.X, Wall.ImpactNormal.Y, 0.f).GetSafeNormal();
+				if (Flat.IsNearlyZero() || FMath::Abs(Wall.ImpactNormal.Z) > 0.5f) continue;
+				const FVector Spot = Wall.ImpactPoint + Flat * Num(2);
+				if (GetWorld()->LineTraceSingleByChannel(Back, Spot, Wall.ImpactPoint + Flat * 5.f, ECC_Visibility, Params)) continue;
+				if (!GetWorld()->LineTraceSingleByChannel(Floor, Spot + FVector(0.f, 0.f, 40.f), Spot - FVector(0.f, 0.f, 320.f), ECC_Visibility, Params) || Floor.bStartPenetrating) continue;
+				if (!Me->TeleportTo(Floor.ImpactPoint + FVector(0.f, 0.f, 92.f), Me->GetActorRotation())) continue;
+				LastSmash = Wall.ImpactPoint;
+				bDone = true;
+			}
+		}
+		UE_LOG(LogPlaytest, Display, TEXT("[PT] %s gowall %s %s at %s of %d"), *Tag, *A[0], bDone ? TEXT("ok") : TEXT("NO PLACE"), *LastSmash.ToCompactString(), Found.Num());
+	}
+	else if (Cmd == TEXT("aimsmash")) PC->SetControlRotation((LastSmash - PC->PlayerCameraManager->GetCameraLocation()).Rotation());
+	else if (Cmd == TEXT("boom")) ASmashProps::Blast(this, LastSmash, Num(0));
 	else if (Cmd == TEXT("face") && Me)
 	{
 		const AShooterCharacter* Nearest = nullptr;
@@ -825,7 +887,7 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
 		{
 			if (*It == Me || It->IsElimed() || (Dummy.IsValid() && !Dummy->IsElimed() && *It != Dummy.Get())) continue;
-			if (Me->GetTeam() != ETeam::ET_NoTeam && It->GetTeam() == Me->GetTeam()) continue;   // an enemy
+			if (Me->GetTeam() != ETeam::ET_NoTeam && (It->GetTeam() == Me->GetTeam()) != (A.Num() > 4)) continue;   // an enemy; a fifth word: a teammate
 			Dummy = *It;
 			if (AController* Mind = It->GetController())
 			{

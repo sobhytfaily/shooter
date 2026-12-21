@@ -36,12 +36,13 @@ private:
 	TWeakObjectPtr<AShooterCharacter> Watched;
 	float Age = 0.f;
 	FVector Pivot = FVector::ZeroVector;
+	FVector HeadFromBody = FVector::ZeroVector;   // the head, from the body, eased
 	FRotator Look = FRotator::ZeroRotator;
 	FQuat Pose = FQuat::Identity;
 	float Glitch = 0.f;
-	/** Where the camera sits from the middle of the head: forward, right, up */
+	/** Where the camera sits from the middle of the head: forward, right, up (behind the head, a little to the right and up) */
 	UPROPERTY()
-	FVector Mount = FVector(4.f, 24.f, 10.f);
+	FVector Mount = FVector(-32.f, 26.f, 15.f);
 	UPROPERTY()
 	float LensFov = 104.f;
 	UPROPERTY()

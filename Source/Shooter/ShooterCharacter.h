@@ -133,6 +133,11 @@ public:
 	uint8 LastDamageCause = CauseNone;
 	/** A foot touched the ground in the animation */
 	void PlayFootstep();
+	/** A bullet flew close past this player's head (on the player's own machine): the view tightens for a moment.
+	 *  Strength 0..1 by how close; Passed = where it went by, in the world */
+	void NoteNearMiss(float Strength, const FVector& Passed);
+	float GetNearMiss() const { return NearMiss; }
+	FVector2D GetNearMissSide() const { return NearMissSide; }
 	/** World time of the last shot seen on this machine (minimap) */
 	float LastShotTime = -100.f;
 	float GetLastShotTime() const { return LastShotTime; }
@@ -794,4 +799,10 @@ public:
 	bool BotEquipOverlappingWeapon(const class AWeapon* Expected);
 	// Loadout summary for pickup / weapon-choice decisions (T-0025)
 	bool GetBotLoadout(EWeaponType& OutPrimary, bool& bOutHasSecondary, EWeaponType& OutSecondary, int32& OutSecondaryRounds, int32& OutFrags, int32& OutSmokes) const;
+private:
+	float NearMiss = 0.f;            // eased back to 0
+	FVector2D NearMissSide = FVector2D::ZeroVector;   // screen direction it went by (x right, y down)
+	UPROPERTY(Transient)
+	TObjectPtr<class UPostProcessComponent> NearMissLook;
+	void UpdateNearMiss(float DeltaTime);
 };

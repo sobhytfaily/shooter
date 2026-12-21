@@ -142,10 +142,9 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 		{
 			// Red dot sight: one crisp dot, exactly on the aim point
 			const FVector2f C = S * 0.5f;
-			const bool bOnEnemy = Cross.CrosshairColor.G < 0.5f;
 			const FLinearColor Glow(1.f, 0.03f, 0.015f, Cross.OpticAlpha);
 			static const FSlateRoundedBoxBrush Disc(FLinearColor::White);   // without a radius: always a full circle
-			const float Dot = bOnEnemy ? 4.5f : 3.5f;
+			const float Dot = 3.5f;   // the same over a person: sights give nothing away
 			Box(AllottedGeometry, LBack, C - FVector2f(Dot + 1.f), FVector2f(Dot * 2.f + 2.f), Glow * FLinearColor(1.f, 1.f, 1.f, 0.35f), &Disc);   // just enough to soften its edge
 			Box(AllottedGeometry, LFill, C - FVector2f(Dot), FVector2f(Dot * 2.f), Glow, &Disc);
 		}
@@ -194,7 +193,6 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			const float Thin = 2.f * FMath::Max(1, FMath::RoundToInt(S.Y / Pixel / 1400.f)) * Pixel;
 			auto Snap = [Pixel](float Length) { return FMath::RoundToFloat(Length / Pixel) * Pixel; };
 			const float A = bInto ? FMath::SmoothStep(0.5f, 1.f, ScopeShown) : 0.f;   // no cross once the gun comes down
-			const bool bHot = Cross.CrosshairColor.G < 0.5f;
 			const FLinearColor Ink(0.004f, 0.004f, 0.005f, 0.94f * A);
 			const FLinearColor Lit(0.95f, 0.05f, 0.03f, A);
 			const FSlateBrush* Plain = FCoreStyle::Get().GetBrush("WhiteBrush");
@@ -208,7 +206,7 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			for (const FVector2f D : { FVector2f(1, 0), FVector2f(-1, 0), FVector2f(0, 1), FVector2f(0, -1) })
 			{
 				const bool bUp = D.Y < 0.f, bDown = D.Y > 0.f;
-				Bar(D, 0.03f * Full, 0.1f * Full, Thin, bHot ? Lit : Ink);
+				Bar(D, 0.03f * Full, 0.1f * Full, Thin, Ink);
 				Bar(D, 0.1f * Full, (bUp ? 0.97f : 0.62f) * R, Thin, Ink);
 				if (!bUp) Bar(D, 0.62f * R, 0.97f * R, Thin * 3.f, Ink);
 				for (int32 i = 1; i <= 5; ++i)
@@ -218,6 +216,17 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 				}
 			}
 			Box(AllottedGeometry, LFill, C - FVector2f(Thin * 1.5f), FVector2f(Thin * 3.f), Lit, &RoundBrush);
+
+			// How far it is zoomed: clear after a change, then only faint
+			const AShooterCharacter* Viewer = Cast<AShooterCharacter>(PC->GetPawn());
+			if (const UCombatComponent* Arms = Viewer ? Viewer->GetCombat() : nullptr; Arms && A > 0.f)
+			{
+				const FHudPaint P(AllottedGeometry, OutDrawElements, BaseFont, bHasFont);
+				const float Fresh = 1.f - FMath::SmoothStep(1.2f, 1.8f, float(Now - Arms->ScopeSteppedAt));
+				const FVector2f At = C + FVector2f(0.f, R + (S.Y * 0.5f - R) * 0.42f);
+				P.Text(LText, At, FString::Printf(TEXT("%dx"), UCombatComponent::ScopeTimes[Arms->ScopeStep]), P.Font(15 + FMath::RoundToInt(3.f * Fresh)), FMath::Lerp(FLinearColor(1.f, 1.f, 1.f, 0.4f), Amber, Fresh) * FLinearColor(1.f, 1.f, 1.f, A), 0.5f, 0.5f);
+				if (!Arms->bKnowsScopeZoom) P.Text(LText, At + FVector2f(0.f, 20.f), Viewer->IsUsingGamepadLook() ? TEXT("D-pad up to zoom") : TEXT("Mouse wheel to zoom"), FHudPaint::Plain(11, false), FLinearColor(1.f, 1.f, 1.f, 0.6f * A), 0.5f, 0.5f);
+			}
 		}
 		if (CrosshairAlpha > 0.f)
 		{

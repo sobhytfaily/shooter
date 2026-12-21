@@ -95,7 +95,10 @@ void AProjectileRocket::OnHit(UPrimitiveComponent* HitCom, AActor* OtherActor, U
 	}
 	if(TrailComponent)
 	{
-		TrailComponent->Deactivate();
+		// Seen from behind, the whole trail lies in one spot: a dark ball in the middle of the shooter's explosion. Everybody else sees it from the side
+		const APawn* Shooter = GetInstigator();
+		if (Shooter && Shooter->IsLocallyControlled() && Shooter->IsPlayerControlled()) TrailComponent->DeactivateImmediate();
+		else TrailComponent->Deactivate();
 	}
 	if(ProjectileLoopComponent && ProjectileLoop && ProjectileLoopComponent->IsPlaying())
 	{

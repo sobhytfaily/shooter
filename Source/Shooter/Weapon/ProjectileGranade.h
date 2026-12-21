@@ -18,12 +18,20 @@ public:
 	AProjectileGranade();
 	virtual void Destroyed() override;
 	virtual void Tick(float DeltaTime) override;
+	/** Where a throw of this class goes until it first touches something, with the shape and the collision of the real one */
+	static bool PredictThrow(UWorld* World, TSubclassOf<AProjectile> Class, const FVector& Start, const FVector& Direction, const TArray<AActor*>& Ignore, TArray<FVector>& OutPath, FHitResult& OutHit);
 
 protected:
 	virtual void BeginPlay() override;
 	UFUNCTION()
 	void OnBounce(const FHitResult& ImpactResult, const FVector& ImpactVelocity);
 private:
+	/** What touches the world: hugs the mesh, whatever mesh the blueprint has. The base class box is off */
+	UPROPERTY(VisibleAnywhere)
+	class UCapsuleComponent* Body;
+	/** The capsule around this mesh, and where its middle is */
+	void FitBody(float& OutRadius, float& OutHalf, FVector& OutMiddle) const;
+
 	UPROPERTY(EditAnywhere)
 	USoundCue* BounceSound;
 

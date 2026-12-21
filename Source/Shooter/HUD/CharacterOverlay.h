@@ -66,6 +66,8 @@ private:
 	// Code-drawn magazine / weapon / grenades / kills-deaths layer (replaces the old readouts above)
 	UPROPERTY(Transient)
 	TObjectPtr<class UMatchHudWidget> MatchHud;
+	UPROPERTY()
+	TObjectPtr<class UBloodOverlay> Blood;
 
 public:
 	// On screens wider than 21:9 the corner readouts move in by this much, so they stay in sight

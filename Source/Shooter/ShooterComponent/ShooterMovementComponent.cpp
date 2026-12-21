@@ -1,5 +1,7 @@
 #include "ShooterMovementComponent.h"
 #include "GameFramework/Character.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/ScopedMovementUpdate.h"
 #include "Shooter/ShooterCharacter.h"
 
 float UShooterMovementComponent::GetMaxSpeed() const
@@ -300,4 +302,50 @@ void UShooterMovementComponent::CalcVelocity(float DeltaTime, float Friction, bo
 	const FVector Pull = (Way * 9.f).GetClampedToMaxSize(260.f);
 	Velocity.X = Pull.X;
 	Velocity.Y = Pull.Y;
+}
+
+void UShooterMovementComponent::HandleImpact(const FHitResult& Hit, float TimeSlice, const FVector& MoveDelta)
+{
+	Super::HandleImpact(Hit, TimeSlice, MoveDelta);
+	// Jumping up stairs the feet met the front of the next step and the jump stopped dead until the player dropped back down.
+	// Walking takes a step that high: so does a jump. The run keeps its speed, and a jump still going up goes on from the step
+	if (!HasValidData() || !IsFalling() || CharacterOwner == nullptr || Hit.bStartPenetrating) return;
+	const float Rising = Velocity.Z;
+	const FVector Along(MoveDelta.X, MoveDelta.Y, 0.f);
+	if (Along.SizeSquared() < 0.01f || FMath::Abs(Hit.ImpactNormal.Z) > 0.7f || (Along | Hit.ImpactNormal) >= 0.f) return;
+	const FVector Here = UpdatedComponent->GetComponentLocation();
+	const float Half = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float Feet = Here.Z - Half;
+	if (Hit.ImpactPoint.Z - Feet > MaxStepHeight || Hit.ImpactPoint.Z < Feet) return;   // a wall, or below the feet
+
+	// The top of the step, just past its edge
+	const FVector Over = FVector(Hit.ImpactPoint.X, Hit.ImpactPoint.Y, 0.f) + Along.GetSafeNormal() * 6.f;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(JumpStep), false, CharacterOwner);
+	FHitResult Top;
+	if (!GetWorld()->LineTraceSingleByChannel(Top, FVector(Over.X, Over.Y, Feet + MaxStepHeight + 2.f), FVector(Over.X, Over.Y, Feet - 2.f), UpdatedComponent->GetCollisionObjectType(), Params)
+		|| Top.bStartPenetrating || !IsWalkable(Top)) return;
+	const float Lift = Top.ImpactPoint.Z - Feet + 1.f;
+	if (Lift <= 0.f || Lift > MaxStepHeight + 1.f) return;
+
+	FScopedMovementUpdate Step(UpdatedComponent, EScopedUpdate::DeferredUpdates);
+	FHitResult Up;
+	SafeMoveUpdatedComponent(FVector(0.f, 0.f, Lift), UpdatedComponent->GetComponentQuat(), true, Up);
+	if (Up.bBlockingHit || Up.bStartPenetrating) { Step.RevertMove(); return; }   // no room for the head
+	Top.Location = UpdatedComponent->GetComponentLocation();
+	ProcessLanded(Top, 0.f, 1);
+	// What is left of the jump once the step's height is taken off it
+	const float Left = FMath::Square(FMath::Max(Rising, 0.f)) + 2.f * GetGravityZ() * Lift;
+	if (Rising > 150.f && Left > FMath::Square(150.f) && IsMovingOnGround()) PendingRise = FMath::Sqrt(Left);
+}
+
+void UShooterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
+{
+	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+	if (PendingRise <= 0.f) return;
+	if (IsMovingOnGround())
+	{
+		Velocity.Z = PendingRise;
+		SetMovementMode(MOVE_Falling);
+	}
+	PendingRise = 0.f;
 }

@@ -325,6 +325,54 @@ int32 UShooterEditorUtils::KeepOnlyBones(USkeletalMesh* Mesh, const TArray<FName
 #endif
 }
 
+int32 UShooterEditorUtils::GivePiecesToBone(USkeletalMesh* Mesh, const FVector& Min, const FVector& Max, FName Bone)
+{
+#if WITH_EDITOR
+	const int32 Index = Mesh ? Mesh->GetRefSkeleton().FindRawBoneIndex(Bone) : INDEX_NONE;
+	FMeshDescription Desc;
+	if (Index == INDEX_NONE || !Mesh->CloneMeshDescription(0, Desc)) return -1;
+	const TVertexAttributesRef<FVector3f> Places = Desc.VertexAttributes().GetAttributesRef<FVector3f>(MeshAttribute::Vertex::Position);
+	// What hangs together: the same triangle, or the same place
+	TMap<FVertexID, FVertexID> Up;
+	TMap<FIntVector, FVertexID> At;
+	auto Root = [&Up](FVertexID V) { while (Up[V] != V) V = Up[V] = Up[Up[V]]; return V; };
+	for (const FVertexID V : Desc.Vertices().GetElementIDs())
+	{
+		const FVector3f P = Places[V] * 100.f;
+		const FVertexID First = At.FindOrAdd(FIntVector(FMath::RoundToInt(P.X), FMath::RoundToInt(P.Y), FMath::RoundToInt(P.Z)), V);
+		Up.Add(V, V);
+		Up[V] = Root(First);
+	}
+	for (const FTriangleID T : Desc.Triangles().GetElementIDs())
+	{
+		const TArrayView<const FVertexID> Corners = Desc.GetTriangleVertices(T);
+		for (int32 i = 1; i < 3; ++i) Up[Root(Corners[i])] = Root(Corners[0]);
+	}
+	TMap<FVertexID, FBox> Sizes;
+	for (const FVertexID V : Desc.Vertices().GetElementIDs()) Sizes.FindOrAdd(Root(V), FBox(ForceInit)) += FVector(Places[V]);
+	FSkeletalMeshAttributes Attributes(Desc);
+	FSkinWeightsVertexAttributesRef Weights = Attributes.GetVertexSkinWeights();
+	const FBox Area(Min, Max);
+	int32 Count = 0;
+	for (const FVertexID V : Desc.Vertices().GetElementIDs())
+	{
+		const FBox& Size = Sizes[Root(V)];
+		if (!Area.IsInsideOrOn(Size.Min) || !Area.IsInsideOrOn(Size.Max)) continue;
+		Weights.Set(V, { UE::AnimationCore::FBoneWeight((FBoneIndexType)Index, 1.f) });
+		++Count;
+	}
+	if (Count == 0) return 0;
+	Mesh->Modify();
+	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+	if (!Mesh->CommitMeshDescription(0)) return -1;
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	return Count;
+#else
+	return -1;
+#endif
+}
+
 int32 UShooterEditorUtils::GiveBonesMaterial(USkeletalMesh* Mesh, const TArray<FName>& Bones, FName Slot, UMaterialInterface* Material, float BeyondX)
 {
 #if WITH_EDITOR

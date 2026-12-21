@@ -6,6 +6,8 @@
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/Weapon.h"
+#include "Shooter/Weapon/Projectile.h"
+#include "GameFramework/ProjectileMovementComponent.h"
 #include "Shooter/PickUps/PickUp.h"
 #include "Shooter/PickUps/AmmoPickUp.h"
 #include "Shooter/PickUps/GrenadePickUp.h"
@@ -512,8 +514,11 @@ bool UBotBrainComponent::PlanGrenade(AShooterCharacter* Pawn, AShooterAIControll
 	if (World == nullptr) return false;
 	const FVector Start = Pawn->GetPawnViewLocation();
 	const FVector MyLocation = Pawn->GetActorLocation();
-	// Same speeds as CombatComponent's trajectory preview (BP_Grenade / BP_SmokeGrenade initial speed)
-	const float Speed = bSmoke ? 2200.f : 2500.f;
+	// As fast as the grenade in that slot really flies
+	const UCombatComponent* Hand = Pawn->GetCombatComponent();
+	const TSubclassOf<AProjectile> Thrown = Hand ? Hand->GetSlotClass(bSmoke) : nullptr;
+	const UProjectileMovementComponent* Flight = Thrown ? Thrown->GetDefaultObject<AProjectile>()->GetProjectileMovement() : nullptr;
+	const float Speed = Flight ? Flight->InitialSpeed : 2000.f;
 	const float Gravity = -World->GetGravityZ();
 
 	for (int32 Arc = 0; Arc < 2; ++Arc)

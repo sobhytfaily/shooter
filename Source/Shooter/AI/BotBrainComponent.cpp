@@ -186,6 +186,7 @@ void UBotBrainComponent::ResetForPawn(AShooterCharacter* NewPawn, AShooterAICont
 	bTeamDwelling = false;
 	NextTeamEvalTime = 0.f;
 	bTeamsMatch = GetWorld() && Cast<ATeamsGameMode>(GetWorld()->GetAuthGameMode()) != nullptr;
+	bHurtsMates = bTeamsMatch && Cast<ATeamsGameMode>(GetWorld()->GetAuthGameMode())->FriendlyDamage > 0.f;
 	bSearchMatch = GetWorld() && Cast<ASearchGameMode>(GetWorld()->GetAuthGameMode()) != nullptr;
 	SearchHoldUntil = 0.f;
 	SearchThrowUntil = 0.f;

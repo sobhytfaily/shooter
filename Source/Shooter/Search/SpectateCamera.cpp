@@ -3,6 +3,7 @@
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Shooter/GameState/ShooterGameState.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
@@ -131,7 +132,10 @@ void ASpectateCamera::Tick(float DeltaTime)
 	const FTransform Head = Body->GetSocketTransform(TEXT("head"));
 	const FRotator Aim = Who->GetBaseAimRotation();
 	const bool bCut = FVector::DistSquared(Pivot, Head.GetLocation()) > FMath::Square(250.f);
-	Pivot = bCut ? Head.GetLocation() : FMath::VInterpTo(Pivot, Head.GetLocation(), DeltaTime, 28.f);
+	// Eased against the body, not the world: eased in the world it trailed 20 cm behind a running head and sat inside it
+	const FVector Base = Body->GetComponentLocation();
+	HeadFromBody = bCut ? Head.GetLocation() - Base : FMath::VInterpTo(HeadFromBody, Head.GetLocation() - Base, DeltaTime, 28.f);
+	Pivot = Base + HeadFromBody;
 	Look = bCut ? Aim : FMath::RInterpTo(Look, Aim, DeltaTime, 16.f);
 	// What the head does on top of the aim: its slow part is the pose, the rest is the shake of running and firing
 	const FQuat Nod = Aim.Quaternion().Inverse() * Head.GetRotation();
@@ -139,7 +143,14 @@ void ASpectateCamera::Tick(float DeltaTime)
 	FRotator Shake = (Nod * Pose.Inverse()).Rotator();
 	Shake = FRotator(FMath::Clamp(Shake.Pitch, -7.0, 7.0), FMath::Clamp(Shake.Yaw, -7.0, 7.0), FMath::Clamp(Shake.Roll, -9.0, 9.0)) * ShakeShare;
 	const FQuat View = Look.Quaternion() * Shake.Quaternion();
-	const FVector Want = Pivot + View.RotateVector(Mount);
+	FVector Want = Pivot + View.RotateVector(Mount);
+	// Never inside the helmet: closer than this the near edge of the picture cut the head open
+	const UStaticMeshComponent* Helmet = Who->GetHeadwear();
+	const bool bHelmet = Helmet && Helmet->IsVisible() && Helmet->GetStaticMesh();
+	const FVector Middle = bHelmet ? Helmet->Bounds.Origin : Head.GetLocation() + FVector(0.f, 0.f, 8.f);
+	const float Clear = (bHelmet ? FMath::Clamp((float)Helmet->Bounds.SphereRadius, 12.f, 20.f) : 13.f) + 5.f;   // behind the ear the head is out of the near edge of the picture
+	const FVector Out = Want - Middle;
+	if (Out.SizeSquared() < FMath::Square(Clear)) Want = Middle + (Out.IsNearlyZero() ? View.GetRightVector() : Out.GetSafeNormal()) * Clear;
 	FHitResult Wall;
 	FCollisionQueryParams Params(NAME_None, false, Who);
 	const bool bWall = GetWorld()->SweepSingleByChannel(Wall, Pivot, Want, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(11.f), Params);

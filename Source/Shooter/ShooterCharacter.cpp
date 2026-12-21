@@ -2,6 +2,7 @@
 
 
 #include "ShooterCharacter.h"
+#include "Components/PostProcessComponent.h"
 #include "Shooter/Spawn/SpawnDrone.h"
 #include "Shooter/Search/Bomb.h"
 #include "Shooter/Search/SpectateCamera.h"
@@ -420,6 +421,7 @@ void AShooterCharacter::RegenerateHealth()
 void AShooterCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	if (NearMiss > 0.f) UpdateNearMiss(DeltaTime);
 	// The server said no, or it is done
 	if (bUsingBomb && Controller && GetWorld() && GetWorld()->GetTimeSeconds() < LookAtBombUntil && IsLocallyControlled())
 	{
@@ -1040,6 +1042,7 @@ void AShooterCharacter::AimOffset(float DeltaTime)
 void AShooterCharacter::FireModeButtonPressed()
 {
 	if (bDisableGameplay || bElimed || Combat == nullptr) return;
+	if (IsScoped()) { Combat->StepScope(0); return; }   // a sniper has no fire modes
 	Combat->NextFireMode();
 }
 void AShooterCharacter::ChangeFOV()
@@ -1176,7 +1179,7 @@ void AShooterCharacter::SmokeGernadeButtonReleased()
 
 void AShooterCharacter::NotifyHit(bool bHeadShot, AActor* Victim)
 {
-	// Teammates take no damage: a marker on them looked like an enemy who does not die
+	// No marker for a teammate, hurt or not: it would look like an enemy
 	AShooterCharacter* Friend = Cast<AShooterCharacter>(Victim);
 	if (Friend && Friend != this && GetTeam() != ETeam::ET_NoTeam && Friend->GetTeam() == GetTeam()) return;
 	if (!bHeadShot) { ShowHitMarker(); return; }
@@ -1233,7 +1236,7 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 			if (AttackerContoller)
 			{
 				AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(AttackerContoller->GetCharacter());
-				if (ShooterCharacter && ShooterCharacter->IsLocallyControlled())
+				if (ShooterCharacter && ShooterCharacter->IsLocallyControlled() && (GetTeam() == ETeam::ET_NoTeam || ShooterCharacter == this || ShooterCharacter->GetTeam() != GetTeam()))
 				{
 					ShooterCharacter->ShowKillMarker();
 				}
@@ -2072,7 +2075,8 @@ void AShooterCharacter::SwapToPrimaryWeapon()
 		{
 			return;
 		}
-		if (Combat->ShouldSwapWeapons() && Combat->CombatState == ECombatState::ECS_Unoccupied)
+		// Mid-reload as well: the reload is cut short
+		if (Combat->ShouldSwapWeapons() && (Combat->CombatState == ECombatState::ECS_Unoccupied || (Combat->CombatState == ECombatState::ECS_Reloading && IsPlayerControlled())))
 		{
 			if (HasAuthority())
 			{
@@ -2080,6 +2084,7 @@ void AShooterCharacter::SwapToPrimaryWeapon()
 			}
 			else
 			{
+				Combat->CancelReload();
 				PlaySwapMontage();
 				Combat->CombatState = ECombatState::ECS_SwapingWeapons;
 				bFinishedSwaping = false;
@@ -2100,7 +2105,8 @@ void AShooterCharacter::SwapToSecondaryWeapon()
 		{
 			return;
 		}
-		if (Combat->ShouldSwapWeapons() && Combat->CombatState == ECombatState::ECS_Unoccupied)
+		// Mid-reload as well: the reload is cut short
+		if (Combat->ShouldSwapWeapons() && (Combat->CombatState == ECombatState::ECS_Unoccupied || (Combat->CombatState == ECombatState::ECS_Reloading && IsPlayerControlled())))
 		{
 			if (HasAuthority())
 			{
@@ -2108,6 +2114,7 @@ void AShooterCharacter::SwapToSecondaryWeapon()
 			}
 			else
 			{
+				Combat->CancelReload();
 				PlaySwapMontage();
 				Combat->CombatState = ECombatState::ECS_SwapingWeapons;
 				bFinishedSwaping = false;
@@ -3109,6 +3116,15 @@ void AShooterCharacter::CheckMovementSanity(float DeltaTime)
 void AShooterCharacter::WheelSwapWeapon()
 {
 	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	// Through the scope the wheel zooms
+	if (IsScoped() && Combat && !bDisableGameplay && !bElimed)
+	{
+		const APlayerController* PC = Cast<APlayerController>(Controller);
+		if (Now - LastWheelSwapTime < 0.08f) return;
+		LastWheelSwapTime = Now;
+		Combat->StepScope(PC && PC->WasInputKeyJustPressed(EKeys::MouseScrollUp) ? 1 : PC && PC->WasInputKeyJustPressed(EKeys::MouseScrollDown) ? -1 : 0);
+		return;
+	}
 	if (Now - LastWheelSwapTime < 0.25f) return;   // one swap per wheel flick
 	LastWheelSwapTime = Now;
 	SwapToPrimaryWeapon();
@@ -3120,4 +3136,42 @@ void AShooterCharacter::SprintOutFire()
 	{
 		Combat->FireButtonPressed(true);
 	}
+}
+
+void AShooterCharacter::NoteNearMiss(float Strength, const FVector& Passed)
+{
+	if (!IsLocallyControlled() || !IsPlayerControlled() || bElimed) return;
+	NearMiss = FMath::Max(NearMiss, FMath::Clamp(Strength, 0.f, 1.f));
+	// Which side of the view it went by
+	if (const APlayerController* PC = Cast<APlayerController>(Controller); PC && PC->PlayerCameraManager)
+	{
+		const FRotator View = PC->PlayerCameraManager->GetCameraRotation();
+		const FVector Off = Passed - PC->PlayerCameraManager->GetCameraLocation();
+		const FVector2D Side(FVector::DotProduct(Off, FRotationMatrix(View).GetUnitAxis(EAxis::Y)), -FVector::DotProduct(Off, FRotationMatrix(View).GetUnitAxis(EAxis::Z)));
+		NearMissSide = Side.GetSafeNormal();
+	}
+	if (NearMissLook == nullptr)
+	{
+		// Edges only: a touch of colour split and grey at the rim, never over the aim point
+		NearMissLook = NewObject<UPostProcessComponent>(this, TEXT("NearMissLook"));
+		NearMissLook->bUnbound = true;
+		NearMissLook->Priority = 50.f;
+		NearMissLook->BlendWeight = 0.f;
+		FPostProcessSettings& P = NearMissLook->Settings;
+		P.bOverride_SceneFringeIntensity = true;
+		P.SceneFringeIntensity = 1.6f;
+		P.bOverride_VignetteIntensity = true;
+		P.VignetteIntensity = 0.58f;
+		P.bOverride_ColorSaturation = true;
+		P.ColorSaturation = FVector4(0.9f, 0.9f, 0.9f, 1.f);
+		NearMissLook->RegisterComponent();
+	}
+}
+
+void AShooterCharacter::UpdateNearMiss(float DeltaTime)
+{
+	// Quick to come, gone in under a second
+	NearMiss = FMath::Max(0.f, NearMiss - DeltaTime * 1.6f);
+	if (bElimed) NearMiss = 0.f;
+	if (NearMissLook) NearMissLook->BlendWeight = FMath::SmoothStep(0.f, 1.f, NearMiss) * 0.7f;
 }

@@ -31,7 +31,7 @@ namespace MatchIntro
 
 	FString Goal(const FString& Mode)
 	{
-		if (Mode.Contains(TEXT("DESTROY"))) return TEXT("One bomb, two sites, one life a round, first person only");
+		if (Mode.Contains(TEXT("DESTROY"))) return TEXT("One bomb, two sites, one life a round. Your shots hurt teammates too");
 		if (Mode.Contains(TEXT("FLAG"))) return TEXT("Steal the enemy flag and bring it to your base");
 		return Mode.Contains(TEXT("TEAM")) ? TEXT("The team with the most kills wins") : TEXT("The most kills wins");
 	}

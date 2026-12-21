@@ -19,6 +19,7 @@
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Shooter/Props/SmashProps.h"
 
 ABomb::ABomb()
 {
@@ -305,6 +306,7 @@ void ABomb::Explode()
 	const FVector Middle = FVector(Ground) + FVector(0.f, 0.f, 60.f);
 	TArray<AShooterCharacter*> Near;
 	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (!It->IsElimed() && It->GetDistanceTo(this) < KillReach) Near.Add(*It);
+	ASmashProps::Blast(this, Middle, KillReach);
 	// The blast takes no sides and nobody gets the kill
 	for (AShooterCharacter* Each : Near) UGameplayStatics::ApplyDamage(Each, 1000.f, nullptr, this, nullptr);
 	if (ASearchGameMode* Game = Mode()) Game->OnBombExploded();

@@ -49,6 +49,11 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideInputGrace = 0.2f;    // crouch this soon after slowing down still slides
 
 	virtual bool IsMovingOnGround() const override;
+	/** A jump up stairs takes the next step as walking does, instead of stopping dead against it */
+	virtual void HandleImpact(const FHitResult& Hit, float TimeSlice = 0.f, const FVector& MoveDelta = FVector::ZeroVector) override;
+	virtual void OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity) override;
+	/** Put onto a step while still rising: the rest of the jump goes on from there */
+	float PendingRise = 0.f;
 	virtual float GetMaxBrakingDeceleration() const override;
 	/** On a ladder: drawn to its middle, unless the player steps aside */
 	virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;

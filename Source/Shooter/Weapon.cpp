@@ -709,6 +709,40 @@ void AWeapon::ShowPickUpWidget(bool bShowWidget)
 	}
 }
 
+void AWeapon::PullBolt()
+{
+	if (WeaponMesh == nullptr || WeaponState != EWeaponState::EWS_Equipped) return;   // put away in the meantime
+	if (BoltSound && GetNetMode() != NM_DedicatedServer) UGameplayStatics::SpawnSoundAttached(BoltSound, WeaponMesh, NAME_None, FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, BoltVolume, FMath::FRandRange(0.97f, 1.03f));
+	GetWorldTimerManager().SetTimer(ShellTimer, this, &AWeapon::EjectShell, 0.1f, false);
+}
+
+void AWeapon::EjectShell()
+{
+	if (BulletShellClass == nullptr || WeaponMesh == nullptr || GetWorld() == nullptr || WeaponState != EWeaponState::EWS_Equipped) return;
+	if (const USkeletalMeshSocket* AmmoEject = WeaponMesh->GetSocketByName(FName("AmmoEject")))
+	{
+		const FTransform At = GetEffectTransform(AmmoEject->GetSocketTransform(WeaponMesh));
+		GetWorld()->SpawnActor<ABulletShell>(BulletShellClass, At.GetLocation(), At.GetRotation().Rotator());
+	}
+}
+
+float AWeapon::GetBoltAge() const
+{
+	const float Age = HasBolt() && GetWorld() ? GetWorld()->GetTimeSeconds() - FiredAt : -1.f;
+	return Age < 1.4f ? Age : -1.f;
+}
+
+FVector AWeapon::GetBoltKnob() const
+{
+	const FVector Knob(-5.05, 3.35, 11.05);   // at rest, mesh space
+	const int32 Bolt = WeaponMesh ? WeaponMesh->GetBoneIndex(TEXT("Ammo")) : INDEX_NONE;
+	if (Bolt == INDEX_NONE || WeaponMesh->GetSkeletalMeshAsset() == nullptr) return GetActorLocation();
+	const FReferenceSkeleton& Bones = WeaponMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
+	FTransform Rest = FTransform::Identity;
+	for (int32 Bone = Bolt; Bone != INDEX_NONE; Bone = Bones.GetParentIndex(Bone)) Rest = Rest * Bones.GetRefBonePose()[Bone];
+	return WeaponMesh->GetBoneTransform(Bolt).TransformPosition(Rest.InverseTransformPosition(Knob));
+}
+
 void AWeapon::Fire(const FVector& HitTarget)
 {
 	if (FireAnimation)
@@ -722,27 +756,14 @@ void AWeapon::Fire(const FVector& HitTarget)
 		LastShotSound = Pick;
 		PlayShotSound(ShotSounds[Pick], ShotVolume * FMath::FRandRange(0.93f, 1.f), ShotPitch * FMath::FRandRange(0.97f, 1.03f));
 	}
-	if (BulletShellClass)
-	{
-		const USkeletalMeshSocket* AmmoEject = GetWeaponMesh()->GetSocketByName(FName("AmmoEject"));
-		if (AmmoEject)
-		{
-			const FTransform SocketTransform = GetEffectTransform(AmmoEject->GetSocketTransform(WeaponMesh));
-				UWorld* world = GetWorld();
-				if (world)
-				{
-					world->SpawnActor<ABulletShell>(
-						BulletShellClass,
-						SocketTransform.GetLocation(),
-						SocketTransform.GetRotation().Rotator()
-						);
-				}
-			
-		}
-	}
+	FiredAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	// With a bolt the empty case comes out when it is pulled back
+	if (HasBolt()) GetWorldTimerManager().SetTimer(ShellTimer, this, &AWeapon::PullBolt, 0.56f, false);
+	else EjectShell();
 	if (const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner()))
 	{
 		if (Holder->FirstPersonRig) Holder->FirstPersonRig->AddRecoil(FirstPersonRecoil);
+		if (Holder->FirstPersonRig) Holder->FirstPersonRig->FlashOf(FireAnimation);
 		if (Holder->IsLocallyControlled() && Holder->IsPlayerControlled())
 		{
 			float Return = 1.f;

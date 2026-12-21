@@ -11,6 +11,9 @@
 #include "DrawDebugHelpers.h"
 #include "Net/UnrealNetwork.h"
 #include "Shooter/Shooter.h"
+#include "Shooter/Props/SmashProps.h"
+#include "Shooter/Weapon/ShotMarks.h"
+#include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 
 void AHitScanWeapon::Fire(const FVector& HitTarget)
 {
@@ -28,6 +31,7 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 
 		FHitResult FireHit;
 		WeaponTraceHit(Start, HitTarget, FireHit);
+		ASmashProps::Shot(OwnerPawn, Start, FireHit.ImpactPoint, FMath::Clamp(Damage / 25.f, 0.8f, 2.f));
 
 		AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(FireHit.GetActor());
 		if (ShooterCharacter && InstigatorController && ShooterCharacter != OwnerPawn)  // Don't hit self!
@@ -73,7 +77,9 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 			}
 			
 		}
-		if (ImpactParticle)
+		// A wall gets a hole and a few chips, a soldier the old effect
+		if (ShooterCharacter == nullptr) AShotMarks::Hit(this, FireHit, FMath::Clamp(Damage / 28.f, 0.75f, 1.7f));
+		else if (ImpactParticle)
 		{
 			UGameplayStatics::SpawnEmitterAtLocation(
 				GetWorld(),
@@ -91,7 +97,9 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 			);
 		}
 
-		if (MuzzleFlash)
+		const AShooterCharacter* Holder = Cast<AShooterCharacter>(OwnerPawn);
+		if (Holder && Holder->FirstPersonRig && Holder->FirstPersonRig->IsOwnView()) Holder->FirstPersonRig->Flash(MuzzleFlash);
+		else if (MuzzleFlash)
 		{
 			UGameplayStatics::SpawnEmitterAtLocation(
 				GetWorld(),
@@ -154,6 +162,7 @@ void AHitScanWeapon::WeaponTraceHit(const FVector& TraceStart, const FVector& Hi
 			if (Beam)
 			{
 				Beam->SetVectorParameter(FName("Target"), BeamEnd);
+				if (!bBehindSight && Holder && Holder->FirstPersonRig && Holder->FirstPersonRig->IsOwnView()) Holder->FirstPersonRig->AddTrail(Beam);
 			}
 		}
 	}

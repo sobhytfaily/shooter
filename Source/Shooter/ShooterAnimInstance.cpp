@@ -494,8 +494,11 @@ void UShooterAnimInstance::UpdateHandsPush(float DeltaTime)
 	// First person draws its own arms from this pose and already has its own pistol hold
 	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();
 	const bool bPistol = EquippedWeapon && EquippedWeapon->GetWeaponType() == EWeaponType::EWT_Pistol;
-	const bool bHold = bPistol && !bOwnFirstPerson && !bElimed && !bIsSprinting && !bHoldingTheFlag;
-	PistolAlpha = bOwnFirstPerson ? 0.f : FMath::FInterpTo(PistolAlpha, bHold ? 1.f : 0.f, DeltaTime, 12.f);
+	// Not while reloading: the reload takes the free hand to the belt, and pushed forward as well the arm went out straight
+	const bool bReloading = ShooterCharacter->GetCombatState() == ECombatState::ECS_Reloading;
+	// Back only once the free hand is on the gun again: during the reload's last moments it reached out straight
+	const bool bHold = bPistol && !bOwnFirstPerson && !bElimed && !bIsSprinting && !bHoldingTheFlag && !bReloading && bUseFabrick;
+	PistolAlpha = bOwnFirstPerson ? 0.f : FMath::FInterpTo(PistolAlpha, bHold ? 1.f : 0.f, DeltaTime, bReloading ? 25.f : 12.f);
 	PistolOffset = FMath::VInterpTo(PistolOffset, bAiming ? PistolAimOffset : PistolHoldOffset, DeltaTime, 12.f);
 	const FVector World = ShooterCharacter->GetSeenAimRotation().RotateVector(PistolOffset * PistolAlpha * ShooterCharacter->GetLyraGripAlpha());
 	HandsPush = GetSkelMeshComponent() ? GetSkelMeshComponent()->GetComponentTransform().InverseTransformVectorNoScale(World) : FVector::ZeroVector;

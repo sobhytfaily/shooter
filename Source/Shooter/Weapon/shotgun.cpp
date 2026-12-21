@@ -10,6 +10,8 @@
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "Particles/ParticleSystemComponent.h"
+#include "Shooter/Props/SmashProps.h"
+#include "Shooter/Weapon/ShotMarks.h"
 
 
 
@@ -41,11 +43,14 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
         TMap<AShooterCharacter*, uint32> HeadShotHitMap; //Maps hit character to number of headshots
         TMap<AShooterCharacter*, float> DistanceMap; //Maps hit character to average distance (for falloff)
 
+        int32 Pellet = 0;
         for (auto HitTarget : HitTargets)
         {
             FHitResult FireHit;
             WeaponTraceHit(Start, HitTarget, FireHit);
+            ASmashProps::Shot(OwnerPawn, Start, FireHit.ImpactPoint, 1.3f);
             AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(FireHit.GetActor());
+            if (ShooterCharacter == nullptr) AShotMarks::Hit(this, FireHit, 0.6f, Pellet++ % 4 == 0);
             if (ShooterCharacter && FireHit.IsValidBlockingHit())
             {
                 const bool bHeadShot = FireHit.BoneName == FName("head") || FireHit.BoneName == FName("neck_01");

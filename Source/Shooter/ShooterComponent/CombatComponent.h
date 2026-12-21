@@ -57,6 +57,13 @@ public:
 	void FireButtonPressed(bool bPressed);
 	/** Auto, burst, single, auto: rifles only */
 	void NextFireMode();
+	/** Sniper scope: how far it is zoomed. Way 1 = closer, -1 = further out, 0 = the next step round */
+	void StepScope(int32 Way);
+	static constexpr float ScopeFovs[3] = { 28.f, 15.f, 8.2f };
+	static constexpr int32 ScopeTimes[3] = { 4, 8, 14 };
+	inline static int32 ScopeStep = 1;              // this player's, kept over lives and rounds
+	double ScopeSteppedAt = -100.0;   // FPlatformTime
+	inline static bool bKnowsScopeZoom = false;     // has used it: no more hint
 	UFUNCTION(BlueprintCallable)
 	void ShotgunShellReload();
 	void LoopShellReload();
@@ -146,6 +153,9 @@ protected:
 	void UpdateShotBlocked();
 	UPROPERTY(EditAnywhere, Category = "Combat")
 	float ShotBlockedMinGap = 75.f;
+	// Only cover close to the gun counts (cm): further off, the mark only got in the way
+	UPROPERTY(EditAnywhere, Category = "Combat")
+	float ShotBlockedMaxRange = 800.f;
 		// Bots (non-player controllers): refresh HitTarget from IBotAimInterface. Called on demand (fire, grenade
 		// launch), never per frame. No-op for human players, whose HitTarget comes from the crosshair trace in Tick.
 		void UpdateBotHitTarget();
@@ -185,7 +195,9 @@ protected:
 		void ServerSetFlash(bool bNew);
 		/** The player's choice of the last time, sent to the server once per life */
 		bool bFlashKnown = false;
+public:
 		TSubclassOf<class AProjectile> GetSlotClass(bool bSlot) const;
+protected:
 
 			// Track which grenade type is being thrown
 				bool bThrowingSmokeGernade = false;
@@ -240,6 +252,8 @@ protected:
 
 				// Grenade trajectory prediction
 				void UpdateGrenadeTrajectory();
+				/** Where a grenade leaves and which way; the drawn line and the real throw both use it */
+				void GetThrowStart(const FVector& Target, FVector& OutStart, FVector& OutDirection) const;
 				void ShowGrenadeTrajectory(bool bShow);
 
 		private:
@@ -271,24 +285,13 @@ protected:
 			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
 			class UMaterialInterface* LandingDecalMaterial;
 
-			// Speed of regular grenade - matches BP_Grenade's ProjectileMovementComponent->InitialSpeed
-			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
-			float GrenadeThrowSpeed = 2500.f;
-
-			// Gravity scale for regular grenade (1.0 = full gravity - realistic)
-			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
-			float GrenadeGravityScale = 1.0f;
-
-			// Speed of smoke grenade - matches BP_SmokeGrenade's ProjectileMovementComponent->InitialSpeed
-			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
-			float SmokeGrenadeThrowSpeed = 2200.f;
-
-			// Gravity scale for smoke grenade (1.0 = full gravity - realistic)
-			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
-			float SmokeGrenadeGravityScale = 1.0f;
-
 			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
 			int32 TrajectorySegments = 30;
+			/** Thickness on a 1920 wide picture */
+			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
+			float ThrowLinePixels = 1.9f;
+			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
+			float ThrowRingPixels = 1.4f;
 
 
 
@@ -462,5 +465,9 @@ public:
 	FORCEINLINE int32 GetMaxSmokeGernades() const { return MaxSmokeGerandes; }
 	FORCEINLINE bool IsHoldingFlagForHud() const { return bHoldingTheFlag; }
 	bool ShouldSwapWeapons();
+	/** A shot by someone else, as seen on this machine: did it fly close past the head of the player here? */
+	void CheckNearMiss(const FVector& Target) const;
+	/** A swap cuts a reload short: nothing is added to the magazine (shells already in stay) */
+	void CancelReload();
 
 };

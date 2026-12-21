@@ -1,0 +1,51 @@
+// What a bullet leaves on the world: a hole where it hit, and a few chips.
+// Looks only: every machine makes its own, the oldest holes go first.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "ShotMarks.generated.h"
+
+UCLASS(NotPlaceable, Transient)
+class SHOOTER_API AShotMarks : public AActor
+{
+	GENERATED_BODY()
+public:
+	AShotMarks();
+	virtual void Tick(float DeltaTime) override;
+	/** Size 1 is a rifle's hole. bFull false: one of many, like the pellets of a shotgun; less dust for each */
+	static void Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull = true);
+
+	/** A rifle's hole from edge to edge, in cm */
+	UPROPERTY(EditAnywhere) float HoleSize = 11.f;
+	UPROPERTY(EditAnywhere) int32 MaxHoles = 150;
+	/** How wide the puff of dust gets, in cm, and how thick it is (0 to 1) */
+	UPROPERTY(EditAnywhere) float DustSize = 50.f;
+	UPROPERTY(EditAnywhere) float DustStrength = 0.85f;
+	/** The chips that fly off, in cm */
+	UPROPERTY(EditAnywhere) float ChipSize = 2.4f;
+	/** The sparks on metal; 1 is the effect as it was bought */
+	UPROPERTY(EditAnywhere) float SparkSize = 0.5f;
+	/** Far walls get bigger dust, or nobody would see it: this many times the size at 30 m */
+	UPROPERTY(EditAnywhere) float FarSize = 2.2f;
+
+private:
+	enum ESurface { Stone, Metal, Wood, Glass, Soft };
+	static ESurface SurfaceOf(const class UPrimitiveComponent* Part);
+
+	UPROPERTY() TArray<TObjectPtr<class UMaterialInterface>> Looks;      // three for each of stone, metal, wood, glass
+	UPROPERTY() TObjectPtr<class UParticleSystem> Sparks;
+	UPROPERTY() TArray<TObjectPtr<class UDecalComponent>> Holes;
+	int32 Next = 0;
+
+	/** Dust and chips: a fixed number of each, the oldest are used again */
+	struct FBit { FVector At = FVector::ZeroVector, Speed = FVector::ZeroVector; FQuat Turn = FQuat::Identity; FVector Spin = FVector::ZeroVector; FLinearColor Colour; float Age = 1.f, Life = 0.f, Size = 0.f, Strength = 0.f; };
+	enum { NumBits = 120 };
+	UPROPERTY() TObjectPtr<class UInstancedStaticMeshComponent> Dust;
+	UPROPERTY() TObjectPtr<class UInstancedStaticMeshComponent> Chips;
+	TArray<FBit> DustBits, ChipBits;
+	int32 NextDust = 0, NextChip = 0;
+	void Burst(const FVector& At, const FVector& Out, ESurface Surface, float Scale, bool bFull);
+	void Draw(class UInstancedStaticMeshComponent* Mesh, TArray<FBit>& Bits, bool bDust, const FVector& Eye, float DeltaTime, bool& bAny);
+};

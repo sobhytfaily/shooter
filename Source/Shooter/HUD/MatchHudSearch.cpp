@@ -142,11 +142,11 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 			if (AliveShown[t] > Alive) AlivePop[t] = Now;
 			AliveShown[t] = Alive;
 			const float Pop = FMath::Clamp(1.f - float(Now - AlivePop[t]) / 0.6f, 0.f, 1.f);
-			const float Step = FMath::Min(17.f, 160.f / FMath::Max(Size, 1));
+			const float Step = FMath::Min(13.f, 130.f / FMath::Max(Size, 1));
 			for (int32 i = 0; i < Size; ++i)
 			{
 				const bool bUp = i < Alive;
-				const FVector2f At(S.X * 0.5f + (t == 0 ? -1.f : 1.f) * (74.f + 4.f + 10.f + i * Step), 22.f + 56.f + 15.f);
+				const FVector2f At(S.X * 0.5f + (t == 0 ? -1.f : 1.f) * (56.f + i * Step), 24.f + 38.f + 14.f);
 				const FLinearColor C = bUp ? HudColor::Team(Team) : i == Alive && Pop > 0.f ? FMath::Lerp(FLinearColor(1.f, 1.f, 1.f, 0.16f), Alarm, Pop) : FLinearColor(1.f, 1.f, 1.f, 0.16f);
 				P.Box(Layer, At + FVector2f(-3.f, -7.f), FVector2f(6.f), C, FHudPaint::Disc());
 				P.Box(Layer, At + FVector2f(-4.5f, 0.f), FVector2f(9.f, 7.f), C, FHudPaint::Round());

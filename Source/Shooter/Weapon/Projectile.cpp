@@ -13,6 +13,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "Components/CapsuleComponent.h"
 #include "EngineUtils.h"
+#include "Shooter/Props/SmashProps.h"
 AProjectile::AProjectile()
 {
 	PrimaryActorTick.bCanEverTick = true;   // only while the visuals slide onto the path
@@ -170,6 +171,7 @@ AController* AProjectile::GetFiringController() const
 
 void AProjectile::ExplodeDamage()
 {
+	ASmashProps::Blast(this, GetActorLocation(), DamageOuterRadius);
 	if (HasAuthority())
 	{
 		// Bots hear explosions from far away (T-0021)
