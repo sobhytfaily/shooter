@@ -359,6 +359,8 @@ private:
 	void LeanRightPressed() { LeanPressed(1); }
 	void LeanRightReleased() { LeanReleased(1); }
 	bool bLeanClicked = false;
+	/** The side the lean sound last played for; it plays only when a lean really starts */
+	int8 LeanHeard = 0;
 	void UpdateLean(float DeltaTime);
 	void UpdateRecoil(float DeltaTime);
 	FVector2D RecoilWaiting = FVector2D::ZeroVector;   // still to come

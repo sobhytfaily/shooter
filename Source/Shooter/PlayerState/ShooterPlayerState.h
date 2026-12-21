@@ -41,6 +41,13 @@ public:
 	bool IsMateOf(const AShooterPlayerState* Other) const { return Other && Other != this && Team != ETeam::ET_NoTeam && Team == Other->Team; }
 	void SetTeam(ETeam TeamToSet);
 	FORCEINLINE int32 GetDeaths() const { return Deaths; }
+	/** Health taken from enemies this match, for the scoreboard */
+	FORCEINLINE int32 GetDamageDealt() const { return FMath::RoundToInt(DamageDealt); }
+	void AddDamageDealt(float Amount) { if (HasAuthority() && Amount > 0.f) DamageDealt += Amount; }
+private:
+	UPROPERTY(Replicated)
+	float DamageDealt = 0.f;
+public:
 	/** The player whose machine runs the match */
 	UPROPERTY(Replicated)
 	bool bIsHost = false;

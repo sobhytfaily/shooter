@@ -599,6 +599,8 @@ void UBotBrainComponent::CheckStuck(AShooterCharacter* Pawn, AShooterAIControlle
 
 void UBotBrainComponent::OnStuck(AShooterCharacter* Pawn, AShooterAIController* AI, float Now)
 {
+	UE_LOG(LogTemp, Log, TEXT("[BotStuck] %s at %s goal %s %s count %d"), *Pawn->GetName(), *Pawn->GetActorLocation().ToCompactString(),
+		*MoveGoal.ToCompactString(), *Describe(), StuckCount);
 	if (ACharacter* AsCharacter = Cast<ACharacter>(Pawn))
 	{
 		AsCharacter->Jump();
@@ -646,6 +648,8 @@ void UBotBrainComponent::OnStuck(AShooterCharacter* Pawn, AShooterAIController* 
 bool UBotBrainComponent::MoveTo(AShooterAIController* AI, const FVector& Dest, float Acceptance)
 {
 	if (AI == nullptr) return false;
+	// On a ladder the link drives the climb: a new move now made bots strafe through the air at the top
+	if (const AShooterCharacter* Climber = Cast<AShooterCharacter>(AI->GetPawn()); Climber && Climber->bLinkClimb) return false;
 	const EPathFollowingRequestResult::Type Result = AI->MoveToLocation(Dest, Acceptance, true, true, false, true);
 	if (Result == EPathFollowingRequestResult::Failed)
 	{
@@ -666,7 +670,8 @@ bool UBotBrainComponent::HasArrived(const AShooterCharacter* Pawn, const AShoote
 
 void UBotBrainComponent::StopMoving(AShooterAIController* AI)
 {
-	if (AI)
+	const AShooterCharacter* Climber = AI ? Cast<AShooterCharacter>(AI->GetPawn()) : nullptr;
+	if (AI && !(Climber && Climber->bLinkClimb))
 	{
 		AI->StopMovement();
 	}

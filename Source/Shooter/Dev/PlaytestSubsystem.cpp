@@ -39,10 +39,14 @@
 #include "Shooter/PlayerStart/TeamPlayerStart.h"
 #include "Shooter/Search/Bomb.h"
 #include "Shooter/Props/SmashProps.h"
+#include "Shooter/Weapon/Projectile.h"
+#include "Shooter/Weapon/ProjectileBullet.h"
 #include "Engine/StaticMeshActor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "Engine/DemoNetDriver.h"
+#include "Components/CapsuleComponent.h"
 #include "InputKeyEventArgs.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -110,10 +114,11 @@ void UPlaytestSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 void UPlaytestSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-	if (Next >= Steps.Num()) return;
+	if (Next >= Steps.Num() && !bEvLive) return;   // the live log goes on after the last step
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	if (PC == nullptr || !PC->IsLocalController()) return;
 	AShooterCharacter* Me = Cast<AShooterCharacter>(PC->GetPawn());
+	if (Me == nullptr && GetWorld()->IsPlayingReplay()) Me = ReplayHero();
 	if (Clock < 0.f)
 	{
 		const bool bFromLoad = FParse::Param(FCommandLine::Get(), TEXT("PlaytestFromLoad"));   // also film the opening
@@ -180,6 +185,11 @@ void UPlaytestSubsystem::Film(APlayerController* PC, AShooterCharacter* Me)
 		}
 	}
 	if (bGod && Me) Me->SetCanBeDamaged(false);
+	if (bChaseMe && Me && Chased.Get() != Me && (!Chased.IsValid() || Chased->IsElimed() || GetWorld()->IsPlayingReplay()))
+	{
+		// A jump in a replay makes everybody again, and the player comes back after dying: the camera goes with them
+		Chased = Me; bOrbitFresh = true;
+	}
 
 	if (FlyCam.IsValid() && FlyAt.Num() > 1)
 	{
@@ -195,13 +205,36 @@ void UPlaytestSubsystem::Film(APlayerController* PC, AShooterCharacter* Me)
 		FlyCam->SetActorLocationAndRotation(Spline(P), FRotator(R.X, R.Y, R.Z));
 		if (ACameraActor* Lens = Cast<ACameraActor>(FlyCam.Get())) Lens->GetCameraComponent()->SetFieldOfView(FMath::Lerp(FlyFov.X, FlyFov.Y, T));
 	}
+	else if (FlyCam.IsValid() && Chased.IsValid() && bOrbit)
+	{
+		// Round and round them, in real time also in slow motion
+		OrbitYaw += OrbitSpeed * Delta;
+		OrbitCenter = bOrbitFresh ? Chased->GetActorLocation() : FMath::VInterpTo(OrbitCenter, Chased->GetActorLocation(), Delta, 5.f);
+		// Walls and cars come between: the camera moves in, quickly, and back out slowly
+		const FVector Look = OrbitCenter + FVector(0.f, 0.f, OrbitLookZ);
+		const FVector Want = OrbitCenter + FRotator(0.f, OrbitYaw, 0.f).Vector() * OrbitRadius + FVector(0.f, 0.f, OrbitHeight);
+		FHitResult Hit;
+		FCollisionQueryParams Params(NAME_None, false, Chased.Get());
+		const float Free = GetWorld()->SweepSingleByChannel(Hit, Look, Want, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(18.f), Params) ? FMath::Max(0.25f, Hit.Time - 0.05f) : 1.f;
+		OrbitReach = bOrbitFresh || Free < OrbitReach ? FMath::FInterpTo(OrbitReach, Free, Delta, bOrbitFresh ? 1000.f : 18.f) : FMath::FInterpTo(OrbitReach, Free, Delta, 2.5f);
+		const FVector At = Look + (Want - Look) * OrbitReach;
+		FlyCam->SetActorLocationAndRotation(At, (Look - At).Rotation());
+		bOrbitFresh = false;
+	}
+	else if (FlyCam.IsValid() && Chased.IsValid() && bWatch)
+	{
+		// A camera on a stand that pans after them
+		WatchRot = FMath::RInterpTo(WatchRot, (Chased->GetActorLocation() + FVector(0.f, 0.f, OrbitLookZ) - WatchAt).Rotation(), Delta, 4.f);
+		FlyCam->SetActorLocationAndRotation(WatchAt, WatchRot);
+	}
 	else if (FlyCam.IsValid() && Chased.IsValid())
 	{
 		// Behind somebody, with a calm hand
-		ChaseYaw = ChaseYaw + FMath::FindDeltaAngleDegrees(ChaseYaw, Chased->GetActorRotation().Yaw) * FMath::Min(1.f, Delta * 2.5f);
+		const float Swing = FMath::FindDeltaAngleDegrees(ChaseYaw, Chased->GetActorRotation().Yaw) * FMath::Min(1.f, Delta * 1.5f);
+		ChaseYaw += FMath::Clamp(Swing, -45.f * Delta, 45.f * Delta);
 		const FRotator Yaw(0.f, ChaseYaw, 0.f);
 		const FVector Want = Chased->GetActorLocation() + Yaw.RotateVector(ChaseOffset);
-		const FVector At = FVector::DistSquared(Want, FlyCam->GetActorLocation()) > FMath::Square(900.f) ? Want : FMath::VInterpTo(FlyCam->GetActorLocation(), Want, Delta, 6.f);
+		const FVector At = FVector::DistSquared(Want, FlyCam->GetActorLocation()) > FMath::Square(900.f) ? Want : FMath::VInterpTo(FlyCam->GetActorLocation(), Want, Delta, 4.f);
 		FlyCam->SetActorLocationAndRotation(At, (Chased->GetActorLocation() + Yaw.RotateVector(ChaseLook) - At).Rotation());
 	}
 
@@ -246,11 +279,118 @@ void UPlaytestSubsystem::Film(APlayerController* PC, AShooterCharacter* Me)
 		if (HuntLeft <= 0.f && bTrigger) { bTrigger = false; PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Released, 0.f)); }
 	}
 
+	if ((RecLeft > 0 || bEvLive) && bRecEvents) LogEvents(PC, Me);
 	if (RecLeft > 0)
 	{
 		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Trailer") / RecName / FString::Printf(TEXT("%05d.png"), RecFrame++), bRecUI, false);
 		if (--RecLeft == 0) UE_LOG(LogPlaytest, Display, TEXT("[PT] rec %s done, %d pictures"), *RecName, RecFrame);
 	}
+}
+
+void UPlaytestSubsystem::LogEvents(APlayerController* PC, AShooterCharacter* Me)
+{
+	// One line per thing that makes a sound, on the picture it shows in: [EV] take picture what detail distance mine
+	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
+	auto Say = [&](const TCHAR* What, const FString& Detail, const FVector& Where, bool bMine)
+	{
+		if (bEvLive)
+		{
+			// While playing: the replay's clock and the wall clock, to find the moment in the replay and on the screen recording
+			const UDemoNetDriver* Demo = GetWorld()->GetDemoNetDriver();
+			if (FCString::Strcmp(What, TEXT("shot")) == 0 && !bMine) return;
+			UE_LOG(LogPlaytest, Display, TEXT("[EVL] %.3f %s %s %s %.0f %d"), Demo ? Demo->GetDemoCurrentTime() : -1.f, *FDateTime::Now().ToString(TEXT("%H:%M:%S.%s")), What, *Detail, FVector::Dist(Eye, Where), bMine ? 1 : 0);
+			return;
+		}
+		UE_LOG(LogPlaytest, Display, TEXT("[EV] %s %d %s %s %.0f %d"), *RecName, RecFrame, What, *Detail, FVector::Dist(Eye, Where), bMine ? 1 : 0);
+	};
+	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+	{
+		AShooterCharacter* Who = *It;
+		const TWeakObjectPtr<AShooterCharacter> Key(Who);
+		const bool bMine = Who == Me;
+		AWeapon* Gun = Who->GetEqiuppedWeapon();
+		const int32 Ammo = Gun ? Gun->GetAmmo() : -1;
+		if (const TPair<TWeakObjectPtr<AWeapon>, int32>* Was = EvAmmo.Find(Key); Was && Gun && Was->Key.Get() == Gun && Ammo < Was->Value)
+		{
+			for (int32 i = Ammo; i < Was->Value; ++i) Say(TEXT("shot"), Gun->GetClass()->GetName(), Who->GetActorLocation(), bMine);
+		}
+		EvAmmo.Add(Key, TPair<TWeakObjectPtr<AWeapon>, int32>(Gun, Ammo));
+		const float Health = Who->getHealth();
+		if (const float* Was = EvHealth.Find(Key); Was && Health < *Was - 0.5f && !Who->IsElimed()) Say(TEXT("hit"), FString::Printf(TEXT("%.0f"), *Was - Health), Who->GetActorLocation(), bMine);
+		EvHealth.Add(Key, Health);
+		if (bAirScan)
+		{
+			// How far the feet are above whatever is below them; long or high air time is the "flying bots" bug
+			const float Half = Who->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+			const FVector Feet = Who->GetActorLocation() - FVector(0.f, 0.f, Half);
+			FHitResult Floor;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(AirScan), false, Who);
+			const bool bFloor = GetWorld()->LineTraceSingleByChannel(Floor, Feet, Feet - FVector(0.f, 0.f, 5000.f), ECC_Visibility, Params);
+			const float Gap = bFloor ? Feet.Z - Floor.Location.Z : 5000.f;
+			const UCharacterMovementComponent* Move = Who->GetCharacterMovement();
+			const UDemoNetDriver* Demo = GetWorld()->GetDemoNetDriver();
+			const float T = Demo ? Demo->GetDemoCurrentTime() : Clock;
+			FVector2f& Air = AirTime.FindOrAdd(Key, FVector2f(0.f, -10.f));
+			Air.X = (Gap > 60.f && !Who->IsElimed()) ? Air.X + GetWorld()->GetDeltaSeconds() : 0.f;
+			if (Air.X > 0.6f && T - Air.Y > 0.5f)
+			{
+				Air.Y = T;
+				UE_LOG(LogPlaytest, Display, TEXT("[AIR] %.2f %s gap=%.0f air=%.1fs vel=%s mode=%d loc=%s"), T, *Who->GetName(), Gap, Air.X,
+					Move ? *Move->Velocity.ToCompactString() : TEXT("-"), Move ? (int32)Move->MovementMode.GetValue() : -1, *Who->GetActorLocation().ToCompactString());
+			}
+			if (Who->IsElimed() && !EvDead.Contains(Key))
+				UE_LOG(LogPlaytest, Display, TEXT("[AIRDEATH] %.2f %s gap=%.0f vel=%s mode=%d loc=%s"), T, *Who->GetName(), Gap,
+					Move ? *Move->Velocity.ToCompactString() : TEXT("-"), Move ? (int32)Move->MovementMode.GetValue() : -1, *Who->GetActorLocation().ToCompactString());
+		}
+		if (Who->IsElimed() && !EvDead.Contains(Key)) { EvDead.Add(Key); Say(TEXT("kill"), Who->GetName(), Who->GetActorLocation(), bMine); }
+		else if (!Who->IsElimed()) EvDead.Remove(Key);
+	}
+	// The player's own kills: their score goes up
+	if (APlayerState* Own = GetWorld()->IsPlayingReplay() ? (Me ? Me->GetPlayerState() : nullptr) : PC->PlayerState.Get(); Own && bEvLive)
+	{
+		if (EvScore >= 0.f && Own->GetScore() > EvScore) Say(TEXT("mykill"), FString::Printf(TEXT("%.0f"), Own->GetScore()), Me ? Me->GetActorLocation() : Eye, true);
+		EvScore = Own->GetScore();
+	}
+	if (Me)
+	{
+		const bool bReload = Me->GetCombatState() == ECombatState::ECS_Reloading;
+		if (bReload && !bEvReload) Say(TEXT("reload"), GetNameSafe(Me->GetEqiuppedWeapon() ? Me->GetEqiuppedWeapon()->GetClass() : nullptr), Me->GetActorLocation(), true);
+		bEvReload = bReload;
+	}
+	TSet<TWeakObjectPtr<AActor>> Alive;
+	for (TActorIterator<AProjectile> It(GetWorld()); It; ++It)
+	{
+		if (It->IsA<AProjectileBullet>()) continue;
+		const TWeakObjectPtr<AActor> Key(*It);
+		Alive.Add(Key);
+		if (!EvShells.Contains(Key)) Say(TEXT("launch"), It->GetClass()->GetName(), It->GetActorLocation(), It->GetOwner() == Me || It->GetInstigator() == Me);
+		EvShells.Add(Key, It->GetActorLocation());
+	}
+	for (auto Shell = EvShells.CreateIterator(); Shell; ++Shell)
+	{
+		if (Alive.Contains(Shell->Key)) continue;
+		Say(TEXT("boom"), TEXT("-"), Shell->Value, false);
+		Shell.RemoveCurrent();
+	}
+	if (const ABomb* Bomb = ABomb::Get(this))
+	{
+		const int32 State = (int32)Bomb->GetState();
+		if (EvBomb >= 0 && State != EvBomb) Say(TEXT("bomb"), FString::FromInt(State), Bomb->GetActorLocation(), false);
+		EvBomb = State;
+	}
+}
+
+AShooterCharacter* UPlaytestSubsystem::ReplayHero() const
+{
+	// In a replay nobody belongs to this machine: the player is whoever is not a bot, alive before dead
+	AShooterCharacter* Best = nullptr;
+	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+	{
+		const APlayerState* Who = It->GetPlayerState();
+		if (Who == nullptr || Who->IsABot() || Who->IsSpectator()) continue;
+		if (Best == nullptr || (Best->IsElimed() && !It->IsElimed())) Best = *It;
+	}
+	return Best;
 }
 
 float UPlaytestSubsystem::DeltaHunt(APlayerController* PC, AShooterCharacter* Me)
@@ -269,8 +409,10 @@ float UPlaytestSubsystem::DeltaHunt(APlayerController* PC, AShooterCharacter* Me
 		return !GetWorld()->LineTraceSingleByChannel(Hit, Eye, Chest(Who), ECC_Visibility, Params) || Hit.GetActor() == Who || (Hit.GetActor() && Hit.GetActor()->GetOwner() == Who);
 	};
 	PreyAge += Delta;
-	if (Prey.IsValid() && (Prey->IsElimed() || (PreyAge > 0.4f && !Sees(Prey.Get())))) { Prey.Reset(); PreyAge = 0.f; }
-	if (!Prey.IsValid())
+	// Out of sight for a moment is not gone; after a kill it takes a breath before it looks for the next
+	LostAge = Prey.IsValid() && PreyAge > 0.4f && !Sees(Prey.Get()) ? LostAge + Delta : 0.f;
+	if (Prey.IsValid() && (Prey->IsElimed() || LostAge > 0.9f)) { Prey.Reset(); PreyAge = -0.35f; LostAge = 0.f; }
+	if (!Prey.IsValid() && PreyAge > 0.f)
 	{
 		float Best = HuntReach;
 		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
@@ -279,7 +421,8 @@ float UPlaytestSubsystem::DeltaHunt(APlayerController* PC, AShooterCharacter* Me
 			const FVector To = Chest(*It) - Eye;
 			const float Off = FMath::Abs(FMath::FindDeltaAngleDegrees(Aim.Yaw, To.Rotation().Yaw));
 			const float Score = To.Size() * (1.f + Off / 60.f);
-			if (Off < 80.f && Score < Best && Sees(*It)) { Best = Score; Prey = *It; PreyAge = 0.f; }
+			// Ahead of it, or close enough to be a danger: a person turns to those, the rest can wait
+			if (Off < (To.Size() < 1100.f ? 115.f : 55.f) && Score < Best && Sees(*It)) { Best = Score; Prey = *It; PreyAge = 0.f; }
 		}
 	}
 	HuntPathAge += Delta;
@@ -305,18 +448,22 @@ float UPlaytestSubsystem::DeltaHunt(APlayerController* PC, AShooterCharacter* Me
 	if (HuntStuck > 0.7f && FMath::Fmod(HuntStuck, 0.9f) < Delta * 1.5f) static_cast<ACharacter*>(Me)->Jump();
 	// Keeps its distance in a fight and moves sideways
 	const float Near = Prey.IsValid() ? Me->GetDistanceTo(Prey.Get()) : MAX_flt;
-	if (Near < 900.f) { const FVector To = (Prey->GetActorLocation() - Me->GetActorLocation()).GetSafeNormal2D(); Walk = (FVector(-To.Y, To.X, 0.f) * (FMath::Sin(Clock * 1.7f) > 0.f ? 1.f : -1.f) - To * (Near < 450.f ? 0.8f : 0.f)).GetSafeNormal2D(); }
-	if (!Walk.IsZero()) Me->AddMovementInput(Walk, Prey.IsValid() ? 0.75f : 1.f);
+	if (Near < 900.f) { const FVector To = (Prey->GetActorLocation() - Me->GetActorLocation()).GetSafeNormal2D(); Walk = (FVector(-To.Y, To.X, 0.f) * (FMath::Sin(Clock * 0.8f) > 0.f ? 1.f : -1.f) - To * (Near < 450.f ? 0.8f : 0.f)).GetSafeNormal2D(); }
+	HuntWalk = FMath::VInterpTo(HuntWalk, Walk, Delta, Walk.IsZero() ? 4.f : 3.5f);
+	if (HuntWalk.Size2D() > 0.05f) Me->AddMovementInput(HuntWalk.GetSafeNormal2D(), FMath::Min(1.f, HuntWalk.Size2D()) * (Prey.IsValid() ? 0.55f : 1.f));
 
 	FRotator Want = Aim;
 	if (Prey.IsValid()) Want = ((bSniper ? Prey->GetMesh()->GetBoneLocation(TEXT("head")) + FVector(0.f, 0.f, 4.f) : Chest(Prey.Get()) + FVector(0.f, 0.f, 8.f)) + Prey->GetVelocity() * 0.03f - Eye).Rotation();
-	else if (!Walk.IsZero()) Want = FRotator(FMath::Sin(Clock * 1.3f) * 1.2f, Walk.Rotation().Yaw + FMath::Sin(Clock * 0.9f) * 4.f, 0.f);
+	else if (HuntWalk.Size2D() > 0.3f) Want = FRotator(FMath::Sin(Clock * 1.3f) * 1.2f, HuntWalk.Rotation().Yaw + FMath::Sin(Clock * 0.9f) * 3.f, 0.f);
 	// A spring instead of a machine: speeds up, overshoots a hair, settles
 	const FVector2D Off(FMath::FindDeltaAngleDegrees(Aim.Yaw, Want.Yaw), FMath::FindDeltaAngleDegrees(Aim.Pitch, Want.Pitch));
-	const float Stiff = Prey.IsValid() ? HuntSpeed * HuntSpeed * 1.9f : 22.f, Damp = 2.f * FMath::Sqrt(Stiff) * 0.82f;
+	// A steady hand: never faster than a person turns, so the body and the camera do not whip round
+	const float Stiff = Prey.IsValid() ? HuntSpeed * HuntSpeed : 9.f, Damp = 2.f * FMath::Sqrt(Stiff) * 0.95f;
 	HuntTurn += (Off * Stiff - HuntTurn * Damp) * Delta;
+	const float MaxTurn = Prey.IsValid() ? 170.f : 75.f;
+	HuntTurn = FVector2D(FMath::Clamp(HuntTurn.X, -MaxTurn, MaxTurn), FMath::Clamp(HuntTurn.Y, -60.f, 60.f));
 	// Once it is on somebody it stays on them
-	const float Hold = Prey.IsValid() ? FMath::GetMappedRangeValueClamped(FVector2D(0.15f, 0.5f), FVector2D(0.f, 0.2f), PreyAge) : 0.f;
+	const float Hold = Prey.IsValid() ? FMath::GetMappedRangeValueClamped(FVector2D(0.3f, 0.8f), FVector2D(0.f, 0.1f), PreyAge) : 0.f;
 	PC->SetControlRotation(FRotator(FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch) + HuntTurn.Y * Delta + Off.Y * Hold, -80.f, 80.f), Aim.Yaw + HuntTurn.X * Delta + Off.X * Hold, 0.f));
 
 	const bool bReload = Me->GetCombatState() == ECombatState::ECS_Reloading;
@@ -462,6 +609,13 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 			PC->SetViewTarget(Cam.Get());
 			PC->PlayerCameraManager->CameraStyle = TEXT("FreeCam");   // or the body aims where this camera looks
 		}
+	}
+	else if (Cmd == TEXT("giveme") && Me && Me->HasAuthority())
+	{
+		// Only the player: the bots keep what they carry
+		UClass* Class = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), *Step.Args, *Step.Args));
+		AWeapon* Gun = Class ? GetWorld()->SpawnActor<AWeapon>(Class, Me->GetActorTransform()) : nullptr;
+		if (Me->GetCombat() && Gun) Me->GetCombat()->EquipWeapon(Gun);
 	}
 	else if (Cmd == TEXT("give") && Me && Me->HasAuthority())
 	{
@@ -910,6 +1064,7 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	{
 		// rec name pictures [ui]: every frame from here on, into Saved/Trailer/name
 		RecName = A[0]; RecFrame = 0; RecLeft = FMath::RoundToInt(Num(1)); bRecUI = A.Num() > 2;
+		if (const UDemoNetDriver* Demo = GetWorld()->GetDemoNetDriver()) UE_LOG(LogPlaytest, Display, TEXT("[PT] rec %s starts at replay %.3f"), *RecName, Demo->GetDemoCurrentTime());
 	}
 	else if (Cmd == TEXT("hidetags")) bHideTags = true;
 	else if (Cmd == TEXT("swarm")) { SwarmCount = FMath::RoundToInt(Num(0)); SwarmReach = A.Num() > 1 ? Num(1) : 2200.f; }
@@ -931,9 +1086,29 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	}
 	else if (Cmd == TEXT("here")) { if (Me) UE_LOG(LogPlaytest, Display, TEXT("[PT] found here %s yaw %.0f"), *Me->GetActorLocation().ToCompactString(), PC->GetControlRotation().Yaw); }
 	else if (Cmd == TEXT("god")) bGod = true;
-	else if (Cmd == TEXT("fly") || Cmd == TEXT("chase"))
+	else if (Cmd == TEXT("airscan")) { bAirScan = Step.Args != TEXT("off"); AirTime.Reset(); }
+	else if (Cmd == TEXT("evlive")) { bEvLive = bRecEvents = Step.Args != TEXT("off"); EvAmmo.Reset(); EvHealth.Reset(); EvDead.Reset(); EvShells.Reset(); EvScore = -1.f; }
+	else if (Cmd == TEXT("replay") && GetWorld()->GetGameInstance())
+	{
+		// replay prefix: records this match as prefix_month-day_time, a new one for every match
+		const FString Name = Step.Args + FDateTime::Now().ToString(TEXT("_%m%d_%H%M%S"));
+		GetWorld()->GetGameInstance()->StartRecordingReplay(Name, Name);
+		UE_LOG(LogPlaytest, Display, TEXT("[PT] %s replay %s on %s"), *Tag, *Name, *GetWorld()->GetMapName());
+	}
+	else if (Cmd == TEXT("goto"))
+	{
+		// goto seconds: a replay jumps there; it starts from the last checkpoint, so it takes a moment and everybody is made again
+		if (UDemoNetDriver* Demo = GetWorld()->GetDemoNetDriver())
+		{
+			Demo->GotoTimeInSeconds(Num(0));
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] %s goto %.1f of %.1f"), *Tag, Num(0), Demo->GetDemoTotalTime());
+		}
+	}
+	else if (Cmd == TEXT("ev")) { bRecEvents = Step.Args != TEXT("off"); EvAmmo.Reset(); EvHealth.Reset(); EvDead.Reset(); EvShells.Reset(); }
+	else if (Cmd == TEXT("fly") || Cmd == TEXT("chase") || Cmd == TEXT("orbit") || Cmd == TEXT("watch") || Cmd == TEXT("watchnear"))
 	{
 		// fly secs fov fov then x y z pitch yaw for each point; chase name|team back right up [lx ly lz fov]; fly off
+		// orbit who radius height yaw degPerSec lookZ [fov]; watch who x y z lookZ [fov]
 		if (Step.Args == TEXT("off"))
 		{
 			if (FlyCam.IsValid()) FlyCam->Destroy();
@@ -948,7 +1123,8 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 			FlyCam = New;
 		}
 		ACameraActor* Lens = Cast<ACameraActor>(FlyCam.Get());
-		FlyAt.Reset(); FlyLook.Reset(); Chased.Reset(); FlyAge = 0.f;
+		FlyAt.Reset(); FlyLook.Reset(); Chased.Reset(); FlyAge = 0.f; bOrbit = bWatch = false; bOrbitFresh = true;
+		bChaseMe = Cmd != TEXT("fly") && A.Num() > 0 && A[0] == TEXT("me");
 		if (Cmd == TEXT("fly"))
 		{
 			FlySecs = Num(0); FlyFov = FVector2D(Num(1), Num(2));
@@ -968,9 +1144,40 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 				if ((A[0] == TEXT("green") && It->GetTeam() != ETeam::ET_GreenTeam) || (A[0] == TEXT("grey") && It->GetTeam() == ETeam::ET_GreenTeam)) continue;
 				if (!Chased.IsValid() || It->GetVelocity().Size() > Chased->GetVelocity().Size()) Chased = *It;
 			}
-			ChaseOffset = FVector(Num(1), Num(2), Num(3)); ChaseLook = FVector(Num(4), Num(5), Num(6));
-			if (Chased.IsValid()) { ChaseYaw = Chased->GetActorRotation().Yaw; Lens->SetActorLocation(Chased->GetActorLocation() + FRotator(0.f, ChaseYaw, 0.f).RotateVector(ChaseOffset)); }
-			Lens->GetCameraComponent()->SetFieldOfView(A.Num() > 7 ? Num(7) : 75.f);
+			if (Cmd == TEXT("orbit"))
+			{
+				bOrbit = true; OrbitRadius = Num(1); OrbitHeight = Num(2); OrbitYaw = Num(3); OrbitSpeed = Num(4); OrbitLookZ = Num(5);
+				Lens->GetCameraComponent()->SetFieldOfView(A.Num() > 6 ? Num(6) : 60.f);
+			}
+			else if (Cmd == TEXT("watchnear"))
+			{
+				// watchnear who dist height yaw lookZ [fov]: a stand planted near them as they are now, yaw from where they face; walls bring it closer
+				bWatch = true; OrbitLookZ = Num(4);
+				if (Chased.IsValid())
+				{
+					const FVector Base = Chased->GetActorLocation() + FVector(0.f, 0.f, OrbitLookZ);
+					const FVector Want = Chased->GetActorLocation() + FRotator(0.f, Chased->GetActorRotation().Yaw + Num(3), 0.f).Vector() * Num(1) + FVector(0.f, 0.f, Num(2));
+					FHitResult Hit;
+					FCollisionQueryParams Params(NAME_None, false, Chased.Get());
+					WatchAt = GetWorld()->SweepSingleByChannel(Hit, Base, Want, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(20.f), Params) ? Base + (Want - Base) * FMath::Max(0.2f, Hit.Time - 0.05f) : Want;
+					WatchRot = (Base - WatchAt).Rotation();
+				}
+				Lens->SetActorLocationAndRotation(WatchAt, WatchRot);
+				Lens->GetCameraComponent()->SetFieldOfView(A.Num() > 5 ? Num(5) : 50.f);
+			}
+			else if (Cmd == TEXT("watch"))
+			{
+				bWatch = true; WatchAt = FVector(Num(1), Num(2), Num(3)); OrbitLookZ = Num(4);
+				if (Chased.IsValid()) WatchRot = (Chased->GetActorLocation() + FVector(0.f, 0.f, OrbitLookZ) - WatchAt).Rotation();
+				Lens->SetActorLocationAndRotation(WatchAt, WatchRot);
+				Lens->GetCameraComponent()->SetFieldOfView(A.Num() > 5 ? Num(5) : 50.f);
+			}
+			else
+			{
+				ChaseOffset = FVector(Num(1), Num(2), Num(3)); ChaseLook = FVector(Num(4), Num(5), Num(6));
+				if (Chased.IsValid()) { ChaseYaw = Chased->GetActorRotation().Yaw; Lens->SetActorLocation(Chased->GetActorLocation() + FRotator(0.f, ChaseYaw, 0.f).RotateVector(ChaseOffset)); }
+				Lens->GetCameraComponent()->SetFieldOfView(A.Num() > 7 ? Num(7) : 75.f);
+			}
 		}
 		PC->SetViewTarget(Lens);
 		PC->PlayerCameraManager->CameraStyle = TEXT("FreeCam");
@@ -978,7 +1185,7 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	else if (Cmd == TEXT("hunt"))
 	{
 		// hunt secs x y z [speed] [reach]: the player fights its way there
-		HuntLeft = Num(0); HuntGoal = FVector(Num(1), Num(2), Num(3)); HuntPathAge = 9.f; HuntTurn = FVector2D::ZeroVector; Prey.Reset();
+		HuntLeft = Num(0); HuntGoal = FVector(Num(1), Num(2), Num(3)); HuntPathAge = 9.f; HuntTurn = FVector2D::ZeroVector; HuntWalk = FVector::ZeroVector; LostAge = 0.f; PreyAge = 0.f; Prey.Reset();
 		HuntSpeed = A.Num() > 4 ? Num(4) : 9.f; HuntReach = A.Num() > 5 ? Num(5) : 4500.f;
 	}
 	else if (Cmd == TEXT("track")) TrackUntil = Clock + Num(0);

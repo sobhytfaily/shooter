@@ -14,6 +14,8 @@
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "NavigationSystem.h"
+#include "NavigationPath.h"
 
 namespace
 {
@@ -315,6 +317,15 @@ bool UBotBrainComponent::TryStartFetch(AShooterCharacter* Pawn, AShooterAIContro
 	if (!ProjectToNav(BestLocation, OnNav))
 	{
 		if (BestItem) FetchBlacklist.Add(BestItem, Now + 30.f);
+		return false;
+	}
+	// Only items a soldier can walk to: a gun on a floor with no way up made bots wait at the door below it, over and over
+	const UNavigationPath* Way = UNavigationSystemV1::FindPathToLocationSynchronously(World, MyLocation, OnNav, Pawn);
+	if (Way == nullptr || !Way->IsValid()) return false;   // the bot stands off the walkable ground itself (a ladder, a roof): try again later
+	if (Way->IsPartial())
+	{
+		UE_LOG(LogTemp, Log, TEXT("[BotItems] %s skips %s at %s: no way there"), *Pawn->GetName(), *GetNameSafe(BestItem), *OnNav.ToCompactString());
+		if (BestItem) FetchBlacklist.Add(BestItem, Now + 120.f);
 		return false;
 	}
 	EnterFetch(BestItem, OnNav, BestWaitUntil, Now);

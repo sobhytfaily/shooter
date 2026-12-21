@@ -70,6 +70,8 @@ public:
 	virtual void PlayerEliminated(class AShooterCharacter* ElimedCharacter, AController* VictemController, AController* AttackerController) override;
 	virtual void RequestRespawn(class ACharacter* ElimmedCharacter, AController* ElimmedController) override;
 	virtual void RestartPlayerAtPlayerStart(AController* NewPlayer, AActor* StartSpot) override;
+	/** Turns a fresh soldier, body and camera, into the town: towards the middle of the two sites */
+	void FaceIntoTown(APawn* Pawn) const;
 	/** The built-in sites lie at the airfield, so there the locals start at the airfield and the soldiers in the town */
 	virtual ETeam GetBaseOf(ETeam Team) const override { return !bOwnSites ? Team : Team == ETeam::ET_GreenTeam ? ETeam::ET_GreyTeam : Team == ETeam::ET_GreyTeam ? ETeam::ET_GreenTeam : Team; }
 	virtual float CalculateDamage(AController* Attacker, AController* Victim, float BaseDamage) override;

@@ -27,6 +27,8 @@ float UShooterMovementComponent::GetMaxSpeed() const
 		const bool bSimProxy = CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
 		const bool bAim = bSimProxy ? ShooterOwner->IsAimingConst() : bWantsToAim;
 		const bool bSprint = bSimProxy ? ShooterOwner->IsSprinting() : bWantsToSprint;
+		// A slide waiting for the ground keeps the run's speed: crouching in the air braked it to a walk
+		if (MovementMode == MOVE_Falling && bSlideOnLand && !bSimProxy) return FMath::Max(ShooterOwner->GetGroundMoveSpeed(bAim, bSprint), SlideOnLandSpeed);
 		return ShooterOwner->GetGroundMoveSpeed(bAim, bSprint);
 	}
 	case MOVE_Custom:
@@ -167,6 +169,25 @@ void UShooterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSe
 	{
 		if (const UWorld* World = GetWorld()) { LastFastTime = World->GetTimeSeconds(); LastFastSpeed = Velocity.Size2D(); LastFastDir = Velocity.GetSafeNormal2D(); }
 	}
+	// Crouch pressed mid-jump: the slide waits for the ground (crouching in the air used to land plain crouched)
+	if (IsFalling() && bWantsToCrouch && !bCrouchWanted) { bSlideOnLand = true; SlideOnLandSpeed = Velocity.Size2D(); }
+	if (!bWantsToCrouch) bSlideOnLand = false;
+	bCrouchWanted = bWantsToCrouch;
+	if (bJustLanded)
+	{
+		bJustLanded = false;
+		const UWorld* World = GetWorld();
+		const bool bReady = World == nullptr || World->GetTimeSeconds() - LastSlideEndTime >= SlideCooldown;
+		const FVector Dir = LandVelocity.GetSafeNormal2D();
+		const bool bForward = UpdatedComponent && FVector::DotProduct(Dir, UpdatedComponent->GetForwardVector().GetSafeNormal2D()) > 0.2f;
+		if (bSlideOnLand && bWantsToCrouch && (MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking) && bReady && bForward
+			&& LandVelocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed() * 0.9f))
+		{
+			Velocity = Dir * (LandVelocity.Size2D() + SlideEnterImpulse);
+			SetMovementMode(MOVE_Custom, CMOVE_Slide);
+		}
+		bSlideOnLand = false;
+	}
 	const bool bFreshCrouch = bWantsToCrouch && !IsCrouching();
 	if (bFreshCrouch && CanStartSlide())
 	{
@@ -210,6 +231,8 @@ float UShooterMovementComponent::GetGravityZ() const
 
 void UShooterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
 {
+	// Landed: the speed of the fall's run, before the crouched walk brakes it (a queued slide starts from it next update)
+	if (PreviousMovementMode == MOVE_Falling && (MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking)) { bJustLanded = true; LandVelocity = Velocity; }
 	if (PreviousMovementMode == MOVE_Custom && PreviousCustomMode == CMOVE_Slide)
 	{
 		if (const UWorld* World = GetWorld()) LastSlideEndTime = World->GetTimeSeconds();
@@ -348,4 +371,11 @@ void UShooterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVec
 		SetMovementMode(MOVE_Falling);
 	}
 	PendingRise = 0.f;
+}
+
+bool UShooterMovementComponent::CanCrouchInCurrentState() const
+{
+	// A slide waiting for the ground keeps the body up through the jump; it goes down into the slide on landing
+	if (IsFalling() && bSlideOnLand && SlideOnLandSpeed >= GetSlideEnterSpeed() * 0.9f) return false;
+	return Super::CanCrouchInCurrentState();
 }

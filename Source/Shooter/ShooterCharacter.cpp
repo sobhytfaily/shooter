@@ -5,6 +5,8 @@
 #include "Components/PostProcessComponent.h"
 #include "Shooter/Spawn/SpawnDrone.h"
 #include "Shooter/Search/Bomb.h"
+#include "Shooter/Weapon/ShotMarks.h"
+#include "Shooter/Search/SearchGameMode.h"
 #include "Shooter/Search/SpectateCamera.h"
 #include "Shooter/HUD/MatchIntro.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
@@ -1209,6 +1211,13 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 	// Debug: Log calculated damage
 	UE_LOG(LogTemp, Verbose, TEXT("Calculated Damage=%f"), Damage);
 
+	// Damage dealt, for the scoreboard: only the health really taken, and only from an enemy
+	if (InstigatorController && InstigatorController != Controller && Damage > 0.f)
+	{
+		AShooterPlayerState* By = InstigatorController->GetPlayerState<AShooterPlayerState>();
+		const AShooterPlayerState* Mine = GetPlayerState<AShooterPlayerState>();
+		if (By && !(Mine && By->IsMateOf(Mine))) By->AddDamageDealt(FMath::Min(Damage, Health));
+	}
 	Health = FMath::Clamp(Health - Damage, 0.f, MaxHealth);
 
 	// Debug: Log health after
@@ -1573,6 +1582,14 @@ void AShooterCharacter::SetSpawnPoint()
 		{
 			ATeamPlayerStart* ChosenPlayerStart = TeamPlayersStarts[FMath::RandRange(0, TeamPlayersStarts.Num() - 1)];
 			SetActorLocationAndRotation(ChosenPlayerStart->GetActorLocation(), ChosenPlayerStart->GetActorRotation());
+			// The camera turns with the body: it kept the way it faced at the first start, across the map (at a wall in S&D)
+			if (const ASearchGameMode* Search = Cast<ASearchGameMode>(Mode)) Search->FaceIntoTown(this);
+			else if (Controller)
+			{
+				const FRotator Face(0.f, ChosenPlayerStart->GetActorRotation().Yaw, 0.f);
+				Controller->SetControlRotation(Face);
+				Controller->ClientSetRotation(Face, true);
+			}
 		}
 	}
 }
@@ -1906,6 +1923,8 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame)
 		AttachedGernade->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 
+	// A bigger splash than a hit on the way down
+	if (!bLeftGame) AShotMarks::DeathBlood(this);
 	// Spawn elim bot
 	if (!bLeftGame) ASpawnDrone::Send(this, false);
 	if (ElimBotSound)
@@ -2981,7 +3000,6 @@ void AShooterCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void AShooterCharacter::SetLean(int8 NewLean)
 {
 	if (LeanWish == NewLean) return;
-	if (LeanSound && NewLean != 0 && !bDisableGameplay) UGameplayStatics::PlaySound2D(this, LeanSound, 0.5f, FMath::FRandRange(0.95f, 1.05f));
 	LeanWish = NewLean;
 	if (!HasAuthority()) ServerSetLean(NewLean);
 }
@@ -3002,6 +3020,11 @@ void AShooterCharacter::UpdateLean(float DeltaTime)
 	const bool bCan = LeanWish != 0 && !bElimed && !bDisableGameplay && !IsSprinting() && !IsSliding() && !bIsOnLadder
 		&& Move && Move->IsMovingOnGround() && !(Combat && Combat->bHoldingTheFlag);
 	float Target = bCan ? float(LeanWish) : 0.f;
+	// The sound goes with a real lean only: not while running, sliding or in the air, where the key does nothing
+	const int8 Leaning = bCan ? LeanWish : 0;
+	if (Leaning != 0 && Leaning != LeanHeard && LeanSound && IsLocallyControlled())
+		UGameplayStatics::PlaySound2D(this, LeanSound, 0.5f, FMath::FRandRange(0.95f, 1.05f));
+	LeanHeard = Leaning;
 	if (bCan && GetWorld())
 	{
 		// Only as far as the head has room beside a wall

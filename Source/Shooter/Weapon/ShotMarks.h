@@ -16,6 +16,17 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	/** Size 1 is a rifle's hole. bFull false: one of many, like the pellets of a shotgun; less dust for each */
 	static void Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull = true);
+	/** A bullet in a soldier: a faint red mist and a few drops, gone in a moment. Way is where the bullet was going */
+	static void Blood(const UObject* Context, const FHitResult& Hit, const FVector& Way, float Size = 1.f, bool bFull = true);
+	/** The killing hit: a bigger splash, where the last bullet went in (the chest if none just did) */
+	static void DeathBlood(const class AShooterCharacter* Victim);
+	/** How much bigger the death splash is than a hit */
+	UPROPERTY(EditAnywhere) float DeathBloodScale = 1.8f;
+
+	/** The mist of a hit, in cm, and how thick (0 to 1); the drops, in cm */
+	UPROPERTY(EditAnywhere) float BloodMistSize = 34.f;
+	UPROPERTY(EditAnywhere) float BloodMistStrength = 0.9f;
+	UPROPERTY(EditAnywhere) float BloodDropSize = 2.6f;
 
 	/** A rifle's hole from edge to edge, in cm */
 	UPROPERTY(EditAnywhere) float HoleSize = 11.f;
@@ -47,5 +58,10 @@ private:
 	TArray<FBit> DustBits, ChipBits;
 	int32 NextDust = 0, NextChip = 0;
 	void Burst(const FVector& At, const FVector& Out, ESurface Surface, float Scale, bool bFull);
+	void Bleed(const FVector& At, const FVector& Way, float Scale, bool bFull);
+	/** The last soldier hit on this machine, for the death splash */
+	TWeakObjectPtr<const AActor> LastBled;
+	FVector LastBledAt = FVector::ZeroVector, LastBledWay = FVector::ZeroVector;
+	double LastBledTime = -10.0;
 	void Draw(class UInstancedStaticMeshComponent* Mesh, TArray<FBit>& Bits, bool bDust, const FVector& Eye, float DeltaTime, bool& bAny);
 };

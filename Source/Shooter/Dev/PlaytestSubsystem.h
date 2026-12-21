@@ -12,6 +12,8 @@
  * Commands: press K, release K, tap K, look pitch yaw, turn degrees, tp x y z, face (nearest other player), shot name,
  *   cam forward right up | cam off (look at the player from outside), give BP_Name, con <console command>, log text,
  *   track seconds (one state line per frame), quit
+ *   Replays: replay prefix (or con demorec name) while playing, evlive (logs the match on the replay clock); then demoplay name and goto seconds,
+ *   where "me" is whoever is not a bot
  */
 UCLASS()
 class SHOOTER_API UPlaytestSubsystem : public UTickableWorldSubsystem
@@ -82,4 +84,38 @@ private:
 	float SwarmAge = 0.f;
 	bool bTrigger = false;
 	FVector2D HuntTurn = FVector2D::ZeroVector;
+	// Where it walks, eased so it never jerks round
+	FVector HuntWalk = FVector::ZeroVector;
+	float LostAge = 0.f;
+	// orbit: circles whoever it follows; watch: stands still and turns after them
+	bool bOrbit = false;
+	bool bWatch = false;
+	float OrbitRadius = 300.f;
+	float OrbitHeight = 80.f;
+	float OrbitYaw = 0.f;
+	float OrbitSpeed = 20.f;
+	float OrbitLookZ = 40.f;
+	FVector OrbitCenter = FVector::ZeroVector;
+	bool bOrbitFresh = true;
+	float OrbitReach = 1.f;
+	FVector WatchAt = FVector::ZeroVector;
+	FRotator WatchRot = FRotator::ZeroRotator;
+	// ev on: while recording, logs shots, hits, kills, throws and blasts with their distance, for the trailer's sound
+	bool bRecEvents = false;
+	TMap<TWeakObjectPtr<class AShooterCharacter>, TPair<TWeakObjectPtr<class AWeapon>, int32>> EvAmmo;
+	TMap<TWeakObjectPtr<class AShooterCharacter>, float> EvHealth;
+	TSet<TWeakObjectPtr<class AShooterCharacter>> EvDead;
+	/** airscan: how long each one has been high above the floor, and when it was last written */
+	TMap<TWeakObjectPtr<class AShooterCharacter>, FVector2f> AirTime;
+	bool bAirScan = false;
+	TMap<TWeakObjectPtr<AActor>, FVector> EvShells;
+	bool bEvReload = false;
+	int32 EvBomb = -1;
+	void LogEvents(APlayerController* PC, AShooterCharacter* Me);
+
+	// Replays: a match is recorded as it is played and filmed again later from any camera
+	class AShooterCharacter* ReplayHero() const;
+	bool bEvLive = false;
+	bool bChaseMe = false;
+	float EvScore = -1.f;
 };

@@ -153,6 +153,11 @@ bool UBotMatchSubsystem::ShouldFillOnline() const
 
 EBotDifficulty UBotMatchSubsystem::GetBotSkill() const
 {
+#if !UE_BUILD_SHIPPING
+	// Filming and tests: -PlaytestSkill=0..3 (recruit, regular, veteran, elite)
+	int32 Forced = -1;
+	if (FParse::Value(FCommandLine::Get(), TEXT("-PlaytestSkill="), Forced) && Forced >= 0) return static_cast<EBotDifficulty>(FMath::Clamp(Forced, 0, 3));
+#endif
 	const int32 Online = ShouldFillOnline() ? UMultiplayerPanel::LoadBotSkill() : -1;
 	return Online >= 0 ? static_cast<EBotDifficulty>(Online) : Settings.Difficulty;
 }

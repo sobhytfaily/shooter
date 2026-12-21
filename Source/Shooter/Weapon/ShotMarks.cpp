@@ -12,6 +12,8 @@
 #include "Particles/ParticleSystem.h"
 #include "Particles/ParticleSystemComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Shooter/ShooterCharacter.h"
+#include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMarks, Log, All);
 
@@ -79,6 +81,98 @@ void AShotMarks::Burst(const FVector& At, const FVector& Out, ESurface Surface, 
 		Bit.Spin = FMath::VRand() * FMath::FRandRange(5.f, 25.f);
 	}
 	SetActorTickEnabled(true);
+}
+
+void AShotMarks::Bleed(const FVector& At, const FVector& Way, float Scale, bool bFull)
+{
+	// Dark, not bright red: in this light a bright one looks like paint
+	const FLinearColor Mist(0.42f, 0.03f, 0.025f), Drop(0.3f, 0.015f, 0.012f);
+	for (int32 i = 0; i < (bFull ? 2 : 1); ++i)
+	{
+		FBit& Bit = DustBits[NextDust];
+		NextDust = (NextDust + 1) % NumBits;
+		Bit.Age = 0.f;
+		Bit.Life = FMath::FRandRange(0.3f, 0.5f);
+		// Mostly out of the far side, a little back towards the shooter
+		const FVector Dir = i == 0 ? Way : -Way * 0.6f;
+		Bit.At = At + Dir * 6.f * Scale;
+		Bit.Speed = FMath::VRandCone(Dir, 0.5f) * FMath::FRandRange(40.f, 90.f) * Scale;
+		Bit.Size = BloodMistSize * FMath::FRandRange(0.7f, 1.f) * Scale * (i == 0 ? 1.f : 0.7f);
+		Bit.Strength = BloodMistStrength * FMath::FRandRange(0.8f, 1.f);
+		Bit.Colour = Mist;
+		Bit.Turn = FQuat(FVector::UpVector, FMath::FRandRange(0.f, UE_TWO_PI));
+	}
+	for (int32 i = 0; i < (bFull ? 6 : 2); ++i)
+	{
+		FBit& Bit = ChipBits[NextChip];
+		NextChip = (NextChip + 1) % NumBits;
+		Bit.Age = 0.f;
+		Bit.Life = FMath::FRandRange(0.35f, 0.6f);
+		Bit.At = At + Way * 3.f;
+		Bit.Speed = FMath::VRandCone(Way, 0.6f) * FMath::FRandRange(90.f, 240.f) + FVector(0.f, 0.f, 40.f);
+		Bit.Size = BloodDropSize * FMath::FRandRange(0.6f, 1.f) * FMath::Min(Scale, 1.5f);
+		Bit.Strength = 1.f;
+		Bit.Colour = Drop * FMath::FRandRange(0.85f, 1.15f);
+		Bit.Turn = FQuat(FMath::VRand(), FMath::FRandRange(0.f, UE_PI));
+		Bit.Spin = FMath::VRand() * FMath::FRandRange(3.f, 10.f);
+	}
+	SetActorTickEnabled(true);
+}
+
+void AShotMarks::DeathBlood(const AShooterCharacter* Victim)
+{
+	UWorld* World = Victim ? Victim->GetWorld() : nullptr;
+	if (World == nullptr || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer) return;
+	if (Victim->IsLocallyControlled() && Victim->FirstPersonRig && Victim->FirstPersonRig->IsOwnView()) return;
+	TActorIterator<AShotMarks> It(World);
+	AShotMarks* Me = It ? *It : World->SpawnActor<AShotMarks>();
+	if (Me == nullptr) return;
+	// Where the killing bullet went in; a fall or a grenade has none, so the chest
+	FVector At, Way;
+	if (Me->LastBled.Get() == Victim && World->GetTimeSeconds() - Me->LastBledTime < 0.4)
+	{
+		At = Me->LastBledAt;
+		Way = Me->LastBledWay;
+	}
+	else
+	{
+		const USkeletalMeshComponent* Body = Victim->GetMesh();
+		At = Body && Body->DoesSocketExist(TEXT("spine_03")) ? Body->GetSocketLocation(TEXT("spine_03")) : Victim->GetActorLocation() + FVector(0.f, 0.f, 40.f);
+		Way = (-Victim->GetActorForwardVector() + FVector(0.f, 0.f, 0.3f)).GetSafeNormal();
+	}
+	const APlayerController* Viewer = World->GetFirstPlayerController();
+	const float Away = Viewer && Viewer->PlayerCameraManager ? FVector::Dist(Viewer->PlayerCameraManager->GetCameraLocation(), At) : 0.f;
+	if (Away > 8000.f) return;
+	const float Far = Me->DeathBloodScale * FMath::GetMappedRangeValueClamped(FVector2f(300.f, 3000.f), FVector2f(1.f, 1.6f), Away);
+	// A main burst through the body and two smaller ones around it
+	Me->Bleed(At, Way, Far, true);
+	Me->Bleed(At, (Way + FMath::VRand() * 0.5f).GetSafeNormal(), Far * 0.75f, true);
+	Me->Bleed(At + FVector(0.f, 0.f, 8.f), (Way * 0.5f + FVector(0.f, 0.f, 0.6f)).GetSafeNormal(), Far * 0.6f, true);
+	UE_LOG(LogTemp, Log, TEXT("[Blood] %s died at %.0f m, size %.2f"), *GetNameSafe(Victim), Away / 100.f, Far);
+}
+
+void AShotMarks::Blood(const UObject* Context, const FHitResult& Hit, const FVector& Way, float Size, bool bFull)
+{
+	UWorld* World = Context ? Context->GetWorld() : nullptr;
+	if (World == nullptr || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer || !Hit.bBlockingHit) return;
+	// Never in a player's own face: their own body in first person shows nothing
+	if (const AShooterCharacter* Victim = Cast<AShooterCharacter>(Hit.GetActor()); Victim && Victim->IsLocallyControlled() && Victim->FirstPersonRig && Victim->FirstPersonRig->IsOwnView()) return;
+	const APlayerController* Viewer = World->GetFirstPlayerController();
+	const float Away = Viewer && Viewer->PlayerCameraManager ? FVector::Dist(Viewer->PlayerCameraManager->GetCameraLocation(), Hit.ImpactPoint) : 0.f;
+	if (Away > 6000.f) return;
+	TActorIterator<AShotMarks> It(World);
+	AShotMarks* Me = It ? *It : World->SpawnActor<AShotMarks>();
+	if (Me == nullptr) return;
+	// A little bigger far away, or nobody sees it; through a scope everything is close already
+	const float Zoom = Viewer && Viewer->PlayerCameraManager ? FMath::Min(1.f, FMath::Tan(FMath::DegreesToRadians(Viewer->PlayerCameraManager->GetFOVAngle() * 0.5f))) : 1.f;
+	const float Far = FMath::Clamp(Size, 0.7f, 1.3f) * FMath::GetMappedRangeValueClamped(FVector2f(300.f, 3000.f), FVector2f(1.f, 1.8f), Away * Zoom);
+	const FVector Dir = Way.IsNearlyZero() ? FVector(-Hit.ImpactNormal) : Way.GetSafeNormal();
+	Me->Bleed(Hit.ImpactPoint, Dir, Far, bFull);
+	Me->LastBled = Hit.GetActor();
+	Me->LastBledAt = Hit.ImpactPoint;
+	Me->LastBledWay = Dir;
+	Me->LastBledTime = World->GetTimeSeconds();
+	UE_LOG(LogTemp, Log, TEXT("[Blood] %s hit at %.0f m, size %.2f"), *GetNameSafe(Hit.GetActor()), Away / 100.f, Far);
 }
 
 void AShotMarks::Tick(float DeltaTime)

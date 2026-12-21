@@ -52,6 +52,7 @@ public:
 	/** A jump up stairs takes the next step as walking does, instead of stopping dead against it */
 	virtual void HandleImpact(const FHitResult& Hit, float TimeSlice = 0.f, const FVector& MoveDelta = FVector::ZeroVector) override;
 	virtual void OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity) override;
+	virtual bool CanCrouchInCurrentState() const override;
 	/** Put onto a step while still rising: the rest of the jump goes on from there */
 	float PendingRise = 0.f;
 	virtual float GetMaxBrakingDeceleration() const override;
@@ -70,6 +71,11 @@ private:
 	void ExitSlide();
 	float LastSlideEndTime = -100.f;
 	float LastFastTime = -100.f;        // last time we were at slide speed on the ground (input forgiveness)
+	bool bCrouchWanted = false;         // crouch was wanted last update (a fresh press in the air queues a slide)
+	bool bSlideOnLand = false;          // crouch pressed mid-jump: slide as the feet touch down
+	float SlideOnLandSpeed = 0.f;       // the run's speed when it was pressed, held until landing
+	bool bJustLanded = false;
+	FVector LandVelocity = FVector::ZeroVector;
 	float LastFastSpeed = 0.f;
 	FVector LastFastDir = FVector::ZeroVector;
 

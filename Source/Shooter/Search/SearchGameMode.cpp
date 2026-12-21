@@ -162,19 +162,26 @@ void ASearchGameMode::RestartPlayerAtPlayerStart(AController* NewPlayer, AActor*
 	const AShooterGameState* GS = State();
 	if (GS && GS->Search.Phase != ESearchPhase::None && GS->Search.Phase != ESearchPhase::Prepare) return;
 	Super::RestartPlayerAtPlayerStart(NewPlayer, StartSpot);
-	// Facing into the town, between the two sites: some starts faced the edge of the map, and the opening dive ended at a wall
-	APawn* Pawn = NewPlayer ? NewPlayer->GetPawn() : nullptr;
+	FaceIntoTown(NewPlayer ? NewPlayer->GetPawn() : nullptr);
+	if (GS && GS->Search.Phase == ESearchPhase::Prepare) ArmPlayer(NewPlayer ? Cast<AShooterCharacter>(NewPlayer->GetPawn()) : nullptr);
+}
+
+void ASearchGameMode::FaceIntoTown(APawn* Pawn) const
+{
+	// Facing into the town, between the two sites: some starts faced the edge of the map, and the opening dive ended at a wall.
+	// Also called after a soldier is moved to its own side's start (SetSpawnPoint): the camera must turn with it.
+	AController* Who = Pawn ? Pawn->GetController() : nullptr;
 	FVector Middle = FVector::ZeroVector;
 	int32 Sites = 0;
 	for (TActorIterator<ABombSite> It(GetWorld()); It; ++It) { Middle += It->GetActorLocation(); ++Sites; }
-	if (Pawn && Sites > 0 && FVector::Dist2D(Middle / Sites, Pawn->GetActorLocation()) > 200.f)
+	if (Pawn == nullptr || Sites == 0 || FVector::Dist2D(Middle / Sites, Pawn->GetActorLocation()) < 200.f) return;
+	const FRotator Face(0.f, (Middle / Sites - Pawn->GetActorLocation()).Rotation().Yaw, 0.f);
+	Pawn->SetActorRotation(Face);
+	if (Who)
 	{
-		const FRotator Face(0.f, (Middle / Sites - Pawn->GetActorLocation()).Rotation().Yaw, 0.f);
-		Pawn->SetActorRotation(Face);
-		NewPlayer->SetControlRotation(Face);
-		NewPlayer->ClientSetRotation(Face, true);
+		Who->SetControlRotation(Face);
+		Who->ClientSetRotation(Face, true);
 	}
-	if (GS && GS->Search.Phase == ESearchPhase::Prepare) ArmPlayer(NewPlayer ? Cast<AShooterCharacter>(NewPlayer->GetPawn()) : nullptr);
 }
 
 void ASearchGameMode::ArmPlayer(AShooterCharacter* Who)

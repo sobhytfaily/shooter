@@ -65,8 +65,15 @@ void AShooterNavLinkProxy::HandleSmartLinkReached(AActor* MovingActor, const FVe
 	Climb.Destination = DestinationPoint;
 	Climb.StartTime = GetWorld()->GetTimeSeconds();
 	Climb.bGoingUp = DestinationPoint.Z > Character->GetActorLocation().Z;
+	const float Half = Character->GetCapsuleComponent() ? Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.f;
+	Climb.TopFeet = FMath::Max(Character->GetActorLocation().Z - Half, DestinationPoint.Z);
+	Climb.LastLocation = Character->GetActorLocation();
+	Climb.LastTime = Climb.StartTime;
 	Climbers.Add(Character, Climb);
 	UE_LOG(LogTemp, Log, TEXT("[Climb] %s starts %s on %s"), *GetNameSafe(Character->GetPlayerState()), Climb.bGoingUp ? TEXT("up") : TEXT("down"), *GetName());
+
+	// Two soldiers on one ladder, one going up and one down, held each other there until both gave up
+	if (UCapsuleComponent* Capsule = Character->GetCapsuleComponent()) Capsule->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 
 	// Same entry point BP_Ladder's overlap uses (idempotent if the overlap already fired)
 	Character->bLinkClimb = true;
@@ -95,7 +102,7 @@ void AShooterNavLinkProxy::UpdateClimbers()
 			Done.Add(Pair.Key);
 			continue;
 		}
-		if (Now - Climb.StartTime > MaxClimbTime)
+		if (Now - Climb.StartTime > MaxClimbTime * (Climb.bLed ? 2.f : 1.f))
 		{
 			UE_LOG(LogTemp, Log, TEXT("[Climb] %s gave up on %s at %s, wanted %s"), *GetNameSafe(Character->GetPlayerState()), *GetName(), *Character->GetActorLocation().ToCompactString(), *Climb.Destination.ToCompactString());
 			FinishClimb(Character); // blocked: give the bot back so path following can repath
@@ -111,14 +118,58 @@ void AShooterNavLinkProxy::UpdateClimbers()
 		const float FlatDistance = ToDestFlat.Size();
 
 		// The edge may stand higher than the floor behind it
-		const float Over = Ladder.bValid ? FMath::Max(Climb.bGoingUp ? Climb.Destination.Z + TopOvershoot : 0.f, Ladder.Top + Ladder.Edge) : Climb.Destination.Z + TopOvershoot;
+		// The ladder found nearby may be another one (the tower has two): this link's own top end is the limit.
+		// Without it a bot kept rising for the whole MaxClimbTime and was seen flying 70 m over the map.
+		const float Ceiling = Climb.TopFeet + TopOvershoot + CeilingMargin;
+		if (FeetZ > Ceiling + 350.f)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[Climb] %s far over %s (feet %.0f, top %.0f): called off"), *GetNameSafe(Character->GetPlayerState()), *GetName(), FeetZ, Climb.TopFeet);
+			FinishClimb(Character);
+			Done.Add(Pair.Key);
+			continue;
+		}
+		// Not moving although pushed: a brace of the tower, a railing or the floor of the deck above holds the capsule
+		const float Step = float(Now - Climb.LastTime);
+		Climb.Stalled = FVector::DistSquared(Location, Climb.LastLocation) < FMath::Square(40.f * Step) ? Climb.Stalled + Step : 0.f;
+		Climb.LastLocation = Location;
+		Climb.LastTime = Now;
+		const bool bStuck = Climb.Stalled > 0.4f;
+		const float Over = FMath::Min(Ladder.bValid ? FMath::Max(Climb.bGoingUp ? Climb.Destination.Z + TopOvershoot : 0.f, Ladder.Top + Ladder.Edge) : Climb.Destination.Z + TopOvershoot, Ceiling);
 		Character->SetIsOnLadder(true);
 		bool bDone = false;
 		if (Climb.bGoingUp)
 		{
 			Climb.bAtHeight = Climb.bAtHeight || FeetZ >= Over;
 			Character->bLinkOver = Climb.bAtHeight;
+			// Held on the way up (beside the rungs, under the deck edge): the link moves the soldier itself, to the rungs, up and over
+			if (bStuck && !Climb.bLed && !Climb.bAtHeight && Ladder.bValid)
+			{
+				Climb.bLed = true;
+				if (UCharacterMovementComponent* Move = Character->GetCharacterMovement())
+				{
+					Move->StopMovementImmediately();
+					Move->DisableMovement();
+				}
+			}
+			if (Climb.bLed)
+			{
+				const float Reach = ClimbSpeed * Step;
+				const FVector ToLadder = (Ladder.Stand() - Location) * FVector(1., 1., 0.);
+				const float Far = ToLadder.Size();
+				if (FeetZ < Over - 2.f && Far > 2.f && FeetZ < Ladder.Top) LeadTo(Character, Location + ToLadder / Far * FMath::Min(Far, Reach));
+				else if (FeetZ < Over - 2.f) LeadTo(Character, Location + FVector(0.f, 0.f, FMath::Min(Over - FeetZ, Reach)));
+				else if (FlatDistance > ArriveRadius) LeadTo(Character, Location + ToDestFlat / FlatDistance * FMath::Min(FlatDistance, Reach));
+				else
+				{
+					UE_LOG(LogTemp, Log, TEXT("[Climb] %s arrived up (led) in %.1f s"), *GetNameSafe(Character->GetPlayerState()), Now - Climb.StartTime);
+					FinishClimb(Character);
+					Done.Add(Pair.Key);
+				}
+				continue;
+			}
 			if (!Climb.bAtHeight) Character->AddMovementInput(FVector::UpVector, 1.f);
+			// Over the top with floor under the feet: walk the rest with gravity, never float across the deck
+			else if (HasFloor(Character, Location, HalfHeight)) bDone = true;
 			else if (FlatDistance > ArriveRadius) Character->AddMovementInput(ToDestFlat.GetSafeNormal(), 1.f);
 			else bDone = true;
 		}
@@ -127,6 +178,32 @@ void AShooterNavLinkProxy::UpdateClimbers()
 			const FVector ToLadder = Ladder.bValid ? (Ladder.Stand() - Location) * FVector(1., 1., 0.) : FVector::ZeroVector;
 			const float Far = ToLadder.Size();
 			// Over the edge first, then to the rungs, then down
+			// Rising first to step over a railing; with no room above, straight across
+			// Held anywhere on the way (the deck above, a railing, a brace): the link moves the soldier itself.
+			// Pushing through with physics on only got it pushed back out, and bots gave up on the tower top over and over.
+			if (bStuck && !Climb.bLed && Ladder.bValid)
+			{
+				Climb.bLed = true;
+				if (UCharacterMovementComponent* Move = Character->GetCharacterMovement())
+				{
+					Move->StopMovementImmediately();
+					Move->DisableMovement();
+				}
+			}
+			if (Climb.bLed)
+			{
+				const float Reach = ClimbSpeed * Step;
+				if (Far > 2.f) LeadTo(Character, Location + ToLadder / Far * FMath::Min(Far, Reach));
+				else LeadTo(Character, Location - FVector(0.f, 0.f, FMath::Min(FMath::Max(FeetZ - Climb.Destination.Z - 8.f, 0.f), Reach)));
+				Character->bLinkOver = Far > 2.f;
+				if (Far <= 2.f && FeetZ <= Climb.Destination.Z + 12.f)
+				{
+					UE_LOG(LogTemp, Log, TEXT("[Climb] %s arrived down (led) in %.1f s"), *GetNameSafe(Character->GetPlayerState()), Now - Climb.StartTime);
+					FinishClimb(Character);
+					Done.Add(Pair.Key);
+				}
+				continue;
+			}
 			Climb.bAtHeight = Climb.bAtHeight || FeetZ >= Over || Far < 90.f;
 			Climb.bAtLadder = Climb.bAtLadder || (Climb.bAtHeight && Far < 25.f);
 			Character->bLinkOver = !Climb.bAtLadder;
@@ -154,10 +231,31 @@ void AShooterNavLinkProxy::UpdateClimbers()
 	}
 }
 
+void AShooterNavLinkProxy::LeadTo(AShooterCharacter* Character, const FVector& To) const
+{
+	const FVector From = Character->GetActorLocation();
+	Character->SetActorLocation(To, false);
+	// The climbing animation follows the speed: without it a led soldier hung still while it moved
+	if (UCharacterMovementComponent* Move = Character->GetCharacterMovement()) Move->Velocity = (To - From).GetSafeNormal() * ClimbSpeed;
+}
+
+bool AShooterNavLinkProxy::HasFloor(const AShooterCharacter* Character, const FVector& Location, float HalfHeight) const
+{
+	// What the soldier would stand on: the same channel its capsule uses, a little under the feet
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LinkFloor), false, Character);
+	const FVector Feet = Location - FVector(0.f, 0.f, HalfHeight - 20.f);
+	return GetWorld()->SweepSingleByChannel(Hit, Feet, Feet - FVector(0.f, 0.f, 60.f), FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(18.f), Params)
+		&& Hit.ImpactNormal.Z > 0.7f;
+}
+
 void AShooterNavLinkProxy::FinishClimb(AShooterCharacter* Character)
 {
 	if (Character == nullptr) return;
+	if (UCapsuleComponent* Capsule = Character->GetCapsuleComponent()) Capsule->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
 	Character->bLinkClimb = Character->bLinkOver = false;
+	// A soldier led down by the link had its movement switched off
+	if (UCharacterMovementComponent* Move = Character->GetCharacterMovement(); Move && Move->MovementMode == MOVE_None) Move->SetMovementMode(MOVE_Falling);
 	Character->SetIsOnLadder(false); // back to walking; BP_Ladder's end-overlap then finds nothing to change
 	ResumePathFollowing(Character);
 }

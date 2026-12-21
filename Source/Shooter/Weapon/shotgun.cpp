@@ -77,15 +77,8 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
                     else HitMap.Emplace(ShooterCharacter, 1);
                 }
 
-                if (ImpactParticle)
-                {
-                    UGameplayStatics::SpawnEmitterAtLocation(
-                        GetWorld(),
-                        ImpactParticle,
-                        FireHit.ImpactPoint,
-                        FireHit.ImpactNormal.Rotation()
-                    );
-                }
+                // A little blood; a full splash for every third pellet only, or a close shot is a red cloud
+                AShotMarks::Blood(this, FireHit, FireHit.ImpactPoint - Start, 0.8f, Pellet++ % 3 == 0);
                 if (HitSound)
                 {
                     UGameplayStatics::PlaySoundAtLocation(

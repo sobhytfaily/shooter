@@ -114,11 +114,11 @@ int32 UMatchBoardWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	{
 		const bool bNarrow = TW < 700.f;
 		const float Step = bNarrow ? 72.f : 92.f;
-		const float PingR = X + TW - 16.f, KdR = PingR - (bNarrow ? 84.f : 108.f), DeathR = KdR - Step, KillR = DeathR - Step;
+		const float PingR = X + TW - 16.f, KdR = PingR - (bNarrow ? 84.f : 108.f), DamageR = KdR - Step, DeathR = DamageR - Step, KillR = DeathR - Step;
 		const FSlateFontInfo Head = FHudPaint::Plain(9);
 		P.Alpha = Enter(Start, 0.2f);
 		P.Text(L + 2, FVector2f(X + 58.f, Top + 14.f), TEXT("PLAYER"), Head, Muted, 0.f, 0.5f);
-		for (const TPair<float, const TCHAR*>& Col : { TPair<float, const TCHAR*>(KillR, TEXT("KILLS")), TPair<float, const TCHAR*>(DeathR, TEXT("DEATHS")), TPair<float, const TCHAR*>(KdR, TEXT("K/D")), TPair<float, const TCHAR*>(PingR, TEXT("PING")) })
+		for (const TPair<float, const TCHAR*>& Col : { TPair<float, const TCHAR*>(KillR, TEXT("KILLS")), TPair<float, const TCHAR*>(DeathR, TEXT("DEATHS")), TPair<float, const TCHAR*>(DamageR, TEXT("DAMAGE")), TPair<float, const TCHAR*>(KdR, TEXT("K/D")), TPair<float, const TCHAR*>(PingR, TEXT("PING")) })
 		{
 			P.Text(L + 2, FVector2f(Col.Key, Top + 14.f), Col.Value, Head, Muted, 1.f, 0.5f);
 		}
@@ -165,6 +165,7 @@ int32 UMatchBoardWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 			const FSlateFontInfo NumFont = FHudPaint::Plain(14);
 			P.Text(L + 3, FVector2f(KillR, MidY), FString::FromInt(Kills), NumFont, White, 1.f, 0.5f);
 			P.Text(L + 3, FVector2f(DeathR, MidY), FString::FromInt(Deaths), NumFont, Muted, 1.f, 0.5f);
+			P.Text(L + 3, FVector2f(DamageR, MidY), FString::FromInt(Each->GetDamageDealt()), NumFont, Muted, 1.f, 0.5f);
 			P.Text(L + 3, FVector2f(KdR, MidY), FString::Printf(TEXT("%.1f"), Kills / float(FMath::Max(Deaths, 1))), NumFont, Muted, 1.f, 0.5f);
 
 			// Connection: bars and the number

@@ -77,17 +77,9 @@ void AHitScanWeapon::Fire(const FVector& HitTarget)
 			}
 			
 		}
-		// A wall gets a hole and a few chips, a soldier the old effect
+		// A wall gets a hole and a few chips, a soldier a little blood
 		if (ShooterCharacter == nullptr) AShotMarks::Hit(this, FireHit, FMath::Clamp(Damage / 28.f, 0.75f, 1.7f));
-		else if (ImpactParticle)
-		{
-			UGameplayStatics::SpawnEmitterAtLocation(
-				GetWorld(),
-				ImpactParticle,
-				FireHit.ImpactPoint,
-				FireHit.ImpactNormal.Rotation()
-			);
-		}
+		else AShotMarks::Blood(this, FireHit, FireHit.ImpactPoint - Start, FMath::Clamp(Damage / 28.f, 0.8f, 1.3f));
 		if (HitSound)
 		{
 			UGameplayStatics::PlaySoundAtLocation(

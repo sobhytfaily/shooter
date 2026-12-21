@@ -158,8 +158,12 @@ void AProjectileBullet::Destroyed()
 		if (Cast<AShooterCharacter>(Stopped.GetActor()) == nullptr)
 		{
 			AShotMarks::Hit(this, Stopped, FMath::Clamp(damage / 28.f, 0.75f, 1.7f));
-			ImpactParticles = nullptr;   // the big sparks are for soldiers only
 		}
+		else
+		{
+			AShotMarks::Blood(this, Stopped, GetActorForwardVector(), FMath::Clamp(damage / 28.f, 0.8f, 1.3f));
+		}
+		ImpactParticles = nullptr;   // the old sparks: walls have their marks, soldiers bleed a little
 	}
 	Super::Destroyed();
 }

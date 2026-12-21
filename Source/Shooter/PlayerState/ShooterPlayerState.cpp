@@ -11,6 +11,7 @@ void AShooterPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AShooterPlayerState, Deaths);
+	DOREPLIFETIME(AShooterPlayerState, DamageDealt);
 	DOREPLIFETIME(AShooterPlayerState, bIsHost);
 	DOREPLIFETIME(AShooterPlayerState, bPickedSide);
 	DOREPLIFETIME(AShooterPlayerState, Team);

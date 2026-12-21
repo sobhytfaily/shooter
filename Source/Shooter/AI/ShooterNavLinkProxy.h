@@ -41,9 +41,17 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "10.0"))
 	float ArriveRadius = 50.f;
 
+	// Speed of a held climber that the link moves itself (cm/s), about what climbing does
+	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "50.0"))
+	float ClimbSpeed = 220.f;
+
 	// How often the climb is updated while a bot is on the link (seconds). No cost when nobody climbs.
 	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "0.01"))
 	float UpdateInterval = 0.01f;
+
+	// Never climb more than this above the link's higher end; much further and the climb is called off (gravity back on)
+	UPROPERTY(EditAnywhere, Category = "Ladder", meta = (ClampMin = "0.0"))
+	float CeilingMargin = 150.f;
 
 protected:
 	virtual void BeginPlay() override;
@@ -60,6 +68,11 @@ private:
 		bool bGoingUp = true;
 		bool bAtHeight = false;
 		bool bAtLadder = false;   // going down: over the rungs
+		float TopFeet = 0.f;      // the higher end of this link, feet height: no climb goes far above it
+		FVector LastLocation = FVector::ZeroVector;
+		double LastTime = 0.0;
+		float Stalled = 0.f;      // seconds without moving
+		bool bLed = false;        // going down and held: moved by the link itself, to the rungs and down them
 	};
 	TMap<TWeakObjectPtr<class AShooterCharacter>, FClimb> Climbers;
 	FLadder Ladder;
@@ -67,4 +80,7 @@ private:
 
 	void UpdateClimbers();
 	void FinishClimb(class AShooterCharacter* Character);
+	/** Moves a held climber itself, no sweep: the column it moves through is the one climbers use */
+	void LeadTo(class AShooterCharacter* Character, const FVector& To) const;
+	bool HasFloor(const class AShooterCharacter* Character, const FVector& Location, float HalfHeight) const;
 };
