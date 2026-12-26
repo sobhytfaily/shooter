@@ -1,0 +1,49 @@
+Better hands, calmer reloads and fairer knives. Search and Destroy plays best of 12 with a new shop, and some of the best camos are redrawn.
+[h2]Search and Destroy[/h2]
+[list]
+[*][b]Best of 12:[/b] The first team with seven rounds wins. At 6 to 6 one last round decides, and everybody starts it with 16,000.
+[*][b]Knives and Teammates:[/b] Knives hurt teammates in this mode, like bullets do.
+[*][b]Shop:[/b] New look. It shows your guns with your camo, what you already own, what you can afford, and what your team carries and can spend.
+[/list]
+[h2]Knives[/h2]
+[list]
+[*][b]Close Range:[/b] Both attacks only hit when you are close.
+[*][b]From Behind:[/b] The kill from behind only works when you stand right behind somebody.
+[*][b]Planting and Defusing:[/b] A knife now hits players who plant or defuse.
+[*][b]Pull-Out:[/b] Knives come out faster.
+[*][b]Stiletto:[/b] New inspect. The blade opens and closes much faster.
+[/list]
+[h2]Reloads and Hands[/h2]
+[list]
+[*][b]Weight:[/b] Guns move with more weight, and reloads sound deeper.
+[*][b]Calmer:[/b] The AK-47, M4A1 and L96A1 stay steady while you reload.
+[*][b]Shotgun:[/b] Shells are pushed in by hand.
+[*][b]Glock:[/b] The hand racks the slide from above.
+[*][b]L96A1:[/b] The bolt is pulled back with two fingers and pushed home with the palm.
+[*][b]M4A1:[/b] The left hand holds the handguard properly.
+[*][b]Reload End:[/b] The hand finishes pulling the handle before the gun is ready.
+[*][b]Size:[/b] Pistols and the MAC-10 are a little smaller in your hands.
+[/list]
+[h2]Camos and Attachments[/h2]
+[list]
+[*][b]Redrawn:[/b] Black Hole, Hyperlane, Frostbite, Legend, Storm, Seraph and Phoenix.
+[*][b]Attachments:[/b] Sights, grips, silencers and lasers have a dark steel finish.
+[*][b]Collection:[/b] Locked camos and knives are grey with a lock on them. The ones you own are in full color and come first.
+[*][b]Crates:[/b] Match Grade and Custom Shop crates can now contain commons. Epic, legendary and knife odds stay the same.
+[*][b]MAC-10:[/b] It comes without a muzzle attachment.
+[/list]
+[h2]Matches[/h2]
+[list]
+[*][b]Joining Players:[/b] When somebody joins a full round, a bot leaves after the round, not in the middle of it.
+[*][b]Black Ice:[/b] The dark team wears orange now, so you can see them.
+[*][b]Drop Your Gun:[/b] A dropped gun flies forward.
+[*][b]Settings:[/b] New look that fits the other menus, and it is easier to read.
+[/list]
+[h2]Bug Fixes[/h2]
+[list]
+[*][b]Dark Fighters:[/b] Fighters, guns and hands in the shade are no longer black.
+[*][b]Oil Town:[/b] You can walk under the wooden roofs again.
+[*][b]Airfield:[/b] The ruins and a ladder no longer block you where there is nothing.
+[*][b]Sniper:[/b] The rifle no longer shows inside its own scope when you keep aiming through a reload.
+[*][b]Team Choice:[/b] The screen shows the right map name.
+[/list]

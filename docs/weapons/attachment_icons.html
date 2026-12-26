@@ -1,0 +1,40 @@
+<!-- The silhouettes of all attachments, on one sheet of 256 x 128 cells in the order of attachments.js. How to run: docs/systems/attachments.md
+     Needs mods.js next to it: M = { "mesh name": [[x, y, z] three for each triangle, ...] }, the pack's parts (not in the repository),
+     and own_models.json (our own parts, UA_...). -->
+<body style="margin:0;background:transparent"><script>var module={}</script><script src="attachments.js"></script><script src="mods.js"></script><script>
+const T=module.exports,c=Math.SQRT1_2,W=256,H=128,Q=4,COLS=8,w=W*Q,h=H*Q
+const R={up:[[1,0,0],[0,1,0],[0,0,1]],turn:[[-1,0,0],[0,-1,0],[0,0,1]],down:[[-1,0,0],[0,1,0],[0,0,-1]],left:[[0,0,-1],[0,1,0],[1,0,0]],right:[[0,0,1],[0,1,0],[-1,0,0]],flat:[[0,0,1],[0,1,0],[-1,0,0]],tilt:[[c,0,c],[0,1,0],[-c,0,c]]}
+const q=new XMLHttpRequest();q.open('GET','own_models.json',false);q.send();const J=JSON.parse(q.responseText),UA=J.models,lum=J.palette.map(p=>p.rgb[0]*.3+p.rgb[1]*.6+p.rgb[2]*.1),col=n=>J.palette.findIndex(p=>p.name==n),keep=['steel','red'].map(col)   // the chain, the second die
+const own=g=>g.f.flatMap(f=>f.slice(3).flatMap((c,i)=>[f[1],f[i+2],c].map(k=>g.v.slice(k*3,k*3+3))))
+// on charms and magazines what is painted in another tone is cut out: eyes, numbers, rounds in a window
+const paint=(g,n)=>{const t=g.f.flatMap(f=>f.slice(3).map(()=>f[0])),a={},V=own(g);t.forEach((c,i)=>{const[p,q,r]=V.slice(i*3,i*3+3),u=[1,2].map(k=>q[k]-p[k]),v=[1,2].map(k=>r[k]-p[k]);a[c]=(a[c]||0)+Math.abs(u[0]*v[1]-u[1]*v[0])})
+ const main=n=='UA_Charm_Ace'?col('white'):+Object.keys(a).sort((x,y)=>a[y]-a[x])[0];return t.map(c=>!keep.includes(c)&&Math.abs(lum[c]-lum[main])>70)}
+// on everything else but stocks the black faces: slots, grooves and lines
+const black=g=>g.f.flatMap(f=>f.slice(3).map(()=>f[0]==col('black')))
+const mesh=n=>{if(UA[n])return own(UA[n]);const a=n.split('/'),k=a[0]+'_SM_Wep_Mod_'+a[a.length-1];if(!M[k])throw k;return M[k]}
+const names=Object.keys(T.items),C=document.createElement('canvas');C.width=W*COLS;C.height=H*Math.ceil(names.length/COLS);C.style.display='block';document.body.appendChild(C);const X=C.getContext('2d')
+names.forEach((name,n)=>{
+ const it=T.items[name],g0=it.pieces[0]&&UA[it.pieces[0][0]],hole=!g0?[]:it.slot=='Charm'||it.slot=='Magazine'?paint(g0,it.pieces[0][0]):it.slot=='Stock'?[]:black(g0);let tr=[]
+ it.pieces.forEach(p=>{const m=R[it.slot=='Side'?({down:'up',flat:'up'})[p[1]]||p[1]:it.slot=='Charm'?'turn':p[1]],f=p[3]=='front'?8:0   // side things stand upright, charms show the side away from the gun, the front sight close behind the rear one
+  mesh(p[0]).forEach(v=>tr.push([0,1,2].map(i=>v[0]*m[0][i]+v[1]*m[1][i]+v[2]*m[2][i]+p[2][i]+(i==1?f:0))))})
+ if(!tr.length)return
+ // a drum is a narrow edge from the side: half turned it shows its round face
+ if(name.endsWith('_Drum')){const C=Math.cos(.98),D=Math.sin(.98);tr=tr.map(v=>[v[0]*C-v[1]*D,v[0]*D+v[1]*C,v[2]])}
+ // seen from the side, the barrel to the right like the gun icons
+ const P=tr.map(v=>[v[1],-v[2],-v[0]]);let a=[1e9,1e9],b=[-1e9,-1e9];P.forEach(p=>{for(let i=0;i<2;i++){a[i]=Math.min(a[i],p[i]);b[i]=Math.max(b[i],p[i])}})
+ const s=Math.min(21*Q,(w-20*Q)/(b[0]-a[0]),(h-16*Q)/(b[1]-a[1])),ox=(w-s*(a[0]+b[0]))/2,oy=(h-s*(a[1]+b[1]))/2
+ const O=new Uint8Array(w*h),Z=new Float32Array(w*h).fill(-1e9),N=new Float32Array(w*h*3)
+ for(let i=0;i<P.length;i+=3){const p=[0,1,2].map(k=>[P[i+k][0]*s+ox,P[i+k][1]*s+oy,P[i+k][2]]),u=[0,1,2].map(k=>P[i+1][k]-P[i][k]),v=[0,1,2].map(k=>P[i+2][k]-P[i][k])
+  let q=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];const l=Math.hypot(...q)||1;q=q.map(k=>k/l*(q[2]<0?-1:1))
+  const D=(p[1][0]-p[0][0])*(p[2][1]-p[0][1])-(p[2][0]-p[0][0])*(p[1][1]-p[0][1]);if(Math.abs(D)<1e-6)continue
+  for(let y=Math.max(0,Math.floor(Math.min(p[0][1],p[1][1],p[2][1])));y<=Math.min(h-1,Math.max(p[0][1],p[1][1],p[2][1]));y++)for(let x=Math.max(0,Math.floor(Math.min(p[0][0],p[1][0],p[2][0])));x<=Math.min(w-1,Math.max(p[0][0],p[1][0],p[2][0]));x++){
+   const e=((x+.5-p[0][0])*(p[2][1]-p[0][1])-(p[2][0]-p[0][0])*(y+.5-p[0][1]))/D,g=((p[1][0]-p[0][0])*(y+.5-p[0][1])-(x+.5-p[0][0])*(p[1][1]-p[0][1]))/D;if(e<-1e-4||g<-1e-4||e+g>1.0001)continue
+   const z=p[0][2]+e*(p[1][2]-p[0][2])+g*(p[2][2]-p[0][2]),o=y*w+x;if(z>Z[o]){Z[o]=z;O[o]=hole[i/3]?1:0;N[o*3]=q[0];N[o*3+1]=q[1];N[o*3+2]=q[2]}}}
+ // white, with fine cuts where one part stands in front of another
+ const cut=new Uint8Array(w*h),deep=7/s;for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const o=y*w+x;if(Z[o]<-1e8)continue
+  for(const d of [1,w]){const z=Z[o+d];if(z<-1e8)continue;if(Math.abs(z-Z[o])>Math.max(.28,deep*1.6)&&Math.abs(z-Z[o])>Math.abs(Z[o]-(Z[o-d]<-1e8?Z[o]:Z[o-d]))*3)cut[o]=1}}
+ const I=X.createImageData(W,H);for(let y=0;y<H;y++)for(let x=0;x<W;x++){let k=0;for(let j=0;j<Q;j++)for(let i=0;i<Q;i++){const o=(y*Q+j)*w+x*Q+i;if(Z[o]<-1e8)continue;let near=0;for(let t=-3;t<=3;t++)if(cut[o+t]||cut[o+t*w])near=1;k+=O[o]?0:near?.12:1}
+  const o=(y*W+x)*4;I.data[o]=I.data[o+1]=I.data[o+2]=255;I.data[o+3]=255*k/Q/Q}
+ X.putImageData(I,(n%COLS)*W,Math.floor(n/COLS)*H)})
+document.title='done'
+</script>

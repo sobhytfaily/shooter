@@ -1,0 +1,27 @@
+[Unit]
+Description=Urban Assault levels
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=levels
+EnvironmentFile=/etc/urban-assault-levels.env
+ExecStart=/usr/bin/python3 -u /opt/urban-assault-levels/levels.py
+Restart=always
+RestartSec=3
+# It may never get in the way of the website on the same machine
+MemoryMax=300M
+CPUQuota=30%
+Nice=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/urban-assault-levels
+
+[Install]
+WantedBy=multi-user.target

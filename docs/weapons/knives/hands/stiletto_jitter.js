@@ -1,0 +1,6 @@
+// how much the hand jitters while the blade snaps: what is left after taking away the slow movement (faster than about 4 a second), hand and knife's place on the picture
+const D=__dirname+'/',F=require(D+'film.js'),C=require(D+'core.js');const [,,L,a,b]=process.argv.map((x,i)=>i>1?+x:x),R=F.play('stiletto',[{t:.5,move:'inspect'}],L+.5,60).rows;
+const X=R.map(r=>[...r.R.p,...C.Q.rot(r.R.q,[8,0,0]),...C.Q.rot(r.R.q,[0,8,0])]),N=8,sm=X.map((_,i)=>X[0].map((_,c)=>{let s=0,w=0;for(let k=-N;k<=N;k++){const g=Math.exp(-k*k/18),x=X[Math.max(0,Math.min(X.length-1,i+k))][c];s+=g*x;w+=g}return s/w}));
+let p=0,q=0,acc=0,n=0;for(let i=30+Math.round(a*60);i<30+b*60;i++){const d=X[i].map((x,c)=>x-sm[i][c]);p+=d[0]**2+d[1]**2+d[2]**2;q+=d.slice(3).reduce((s,x)=>s+x*x,0);const A=[0,1,2].map(c=>(X[i+1][c]-2*X[i][c]+X[i-1][c])*3600);acc+=A[0]**2+A[1]**2+A[2]**2;n++}
+let rev=0;for(let c=0;c<3;c++){let s=0;for(let i=31+Math.round(a*60);i<30+b*60;i++){const v=X[i][c]-X[i-1][c];if(Math.abs(v)<.02)continue;const g=Math.sign(v);if(s&&g!==s)rev++;s=g}}
+console.log('place',Math.sqrt(p/n).toFixed(3),'cm  turn',Math.sqrt(q/n).toFixed(3),'cm at 8 cm  acceleration',Math.sqrt(acc/n).toFixed(0),'cm/s2  changes of direction',rev);

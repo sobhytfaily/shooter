@@ -28,8 +28,8 @@ destroys a leftover session when a standalone world loads (`PostLoadMapWithWorld
 left / connection loss). `StopAdvertisingSession()` (host) hides the lobby from Find; `ALobbyGameMode` should call it before
 travelling to the match. `UMenu` unbinds its subsystem delegates in `NativeDestruct`.
 Leave flow (`UReturnToMainMenu`): binds `OnLeftGame` once before `ServerLeaveGame`; no pawn -> leaves immediately; 5 s fallback
-timer if `OnLeftGame` never fires; always travels to `/Game/Maps/StartGameMap` even if `DestroySession` failed. Resolution presets are
-clamped to the desktop resolution and keep the current window mode; sensitivity is flushed to disk on menu teardown.
+timer if `OnLeftGame` never fires; always travels to `/Game/Maps/StartGameMap` even if `DestroySession` failed. Resolutions and window
+modes: `HUD/DisplaySettings` (FULLSCREEN = borderless, EXCLUSIVE with "Keep this picture?", WINDOWED); sensitivity is flushed to disk on menu teardown.
 
 ## Online config (`Config/DefaultEngine.ini`)
 - `DefaultPlatformService=Steam`, `SteamDevAppId=4797420`, net driver `SteamSocketsNetDriver` with `IpNetDriver` fallback.
@@ -47,17 +47,25 @@ each map's World Settings overrides it.
 
 | Action | Keyboard/Mouse | Gamepad |
 |---|---|---|
-| Jump | Space | Face Bottom |
-| Equip | E | Face Top |
-| Crouch | Left Ctrl | Face Right |
+| Jump | Space | A |
+| Equip (also plant, defuse) | F | X held |
+| Crouch, slide while sprinting | Left Ctrl | B |
 | Aim / Fire | RMB / LMB | LT / RT |
-| Reload | R | Face Left |
+| Reload | R | X tapped |
 | Gernade / SmokeGernade | G / H | RB / LB |
-| ChangeFOV (TPS↔FPS) | V | D-pad Down |
-| SwapToPrimary / SwapToSecondary | 1 / 2 | D-pad Left / D-pad Right |
-| Sprint (hold) / SprintToggle | Left Shift / — | — / Left Stick click |
-| Quit (menu) | P, Esc | Special Right |
-| Scoreboard | Tab | — |
+| Choose smoke or flash | — | D-pad right |
+| ChangeFOV (TPS↔FPS) | V | D-pad down |
+| Ping / Talk (hold) | middle mouse / Z | D-pad up tapped / held |
+| Chat | Enter | — |
+| Fire mode, laser, scope zoom | B, T, wheel | D-pad left |
+| SwapToPrimary / SwapToSecondary | 1 / 2 | Y swaps |
+| Sprint (hold) / SprintToggle | Left Shift / — | — / L3; while aiming L3 and R3 lean |
+| Inspect | see settings page | R3 |
+| Map / Scoreboard | M / Tab | View tapped / held |
+| Quit (menu) | P, Esc | Menu |
+
+The controller layout is `ShooterBindings::PadLayout()`; one button with two jobs goes through `Input/TapHold`. A player who had
+changed pad buttons before it came keeps the whole old layout (`KeepOwnPad`).
 Mouse smoothing off; right-stick deadzone 0.25 on both axes (T-0017).
 Axes: MoveForward (W/S, LeftY), MoveRight (D/A, LeftX), Turn (MouseX, RightX), LookUp (MouseY inverted, RightY).
 

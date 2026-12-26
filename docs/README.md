@@ -18,11 +18,13 @@ without re-reading the whole project. **Read only what your task needs**, in thi
 |---|---|---|
 | `systems/character.md` | pawn, input, camera TPS/FPS, health/regen/fall damage, sprint, ladder, elim | `ShooterCharacter.*` |
 | `systems/combat.md` | fire pipeline, reload, equip/swap, grenades, carried ammo, crosshair data | `ShooterComponent/CombatComponent.*` |
+| `systems/knives.md` | the knife everybody carries: moves, reach, pace, server checks, dropping guns, tests | `Knife/KnifeComponent.*`, `Dev/KnifeTest.cpp` |
 | `systems/weapons.md` | weapon state/ammo, hitscan, shotgun, projectile weapons, projectiles, fall-off, how to add a weapon | `Weapon.*`, `Weapon/*`, `Flag.*` |
 | `systems/lag-compensation.md` | server-side rewind, frame history, time sync | `ShooterComponent/LagCompensationComponent.*` |
 | `systems/game-flow.md` | match states, scoring, respawn, teams, CTF, lobby | `*GameMode.*`, `GameState/*`, `PlayerState/*`, `CaptureTheFlag/*` |
 | `systems/controller-and-hud.md` | HUD setters, widgets & BindWidget names, kill feed, menus, ping | `PlayerController/*`, `ShooterHud.*`, `HUD/*` |
 | `systems/pickups-animation-misc.md` | pickups, anim instance fields, buff component, small classes | `PickUps/*`, `ShooterAnimInstance.*` |
+| `systems/performance.md` | measuring frame times, preparing camos | `Dev/*`, `Loadout/GunStage.*` |
 | `systems/online-and-config.md` | Steam sessions plugin, maps, input bindings, content layout, build command | `Plugins/MultiplayerSessions/*`, `Config/*` |
 
 ## Quick lookup: "where is…?"

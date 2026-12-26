@@ -1,0 +1,28 @@
+# The door to the levels server, for an nginx in a container (docs/levels/README.md). Replace levels.example.com. The name is looked up for each call,
+# so this nginx starts and serves its other sites also when the levels server is not there.
+limit_req_zone $binary_remote_addr zone=levels_limit:5m rate=5r/s;
+server {
+    listen 80;
+    server_name levels.example.com;
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 404; }
+}
+server {
+    listen 443 ssl;
+    server_name levels.example.com;
+    server_tokens off;
+    ssl_certificate     /etc/letsencrypt/live/levels.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/levels.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    client_max_body_size 20k;
+    location /v1/ {
+        limit_req zone=levels_limit burst=30 nodelay;
+        resolver 127.0.0.11 valid=30s;
+        set $levels http://urban-assault-levels:8377;
+        proxy_pass $levels;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+    }
+    location / { return 404; }
+}

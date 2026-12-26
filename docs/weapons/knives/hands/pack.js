@@ -1,0 +1,9 @@
+// node pack.js [out] : all plans as whole numbers, in the order of KnifeLook::All
+// for each knife: the closed hand, how many moves, and for each: which (EKnifeMove), how many rows, the rows at 60 a second.
+// a row: at x200, turn x32000, two joints x20, four fingers (base, middle, end, aside) x100, thumb tip x500, in the air
+const fs = require('fs'), M = require('./make.js'), DIR = __dirname + '/../../../../Saved/Knives/plans/', MOVE = { draw: 1, slash_left: 2, slash_right: 3, stab: 4, inspect: 5 }; for (const m of [...Object.keys(MOVE)]) for (const v of [2, 3, 4]) MOVE[m + v] = MOVE[m] + 8 * (v - 1); MOVE.backstab = 7;   // slash_left2 ... : move + 8 * variant
+const row = (at, q, j, curls, thumb, free) => [...at.map(x => x * 200), ...q.map(x => x * 32000), ...j.map(x => x * 20), ...curls.flatMap(c => c.map(x => x * 100)), ...thumb.map(x => x * 500), free ? 1 : 0].map(x => Math.max(-32767, Math.min(32767, Math.round(x))));
+let out = '// Made by docs/weapons/knives/hands/pack.js: how the hand has every knife, planned with the real shapes of both. Not for editing\n', n = 0;
+for (const k of ['field', 'bayonet', 'karambit', 'butterfly', 'kukri', 'stiletto', 'tanto', 'dagger']) { const H = M.holdOf(k), own = Object.keys(MOVE).filter(m => fs.existsSync(`${DIR}${k}_${m}.json`)); out += `// ${k}\n${row(H.place.p, H.place.q, [0, 0], H.curls, H.thumb).join()},\n${own.length},\n`;
+	for (const m of own) { const R = JSON.parse(fs.readFileSync(`${DIR}${k}_${m}.json`)); out += `// ${k} ${m}\n${MOVE[m]},${R.length},\n` + R.map(r => row(r.at, r.q, r.j, r.curls, r.thumb, r.free).join() + ',\n').join(''); n += R.length; } }
+fs.writeFileSync(process.argv[2]  || __dirname + '/../../../../Source/Shooter/Knife/KnifeTracks.inl', out); console.log(n, 'rows', (out.length / 1024).toFixed(0), 'KB');

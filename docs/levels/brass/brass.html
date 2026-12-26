@@ -1,0 +1,65 @@
+<!doctype html><meta charset="utf-8"><title>Brass</title><body style="background:#15130f;margin:0;color:#aaa;font:12px sans-serif">
+<!-- The pictures of the currency, path traced: the base of a cartridge as the coin, stacks of cases for larger amounts. render.py serves this page and saves what it draws -->
+<div id="out"></div><script>
+const FS=`#version 300 es
+precision highp float; precision highp int; out vec4 o; uniform sampler2D Sum,Stamp; uniform int Frame,Count; uniform vec2 Res; uniform vec3 Eye,At; uniform float Lens,Long,Round; uniform vec4 Case[16];
+uint seed; float rnd(){ seed=seed*747796405u+2891336453u; uint w=((seed>>((seed>>28u)+4u))^seed)*277803737u; return float((w>>22u)^w)/4294967296.; }
+// Half of a case, cut along its length: x from the middle, y from the base
+const int N=15; const vec2 P[15]=vec2[](vec2(0.,.03),vec2(.205,.03),vec2(.215,.055),vec2(.235,.055),vec2(.245,.0),vec2(.455,.0),vec2(.48,.025),vec2(.48,.115),vec2(.415,.16),vec2(.415,.27),vec2(.478,.37),vec2(.455,3.05),vec2(.325,3.45),vec2(.32,4.),vec2(0.,4.));
+float profile(vec2 p){ float d=dot(p-P[0],p-P[0]),s=1.; for(int i=0,j=N-1;i<N;j=i,i++){ vec2 e=P[j]-P[i],w=p-P[i],b=w-e*clamp(dot(w,e)/dot(e,e),0.,1.); d=min(d,dot(b,b)); bvec3 c=bvec3(p.y>=P[i].y,p.y<P[j].y,e.x*w.y>e.y*w.x); if(all(c)||all(not(c))) s=-s; } return s*sqrt(d); }
+float one(vec3 p){ vec2 q=vec2(length(p.xy),p.z); float far=max(q.x-.48,max(-q.y,q.y-Long)); if(far>.25) return far; return max(profile(q)-.012,q.y-Long); }
+float map(vec3 p,out int who){ float d=1e9; who=0; for(int i=0;i<Count;i++){ float e=one(p-Case[i].xyz); if(e<d){d=e;who=i;} } return d; }
+vec3 grad(vec3 p){ int w; vec2 e=vec2(.0012,-.0012); return normalize(e.xyy*map(p+e.xyy,w)+e.yyx*map(p+e.yyx,w)+e.yxy*map(p+e.yxy,w)+e.xxx*map(p+e.xxx,w)); }
+float box(vec3 r,vec3 dir,vec3 up,vec2 size,float soft){ float f=dot(r,dir); if(f<=0.) return 0.; vec3 x=normalize(cross(up,dir)),y=cross(dir,x); vec2 q=abs(vec2(dot(r,x),dot(r,y))/f)-size; return (1.-smoothstep(-soft,soft,q.x))*(1.-smoothstep(-soft,soft,q.y)); }
+vec3 sky(vec3 r){ float cr=cos(Round),sr=sin(Round); r.xz=mat2(cr,sr,-sr,cr)*r.xz; vec3 c=mix(vec3(.030,.022,.015),vec3(.10,.095,.09),smoothstep(-.5,.9,r.y));
+ c+=vec3(1.,.93,.82)*5.2*box(r,normalize(vec3(-.55,.75,-.55)),vec3(0,1,0),vec2(.55,.34),.10);
+ c+=vec3(1.,.90,.74)*2.3*box(r,normalize(vec3(-.95,.45,.25)),vec3(0,1,0),vec2(.8,.45),.25);
+ c+=vec3(1.,.95,.85)*1.6*box(r,normalize(vec3(.1,1.,.3)),vec3(0,0,1),vec2(.35,1.2),.2);
+ c+=vec3(1.,.86,.66)*1.7*box(r,normalize(vec3(-.15,.10,-1.)),vec3(0,1,0),vec2(.9,.10),.10);
+ c+=vec3(.62,.78,1.)*3.0*box(r,normalize(vec3(.95,.25,-.20)),vec3(0,1,0),vec2(.12,.9),.06);
+ c+=vec3(1.,.62,.30)*0.9*box(r,normalize(vec3(.2,-.8,-.5)),vec3(0,0,1),vec2(.8,.3),.3); return c; }
+void main(){ ivec2 px=ivec2(gl_FragCoord.xy); seed=uint(px.x)*1973u+uint(px.y)*9277u+uint(Frame)*26699u+1u; rnd(); rnd();
+ vec2 uv=(gl_FragCoord.xy+vec2(rnd()+rnd()-1.,rnd()+rnd()-1.)*.9-Res*.5)/Res.y; vec3 f=normalize(At-Eye),x=normalize(cross(vec3(0,1,0),f)),y=cross(f,x); vec3 p=Eye,d=normalize(f*Lens+x*uv.x+y*uv.y);
+ vec3 light=vec3(1),sum=vec3(0); float a=0.;
+ for(int b=0;b<5;b++){ float t=0.; bool hit=false; int who; for(int i=0;i<160;i++){ float e=map(p+d*t,who); if(e<.0006){hit=true;break;} t+=e*.9; if(t>60.) break; }
+  if(!hit){ if(b>0) sum+=light*sky(d); break; } if(b==0) a=1.;
+  p+=d*t; vec3 q=p-Case[who].xyz,n=grad(p); float r=length(q.xy),turn=Case[who].w; float rough=.17; vec3 tone=vec3(.95,.72,.34);
+  if(q.z<.06&&r<.47){ // the base: turned on a lathe, stamped, the cap in its middle
+   float c=cos(turn),s=sin(turn); vec2 m=mat2(c,s,-s,c)*q.xy; vec2 g=vec2(0); vec2 uv2=m/.96+.5; float h=.0022;
+   g=vec2(texture(Stamp,uv2+vec2(h,0)).r-texture(Stamp,uv2-vec2(h,0)).r,texture(Stamp,uv2+vec2(0,h)).r-texture(Stamp,uv2-vec2(0,h)).r); g=transpose(mat2(c,s,-s,c))*g; float deep=texture(Stamp,uv2).r;
+   vec2 way=q.xy/max(r,1e-3); if(r>.24) n=normalize(n+vec3(way*(sin(r*900.)*.5+sin(r*2311.+1.))*.022,0.)); if(r<.2){ n=normalize(n+vec3(q.xy*.55,0.)); tone=vec3(.95,.76,.47); rough=.12; }
+   n=normalize(n+vec3(g*.85,0.)); tone*=1.-.55*deep; rough+=.12*deep; }
+  else { tone=mix(tone,vec3(.86,.56,.30),.45*smoothstep(2.7,3.6,q.z)); rough+=.05*smoothstep(2.9,3.5,q.z); }   // fired cases darken towards the neck
+  // rough mirror
+  float u1=rnd(),u2=rnd()*6.2831853,al=rough*rough,ct=sqrt((1.-u1)/(1.+(al*al-1.)*u1)),st=sqrt(1.-ct*ct); vec3 up=abs(n.y)<.9?vec3(0,1,0):vec3(1,0,0),tx=normalize(cross(up,n)),ty=cross(n,tx); vec3 half_=tx*st*cos(u2)+ty*st*sin(u2)+n*ct;
+  if(dot(half_,d)>0.) half_=n; vec3 r2=reflect(d,half_); if(dot(r2,n)<=0.) r2=reflect(d,n); light*=mix(tone,vec3(1),pow(1.-clamp(dot(-d,half_),0.,1.),5.)); p+=n*.004; d=r2; }
+ vec4 was=texelFetch(Sum,px,0); vec3 c=min(sum,vec3(9.)); o=(Frame==0?vec4(0):was)+vec4(c*a,a); }`;
+const SHOW=`#version 300 es
+precision highp float; out vec4 o; uniform sampler2D Sum; uniform float N;
+void main(){ vec4 s=texelFetch(Sum,ivec2(gl_FragCoord.xy),0)/N; vec3 c=s.a>0.?s.rgb/s.a:vec3(0); c*=1.12; c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14); c=pow(clamp(c,0.,1.),vec3(1./2.2)); o=vec4(c,s.a); }`;
+const VS=`#version 300 es
+void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2.-1.,0,1); }`;
+function stamp(){ const c=document.createElement('canvas'); c.width=c.height=1024; const g=c.getContext('2d'); g.fillStyle='#000'; g.fillRect(0,0,1024,1024); g.translate(512,512); g.fillStyle='#fff'; g.filter='blur(2.2px)'; g.font='bold 118px "Arial Narrow",Arial'; g.textAlign='center'; g.textBaseline='middle';
+ const put=(word,from,to,up)=>{ [...word].forEach((l,i)=>{ const a=from+(to-from)*(word.length>1?i/(word.length-1):.5); g.save(); g.rotate(a); g.translate(0,up?-372:372); g.fillText(l,0,0); g.restore(); }); };
+ put('URBAN',-.72,.72,true); put('ASSAULT',.92,-.92,false); for(const a of[-1.571,1.571]){ g.save(); g.rotate(a); g.translate(0,-372); g.beginPath(); for(let k=0;k<10;k++){ const r=k%2?17:40,b=k*Math.PI/5; g.lineTo(Math.sin(b)*r,-Math.cos(b)*r); } g.fill(); g.restore(); } return c; }
+// Rows of cases on top of each other, bases to the front
+function rows(list){ const out=[]; let y=0,k=0; for(const n of list){ for(let i=0;i<n;i++) out.push([(i-(n-1)/2)*.985,y,((k*37)%11)/11*.10-.05,((k++*2.39)%6.28)*.16-.5]); y+=.853; } return out; }
+const SCENES={ T_Brass:{size:[512,512],cases:[[0,0,0,0]],eye:[-1.5,.85,-7.4],at:[-.035,.02,.12],lens:6.75,long:.62},
+ T_Brass_1:{size:[1024,512],cases:rows([2,1]),eye:[-4.2,3.3,-8.2],at:[-.15,.42,1.0],lens:3.5}, T_Brass_2:{size:[1024,512],cases:rows([3,2,1]),eye:[-4.6,3.9,-9.2],at:[-.15,.80,1.0],lens:3.0},
+ T_Brass_3:{size:[1024,512],cases:rows([4,3,2,1]),eye:[-5.2,4.6,-10.6],at:[-.15,1.18,1.0],lens:2.8}, T_Brass_4:{size:[1024,512],cases:rows([5,4,3,2,1]),eye:[-5.8,5.3,-12.2],at:[-.15,1.56,1.0],lens:2.7} };
+async function draw(name,spp,still){ const s=typeof name=='string'?SCENES[name]:name,cv=document.createElement('canvas'); [cv.width,cv.height]=s.size; document.getElementById('out').append(cv); const g=cv.getContext('webgl2',{premultipliedAlpha:false,preserveDrawingBuffer:true,alpha:true}); if(!g.getExtension('EXT_color_buffer_float')) throw 'no float';
+ const prog=f=>{ const p=g.createProgram(); for(const [t,c] of[[g.VERTEX_SHADER,VS],[g.FRAGMENT_SHADER,f]]){ const h=g.createShader(t); g.shaderSource(h,c); g.compileShader(h); if(!g.getShaderParameter(h,g.COMPILE_STATUS)) throw g.getShaderInfoLog(h); g.attachShader(p,h); } g.linkProgram(p); if(!g.getProgramParameter(p,g.LINK_STATUS)) throw g.getProgramInfoLog(p); return p; };
+ const A=prog(FS),B=prog(SHOW); g.bindVertexArray(g.createVertexArray()); const tex=[0,1].map(()=>{ const t=g.createTexture(); g.bindTexture(g.TEXTURE_2D,t); g.texStorage2D(g.TEXTURE_2D,1,g.RGBA32F,...s.size); for(const k of[g.TEXTURE_MIN_FILTER,g.TEXTURE_MAG_FILTER]) g.texParameteri(g.TEXTURE_2D,k,g.NEAREST); const f=g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER,f); g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,t,0); return {t,f}; });
+ const st=g.createTexture(); g.bindTexture(g.TEXTURE_2D,st); g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL,true); g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,stamp()); g.generateMipmap(g.TEXTURE_2D); g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL,false);
+ const u=(p,n)=>g.getUniformLocation(p,n); g.viewport(0,0,...s.size);
+ for(let i=0;i<spp;i++){ g.useProgram(A); g.bindFramebuffer(g.FRAMEBUFFER,tex[(i+1)%2].f); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D,tex[i%2].t); g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D,st); g.uniform1i(u(A,'Sum'),0); g.uniform1i(u(A,'Stamp'),1); g.uniform1i(u(A,'Frame'),i); g.uniform1i(u(A,'Count'),s.cases.length); g.uniform2f(u(A,'Res'),...s.size); g.uniform3f(u(A,'Eye'),...s.eye); g.uniform3f(u(A,'At'),...s.at); g.uniform1f(u(A,'Lens'),s.lens); g.uniform1f(u(A,'Long'),s.long||4.1); g.uniform1f(u(A,'Round'),s.round||0); g.uniform4fv(u(A,'Case'),new Float32Array(s.cases.flat())); g.drawArrays(g.TRIANGLES,0,3); if(i%8==7){ g.finish(); await new Promise(r=>{ const m=new MessageChannel(); m.port1.onmessage=r; m.port2.postMessage(0); }); } }
+ g.useProgram(B); g.bindFramebuffer(g.FRAMEBUFFER,null); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D,tex[spp%2].t); g.uniform1i(u(B,'Sum'),0); g.uniform1f(u(B,'N'),spp); g.drawArrays(g.TRIANGLES,0,3); const e=g.getError(); if(e) throw 'gl '+e;
+ if(still) return cv;
+ const blob=await new Promise(r=>cv.toBlob(r,'image/png')); await fetch('/save/'+name,{method:'POST',body:blob}); return name+' '+blob.size; }
+const save=async(cv,name)=>{ const blob=await new Promise(r=>cv.toBlob(r,'image/png')); await fetch('/save/'+name,{method:'POST',body:blob}); return name+' '+blob.size; };
+// The coin turning from one side to the other, 8 x 8 pictures; and the stamp of the base for the material of the real ones
+window.turn=async(spp,from=0,to=64)=>{ const all=window.sheet||=Object.assign(document.createElement('canvas'),{width:2048,height:2048}),g=all.getContext('2d');
+ for(let i=from;i<to;i++){ const a=(i/63*2-1)*.68-.05,cv=await draw({size:[256,256],cases:[[0,0,0,0]],eye:[Math.sin(a)*7.4,.95,-Math.cos(a)*7.4+.26],at:[0,0,.26],lens:6.35,long:.52,round:a},spp,true); g.drawImage(cv,i%8*256,(i>>3)*256); cv.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); cv.remove(); }
+ return to<64?to:[await save(all,'T_Brass_Turn'),await save(stamp(),'T_Brass_Stamp')]; };
+window.all=async(spp,names)=>{ const o=[]; for(const n of names||Object.keys(SCENES)) try{ o.push(await draw(n,spp)); }catch(e){ o.push(n+': '+e); } return o; };
+</script>

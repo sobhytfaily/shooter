@@ -1,0 +1,42 @@
+== blade
+float br = g.noise(float3(p.x * 2, p.y * 38, p.z * 1.2)); float v = g.room(reflect(-look, normalize(n + float3(0, (br - .5) * .22, 0)))); C = lerp(#3b4046, #e6e9ee, v) * (.82 + .30 * br); R = .30 + .10 * br; M = 1; Hgt = .0006 * br;
+== bevel
+float br = g.noise(float3(p.x, p.y * 60, p.z * 1.5)); float v = g.room(reflect(-look, normalize(n + float3(0, (br - .5) * .12, 0)))); C = lerp(#555b63, #fbfcff, v) * (.90 + .16 * br); R = .20 + .08 * br; M = 1;
+== edge
+C = #f2f5f8; R = .14; M = 1;
+== steel
+float br = g.noise(p * 26); float v = g.room(reflect(-look, n)); C = lerp(#33373d, #d5d9df, v) * (.92 + .16 * br); C *= lerp(.35, 1, saturate(Cut.x * 2)); C += .10 * smoothstep(.58, 1, Cut.x); R = .30 + .08 * br; M = 1;
+== polish
+float v = g.room(reflect(-look, n)); C = lerp(#24282e, #ffffff, v); C *= lerp(.35, 1, saturate(Cut.x * 2)); R = .12; M = 1;
+== mirror
+float v = g.room(reflect(-look, n)); C = lerp(#2c3036, #f4f6fa, v); R = .13 + .03 * g.noise(p * 26); M = 1;
+== hamon
+float wave = .72 + .045 * sin(p.y * 3.1 + 1.6 * sin(p.y * 1.3)) + .03 * g.noise(float3(p.y * 5, 1, 1)); float hot = smoothstep(wave - .02, wave + .05, Wear.b); float v = g.room(reflect(-look, n)); C = lerp(lerp(#2c3036, #f4f6fa, v), #dfe4ea, hot * .72); R = lerp(.13, .36, hot); M = 1;
+== black
+float br = g.noise(float3(p.x * 2, p.y * 38, p.z * 1.2)); float v = g.room(reflect(-look, n)); C = lerp(#08090b, #5a5e66, v) * (.8 + .4 * br); C += .10 * smoothstep(.6, 1, Wear.r); R = .34; M = .9;
+== blackbevel
+float br = g.noise(float3(p.x, p.y * 60, p.z * 1.5)); float v = g.room(reflect(-look, normalize(n + float3(0, (br - .5) * .12, 0)))); C = lerp(#454a52, #eef1f6, v) * (.90 + .16 * br); R = .22; M = 1;
+== dark
+float br = g.noise(p * 26); C = #2a2c30 * (.8 + .4 * br); C = lerp(C, #8d929a, smoothstep(.55, 1, Wear.r) * .6); R = .42 + .10 * br; M = .8;
+== screw
+float v = g.room(reflect(-look, n)); C = lerp(#15171a, #a9afb8, v); R = .28; M = 1;
+== brass
+float v = g.room(reflect(-look, n)); float old = g.fbm(p * 2.5); C = lerp(#3a2408, #ffdf96, v) * (.75 + .5 * old); R = .24 + .14 * old; M = 1;
+== iron
+float old = g.fbm(p * 7); C = #4a4742 * (.55 + .9 * old); R = .50 + .15 * old; M = .7; Hgt = .006 * g.fbm(p * 6);
+== poly
+float gr = g.noise(p * 62), big = g.fbm(p * 5); C = lerp(#1c1d1f, #3a3b3e, Cut.y) * (.75 + .5 * big) * lerp(.35, 1, saturate(Cut.x * 2)); C += .030 * smoothstep(.58, 1, Cut.x); R = lerp(.47, .64, Cut.y) + .10 * gr; M = 0; Hgt = .0010 * gr;
+== olive
+float gr = g.noise(p * 50); C = #494c36 * (.75 + .5 * g.fbm(p * 3)) * lerp(.3, 1, Wear.g); R = .58 + .10 * gr; M = 0; Hgt = .0010 * gr;
+== wood
+float r_ = length(float2(p.x * 1.6 + .5 * g.fbm(p * float3(1, .25, 1)), p.z + .8 + .6 * g.noise(float3(1, p.y * .22, 3)))); float ring_ = .5 + .5 * sin(r_ * 17 + 3 * g.fbm(p * float3(2, .35, 2))); float pore = smoothstep(.55, .9, g.noise(p * float3(26, 3, 26))); C = lerp(#4f2a18, #93562f, ring_ * .8 + .2 * g.fbm(p * 3)) * (1 - .5 * pore) * lerp(.3, 1, saturate(Cut.x * 2)); R = .26 + .16 * pore; M = 0; Hgt = -.003 * pore;
+== rosewood
+float r_ = length(float2(p.x * 1.1 + .35 * g.fbm(p * float3(1, .3, 1)), p.z * .8 + 1.6 + .5 * g.noise(float3(1, p.y * .25, 3)))); float ring_ = .5 + .5 * sin(r_ * 24 + 2.5 * g.fbm(p * float3(2, .35, 2))); float pore = smoothstep(.55, .9, g.noise(p * float3(30, 3, 30))); C = lerp(#3a110b, #842a1a, ring_ * .75 + .25 * g.fbm(p * 3)) * (1 - .5 * pore) * lerp(.3, 1, saturate(Cut.x * 2)); R = .18 + .10 * pore; M = 0; Hgt = -.0015 * pore;
+== skin
+C = #ece8de * (.45 + .55 * Wear.g); R = .42; M = 0;
+== silk
+float th = .5 + .5 * sin((p.y + p.z * .6) * 90); C = #1b1d24 * (.7 + .6 * th) * lerp(.25, 1, Wear.g); R = .66; M = 0; Hgt = .003 * th;
+== coat
+float gr = g.noise(p * 70); float v = g.room(reflect(-look, n)); C = lerp(#16181b, #5b6069, v) * (.80 + .4 * g.fbm(p * 6)); C += .10 * smoothstep(.56, .95, Cut.x); C = lerp(C, #e2e5ea, Cut.y); R = lerp(.38 + .08 * gr, .20, Cut.y); M = lerp(.85, 1, Cut.y);
+== leather
+float w_ = p.y / .235 + .18 * g.noise(p * float3(1.6, .7, 1.6)), fr_ = frac(w_), tone_ = g.h1(float3(floor(w_), 3, 7)); float fib = g.noise(p * float3(9, 46, 9)), pores = smoothstep(.70, .88, g.noise(p * 34)) * .5, seam = smoothstep(.10, 0, min(fr_, 1 - fr_)); C = lerp(#5c2c17, #a8642f, saturate(tone_ * .75 + g.fbm(p * float3(1.7, .9, 1.7)) * .55 - .12)) * (.80 + .36 * fib) * (1 - .42 * seam) * (1 - .4 * pores) * lerp(.10, 1, Wear.g); R = .40 + .16 * fib + .12 * seam; M = 0; Hgt = .0035 * fib - .006 * seam - .004 * pores;

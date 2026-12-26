@@ -1,0 +1,60 @@
+Knives are here: eight of them, always at your side, with skins you can pull from crates. Search and Destroy gets money and a shop, your soldier gets new hands, and you can talk and write to other players.
+[h2]Knives[/h2]
+[list]
+[*][b]Always With You:[/b] Everybody carries a knife. Press 3 to draw it. You run a little faster with it.
+[*][b]From Behind:[/b] One hit kills from behind: the knife flips in your hand and comes down hard. From the front it takes three.
+[*][b]Eight Knives:[/b] Field knife, karambit, butterfly, tanto, kukri, dagger, bayonet and stiletto, each with its own draw, attacks and inspect.
+[*][b]Knife Skins:[/b] Knives and their skins come out of crates. They are very rare, and the odds are shown on the page.
+[*][b]Mythic Opening:[/b] The rarest drops have an opening of their own.
+[/list]
+[h2]Search and Destroy[/h2]
+[list]
+[*][b]Money and Shop:[/b] You start with a pistol and buy guns, grenades and a defuse kit before each round. Bots buy too.
+[*][b]Changed Your Mind:[/b] Return what you bought until the shop closes, for the full price.
+[*][b]Throwables:[/b] Up to two grenades, and two more places for smokes and flashbangs.
+[*][b]Bomb Timer:[/b] The bomb goes off after 35 seconds. Defusing takes 5 seconds, or 3.5 with a kit.
+[*][b]MVP:[/b] The best player of the match is shown before the leaderboard.
+[*][b]L96A1:[/b] The sniper rifle kills with any hit in this mode.
+[/list]
+[h2]Hands and Guns[/h2]
+[list]
+[*][b]New Hands:[/b] New first person hands with separate fingers that wrap around grips, handles and magazines.
+[*][b]Inspect:[/b] Look at your gun with new inspect moves.
+[*][b]Walls:[/b] Guns lift out of the way at walls instead of going through them.
+[*][b]Pistol Sights:[/b] The M1911 has a higher front sight with a glowing dot.
+[*][b]AK-47:[/b] Fires a little slower.
+[*][b]Size:[/b] The AK-47 and the M4 are a little smaller in your hands.
+[/list]
+[h2]Talk to Others[/h2]
+[list]
+[*][b]Voice Chat:[/b] Hold Z or up on the directional pad to talk. In team modes only your team hears you.
+[*][b]Chat:[/b] Press Enter to write, Tab to switch between everybody and your team.
+[*][b]Mute:[/b] Mute a player on the leaderboard.
+[/list]
+[h2]Crates[/h2]
+[list]
+[*][b]Prices:[/b] Match Grade costs 250 brass, Custom Shop 400.
+[*][b]Brass Back:[/b] If you already own everything of the rarity you hit, you get 60 percent of the price back in brass.
+[/list]
+[h2]Gameplay[/h2]
+[list]
+[*][b]Smoke:[/b] Bots no longer shoot through smoke.
+[*][b]Ammo:[/b] Ammo counts the moment you touch the case.
+[*][b]Drop Your Gun:[/b] You can drop the gun in your hands.
+[/list]
+[h2]Performance[/h2]
+[list]
+[*][b]Camos:[/b] Scrolling through camos is smooth. They are prepared before you look at them.
+[*][b]Crates:[/b] Opening a crate no longer freezes when the drop appears.
+[*][b]Matches:[/b] A short freeze 14 and 30 seconds after a map opened is gone.
+[/list]
+[h2]Bug Fixes[/h2]
+[list]
+[*][b]Black Ice:[/b] You can no longer look through rocks when you crouch against them, or climb walls and roofs.
+[*][b]Oil Town:[/b] Several ways up onto roofs and ledges are closed.
+[*][b]L96A1:[/b] An empty reload puts in a fresh magazine.
+[*][b]Shotgun:[/b] Shells go in through the loading port.
+[*][b]Pistols:[/b] The slide closes after an empty reload.
+[*][b]Bullet Dust:[/b] Dust from bullets no longer leaves pale copies of your gun on the screen.
+[*][b]Menu:[/b] The main menu no longer ignores clicks.
+[/list]

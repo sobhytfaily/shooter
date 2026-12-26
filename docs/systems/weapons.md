@@ -26,6 +26,10 @@ Which C++ class each weapon BP derives from is set in the editor — confirm in 
 
 Components: `WeaponMesh` (root, skeletal), `AreaSphere` (pickup overlap, enabled in `BeginPlay`), `PickupWidget`.
 
+Iron sights: the tops of the rear sight and of the front post stand level at the exact middle of the picture. `FirstPersonSight` is that point in drawn cm (mesh value x 0.95 x the blueprint's scale). The M1911 has its own mesh with a higher front post and a glowing dot (`docs/weapons/make_m1911.py`), the G17 and the M4 shotgun come from `make_glock.py` and `make_m4.py`.
+
+What can be put on a gun (sights, silencers, grips, lasers, lights) is in [attachments.md](attachments.md): `AWeapon::Attach` / `Detach` in `Weapon/WeaponAttachments.cpp`, the table of what fits where in `docs/weapons/attachments.js`.
+
 **State machine** — `SetWeaponState` (:321) → `OnWeaponStateSet` (:337), replicated via `OnRep_WeaponState`:
 
 | State | Handler | Effect |
@@ -39,8 +43,10 @@ SMG is special-cased (strap physics: `QueryAndPhysics` + gravity, ignores all ch
 **Ammo (client prediction with sequence numbers):**
 - `Ammo` replicates `COND_OwnerOnly`; `MagCapacity` is BP-set.
 - `SpendRound` (:108): decrement locally; server sends `ClientUpdateAmmo(Ammo)`; client increments `Sequence`.
-- `ClientUpdateAmmo` (:137): `Ammo = ServerAmmo - (--Sequence)` → reconciles unacknowledged shots.
-- `AddAmmo` (:145) server-side + `ClientAddAmmo` (:188) (which also triggers `JumpToShotgunEnd` when full).
+- `ClientUpdateAmmo`, `ClientAddAmmo` and `OnRep_Ammo` all go through `SetAmmoFromServer(count)`: the server's count less the shots it has not answered
+  yet (`Sequence`; forgotten 1.5 s after the last shot, so a lost answer cannot keep a round missing).
+- `AddAmmo` server-side sends the whole count with `ClientAddAmmo` (which also triggers `JumpToShotgunEnd` for a full shotgun). The owner has put
+  its magazine in already: `PredictAmmo` at the end of the reload.
 - HUD push: `SetHudAmmo` → `AShooterPlayerController::SetHudWeaponAmmo`, **only when the weapon is `EWS_Equipped`**;
   `OnRep_Ammo` and `OnEquippedSecondary` go through it, so the back-pack weapon never overwrites the HUD (T-0014).
 
@@ -69,6 +75,10 @@ turn SSR off and back on, but never on for a weapon configured without it.
 (`bDestroyWeapon`) and flags are skipped. The copy uses class defaults, so per-instance level overrides (e.g. ammo) are
 not carried over. An in-place level reset without travel would not cancel a pending respawn.
 
+**Size:** `WorldSize` (set in `BeginPlay` on the server, replicated once) is the size of a gun that nobody carries: what the map says, or the blueprint.
+`TakeWorldSize` puts it back whenever a gun is let go; hands and backs use `CarriedSize`. The respawn spawns with `OverrideRootScale`: without it
+the engine multiplies the scale by the blueprint's own once more each time, and the AR, AK, LMG and Glock shrank with every pickup.
+
 Key tunables (EditAnywhere): `FireDelay`, `bAutomatic`, `Damage`, `HeadShotDamage`, `ZoomedFov`, `ZoomInterpSpeed`,
 `MagCapacity`, `WeaponType`, `FireType`, `Team` (flags), crosshair textures, `EquipeSound`, `DestroyWeaponTime`,
 `bRespawnAfterPickup`, `RespawnDelay`.
@@ -89,17 +99,21 @@ one-shell-at-a-time (see combat.md).
 ## AProjectileWeapon::Fire (ProjectileWeapon.cpp:9)
 Spawns from `MuzzleFlash` toward the target. Spawn matrix:
 
-| SSR? | Machine | Spawns |
-|---|---|---|
-| no | server | `ProjectileClass` (replicated, deals damage) |
-| no | client | nothing (sees server's replicated projectile) |
-| yes | server, local host | `ProjectileClass`, no SSR |
-| yes | server, remote shooter | `ServerSideRewindProjectileClass` (`bUseServerSideRewind=true`, no damage) |
-| yes | client, local shooter | `ServerSideRewindProjectileClass` cosmetic + `TraceStart`/`InitialVelocity` for rewind |
-| yes | simulated proxy | nothing |
+| SSR? | Machine | Bullets (AR, AK, LMG) | Rockets, launched grenades |
+|---|---|---|---|
+| no | server | `ProjectileClass`, deals damage | the same, replicated |
+| no | client | a copy only to be seen (`bOnlyShow`) | nothing, the server's appears |
+| yes | server, local host | `ProjectileClass`, deals damage | - |
+| yes | server, remote shooter | `ServerSideRewindProjectileClass`, no damage, grants one claim | - |
+| yes | client, local shooter | `ServerSideRewindProjectileClass`, claims its hit | - |
+| yes | somebody else's shot | a copy only to be seen (`bOnlyShow`) | - |
 
-The server's SSR bullet for a remote shooter is hidden from that shooter by `AProjectile::IsNetRelevantFor`
-(they already have their cosmetic copy — BUG-036). "Failed to spawn projectile" is logged only on authority.
+**Bullets** fly at `AProjectileBullet::InitialSpeed`, 90000 cm/s for everybody: the shooter's own, the server's, the copies and the rewind check. `BeginPlay`
+writes it into the movement component, so the blueprint's number there does not count (`docs/weapons/set_bullets.py` keeps both alike). A bullet is gone within a
+frame or two, so none is replicated. "Failed to spawn projectile" is logged only on authority.
+The light that is seen is not on the bullet, which nobody could see: `AProjectileWeapon::Fire` draws it with `AShotMarks::Streak` on every machine, out of
+the barrel that is drawn, up to what the bullet is about to hit. Speed, length, width and strength are properties of `AShotMarks`; the material comes from
+`docs/weapons/make_streak.py`.
 
 ## Projectiles (Projectile.cpp)
 - `AProjectile`: `CollisionBox` root (blocks Visibility/WorldStatic/Pawn/SkeletalMesh), optional `Tracer`,
@@ -111,13 +125,25 @@ The server's SSR bullet for a remote shooter is hidden from that shooter by `APr
   (non-SSR, server) even when the weapon→character owner chain is gone.
 - `Destroyed` (:142): impact particles + sound (skipped on dedicated server).
 - `AProjectileBullet::OnHit` (ProjectileBullet.cpp:40): the damage path uses the generic `AController` (bots deal damage, T-0018); the SSR claim needs an `AShooterPlayerController`. Server damage (fall-off via `SourceWeapon`, set with `TraceStart`/`InitialVelocity` in every `AProjectileWeapon::Fire` spawn branch) when not SSR; locally-controlled SSR shooter sends
-  `ProjectileServerScoreRequest`. Movement not replicated (client-predicted).
+  `ProjectileServerScoreRequest`. Never replicated.
+- Blood and its sound: `AShotMarks::Blood`; nothing on a soldier under spawn protection.
 - `AProjectileRocket`: `URocketMovementComponent` keeps flying through blocking hits (`AdvanceNextSubstep`);
   `OnHit` (server and clients, guarded by `bExploded`) explodes (server-only damage), plays FX/sound, hides mesh, stops loop sound, server destroys after `DestroyTime`; `Destroyed` only calls `AActor::Destroyed` (no duplicate FX).
 - `AProjectileGranade`: bouncy, replicated movement; explodes in `Destroyed` after `DestroyTime`; bounce sound with
   velocity/cooldown gate.
-- `AProjectileSmokeGranade`: no damage; `Destroyed` spawns Cascade and/or Niagara smoke scaled by `SmokeRadius`;
-  skips `AProjectile::Destroyed` on purpose.
+- `AProjectileSmokeGranade`: no damage; `Destroyed` lays an `ASmokeCloud` on the floor below (server) and plays the pop;
+  skips `AProjectile::Destroyed` on purpose. The flash grenade derives from it.
+- `ASmokeCloud` (Weapon/SmokeCloud.*): 1800 cells of 40 cm spread through WorldStatic collision from the replicated `Origin` and `Popped`, so
+  every machine gets the same cloud (compare two with the test command `smoke round x y z`): about 3.9 m to each side and roughly 3.4 m high in the open, steep sides so a standing man is covered at the rim, other
+  bulges at every place. Builds in 1.1 s, stands 12 s, thins in 3.5 s (see-through after about 1.5 s of that, `Left`).
+  - One field (`Field`, metres inside the gas) feeds the picture and `ClearView`/`Hides`, which bots, aim assist, crosshair, marks, pings and the
+    laser dot ask. Thickness by distance from the eye: haze up to 70 cm, a wall from 225 cm (`SmokePerCm`). Change it there, the material gets it.
+  - Look: `docs/weapons/make_smoke.py` makes `M_SmokeWall` (walks along the line of sight through the cells), `T_SmokePuffs` (the lumps) and
+    `M_SmokeCore`. Constants for the look are in its `LOOK`. Without the assets the look before 2026-12-22 (`M_SmokeCloud`) is used.
+  - It is drawn after depth of field and sorted as if it were where its nearest edge is (`SortFrom`): over outlines, light rays, blood, flashes and
+    everything else translucent in or behind it, under what is in front (one's own flash and shells). Beams that reach in from outside end at the
+    core: solid blocks a metre inside, never seen, that write depth. A new effect with a sort priority above 0 shines through.
+  - Third person: the haze also reaches from the camera to one's own body (`Own` in `Show`), or nobody would see himself in there.
 - `ABulletShell`: physics casing, plays `ShellSound` and destroys on first hit.
 
 ## Open issues

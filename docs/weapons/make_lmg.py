@@ -182,19 +182,20 @@ def cue(at, name, volume, jolt):
     for a, v in dict(at=at, sound=S[name], volume=volume, jolt=jolt).items(): k.set_editor_property(a, v)
     return k
 props = dict(
+    left_thumb=V(-.45, .88, -.15),   # round the front grip, not up through the gun
     hud_icon=icon, hud_name='LMG', weapon_type=unreal.WeaponType.EWT_LMG,
     # fighting
-    damage=27., head_shot_damage=44., fire_delay=.092, mag_capacity=100, ammo=100, carry_speed=.86, reload_speed=1.,
-    recoil_up_deg=.62, recoil_side_deg=.42, recoil_return=.6, recoil_climb_shots=12, first_person_recoil=1.15,
-    bloom_per_shot_deg=.26, bloom_max_deg=6., bloom_recovery_deg_per_sec=9., bloom_recovery_delay=.18, aimed_penalty_scale=.3,
+    damage=24., head_shot_damage=44., fire_delay=.092, mag_capacity=100, ammo=100, carry_speed=.86, reload_speed=1.,
+    recoil_up_deg=.62, recoil_side_deg=.42, recoil_return=0., recoil_climb_shots=12, first_person_recoil=1.15,
+    bloom_per_shot_deg=.21, bloom_max_deg=4.8, bloom_recovery_deg_per_sec=9., bloom_recovery_delay=.18, aimed_penalty_scale=.28,
     # sight: twice the zoom of the rifles' red dots (58 degrees)
     zoomed_fov=2 * math.degrees(math.atan(math.tan(math.radians(29)) / 2)), zoom_interp_speed=15., shoulder_zoom_fov=58., first_person_sight=V(0, 0, SIGHT_AT.z + 5.05 * SIZE),
     # looked at from further off with a long lens: the far end of the tube, which frames the picture, is then nearly as wide as the near one
-    first_person_aim_distance=26., first_person_aim_fov=11.2, optic_opening=1.93, optic_back=SIGHT_AT.y + 10.6 * SIZE, optic_label='2x',
+    first_person_aim_distance=26., first_person_aim_fov=13., optic_opening=1.93, optic_back=SIGHT_AT.y + 10.6 * SIZE, optic_label='2x',
     # sound and reload
     shot_sounds=[S['Shot_%d' % i] for i in (1, 2, 3, 4)], shot_pitch=1., shot_volume=1., burst_tail=S['Tail'], fire_animation=fire_clip, reload_motion=reload_clip,
     reload_hand=[rkey(i / 240.) for i in range(241)],
-    reload_cues=[cue(.098, 'CoverOpen', .8, 6.), cue(.262, 'BoxOut', .85, 8.), cue(.47, 'BeltRattle', .55, 0.), cue(.586, 'BoxIn', 1., 15.), cue(.628, 'BoxOut', .6, 9.), cue(.70, 'BeltIn', .7, 3.), cue(.752, 'BeltRattle', .3, 0.), cue(.815, 'CoverShut', 1., 22.), cue(.884, 'Charge', .95, 6.), cue(.940, 'BoxIn', 0., 10.)],
+    reload_cues=[cue(.098, 'CoverOpen', .8, 6.), cue(.262, 'BoxOut', .85, 8.), cue(.47, 'BeltRattle', .55, 0.), cue(.586, 'BoxIn', 1., -9.), cue(.628, 'BoxOut', .6, 9.), cue(.70, 'BeltIn', .7, 3.), cue(.752, 'BeltRattle', .3, 0.), cue(.815, 'CoverShut', 1., 13.), cue(.884, 'Charge', .95, 6.), cue(.940, 'BoxIn', 0., 10.)],
 )
 for k, v in props.items():
     try: c.set_editor_property(k, v)

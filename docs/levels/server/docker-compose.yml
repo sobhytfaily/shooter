@@ -1,0 +1,35 @@
+# The levels server beside a website whose nginx runs in a container: no port is opened, only that nginx can reach it. See docs/levels/README.md
+# levels.env next to this file (chmod 600): PYTHON_IMAGE and WEB_NETWORK are read by compose from .env, the secrets by the container from levels.env.
+name: urban-assault-levels
+services:
+  levels:
+    image: ${PYTHON_IMAGE:-python:3.12-alpine}
+    container_name: urban-assault-levels
+    restart: unless-stopped
+    entrypoint: ["python3", "-u", "-B", "/app/levels.py", "--host", "0.0.0.0", "--data", "/data"]
+    env_file: levels.env
+    user: "10377:10377"
+    volumes:
+      - ./app:/app:ro
+      - ./data:/data
+    # It may never get in the way of what else runs here, and has no rights beyond its own folder
+    mem_limit: 300m
+    memswap_limit: 300m
+    cpus: 0.3
+    pids_limit: 200
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: json-file, options: { max-size: 5m, max-file: "3" } }
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8377/v1/health', timeout=4)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks: [web]
+networks:
+  web:
+    external: true
+    name: ${WEB_NETWORK}

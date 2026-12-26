@@ -20,7 +20,11 @@ fields used by `BP_AnimBp`: `speed`, `IsInAir`, `isAccerlating`, `bWeaponEquippe
 `YawOffset`, `Lean`, `AO_Yaw`, `AO_Pitch`, `TurningInPlace`, `bRotateRootBone`, `bElimed`, `bHoldingTheFlag`,
 `bIsSprinting`, `SprintAnimPlayRate`, plus IK data:
 - `LeftHandTransform` — weapon `LeftHandSocket` converted into `hand_r` bone space (FABRIK target).
-- `RightHandRotation` (local player only) — rotates right hand so the muzzle points at `HitTarget`.
+- `RightHandRotation` — rotates the right hand so the muzzle points at what the character aims at. The own player: `HitTarget`.
+  Everybody else, bots included (Lyra grip only): `GetSeenTarget`, along `AShooterCharacter::GetSeenAimLine` (from the eye, or from the
+  shoulder camera when `bShoulderView`) to the first thing in the way. Other people's lasers (`Weapon/LaserBeam`) follow the same line.
+  Pointed at a first-person viewer the beam is drawn to the eyes and stops short of them: a glint and a short beam, no line over the ground.
+  The own beam is drawn after a smoke cloud (sort priority 1) and cut where the smoke hides it; beams of others stay at 0 or they shine out of it.
 - `bUseFabrick` / `bUseAimOffsets` / `bTransformRightHand` — gated on `CombatState == Unoccupied`
   (local player also respects `bLocallyReloading` and `bFinishedSwaping`).
 `AnimNotify_PlaySound` plays 2D for the local player, 3D for others.
@@ -43,3 +47,5 @@ PERF-007 (empty ticks on `APickUp`, `APickUpSpawnPoint`, `UBuffComponent`), DEBT
 
 ## Poses made in code (`ShooterAnimInstance`)
 After the graph: stride, pistol hold, lean, bomb work (`WorkOnBomb`), ladder (`Climb`), toes. They need no clips, only the ladder's base clip `climbingLadder`.
+- `BringGunIn`: the left hand stays on the gun when the body is turned far from the feet. The feet stay planted up to 90 degrees, and then the left arm is too short for a hold far out (the machine gun's hand sat 8 cm behind its grip). Both hands and the gun come in by exactly what is missing. Off while reloading, sprinting, with pistols and in the own first person.
+- `CloseFingers` also lays the thumb: `LeftThumb` on a weapon, `Hold.OuterThumb` on a grip, a direction in the gun's axes. Zero leaves it as the clips have it; round an upright grip it then came out at the top of the gun.
