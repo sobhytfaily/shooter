@@ -1,7 +1,9 @@
 #include "Bomb.h"
+#include "BombBlast.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "BombSite.h"
 #include "SearchGameMode.h"
-#include "Camera/CameraShakeBase.h"
+
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -10,8 +12,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
-#include "Particles/ParticleSystem.h"
-#include "Particles/ParticleSystemComponent.h"
+
 #include "Perception/AISense_Hearing.h"
 #include "Shooter/GameState/ShooterGameState.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
@@ -44,13 +45,11 @@ ABomb::ABomb()
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Pack(TEXT("/Game/MilitaryPolygon/Models/SM_Prop_C4_01_SM_Prop_C4_01"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Paint(TEXT("/Game/BluePrints/Search/MI_Bomb"));
-	static ConstructorHelpers::FObjectFinder<UParticleSystem> Fire(TEXT("/Game/BluePrints/Search/P_BombBlast"));
-	static ConstructorHelpers::FObjectFinder<USoundBase> Bang(TEXT("/Game/MilitaryWeapSilver/Sound/RocketLauncher/Cues/RocketLauncher_Explosion_Cue"));
+
 	static ConstructorHelpers::FObjectFinder<USoundBase> Beep(TEXT("/Game/Sound/Interface/SW_Bomb_Beep"));
 	if (Pack.Succeeded()) Mesh->SetStaticMesh(Pack.Object);
 	if (Paint.Succeeded()) Mesh->SetMaterial(0, Paint.Object);
-	Blast = Fire.Object;
-	BlastSound = Bang.Object;
+
 	BeepSound = Beep.Object;
 }
 
@@ -64,6 +63,23 @@ void ABomb::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimePro
 	DOREPLIFETIME(ABomb, UseLength);
 	DOREPLIFETIME(ABomb, Site);
 	DOREPLIFETIME(ABomb, Ground);
+}
+
+ABombBlast* ABomb::Fx()
+{
+	if (!IsValid(BlastFx) && GetNetMode() != NM_DedicatedServer && !IsActorBeingDestroyed())
+	{
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		BlastFx = GetWorld()->SpawnActor<ABombBlast>(Params);
+	}
+	return BlastFx;
+}
+
+void ABomb::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (IsValid(BlastFx)) BlastFx->Destroy();
+	Super::EndPlay(Reason);
 }
 
 ABomb* ABomb::Get(const UObject* WorldContext)
@@ -163,20 +179,18 @@ void ABomb::OnRep_State()
 	{
 		Shown = State;
 		BeepWait = 0.f;
-		if (State == EBombState::Exploded && GetNetMode() != NM_DedicatedServer)
+		ABombBlast* Seen = Fx();
+		if (State == EBombState::Exploded)
 		{
-			for (const FVector& Off : { FVector(0, 0, 60), FVector(260, 120, 90), FVector(-220, 200, 70), FVector(-60, -280, 110) })
-			{
-				if (Blast) if (UParticleSystemComponent* Fx = UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Blast, Ground + Off, FRotator::ZeroRotator, FVector(Off.Z == 60 ? 4.5f : 2.8f))) Fx->bAutoDestroy = true;
-			}
-			// Near and heavy, and heard over the whole town
-			if (BlastSound)
-			{
-				UGameplayStatics::PlaySoundAtLocation(this, BlastSound, Ground, 1.f, 0.62f);
-				UGameplayStatics::PlaySound2D(this, BlastSound, 0.5f, 0.5f);
-			}
-			if (AShooterPlayerController* PC = Cast<AShooterPlayerController>(GetWorld()->GetFirstPlayerController())) PC->FeelBlast(Ground);
+			// Known only since it went off: this player has just joined and finds what is left of it
+			const float Late = HasActorBegunPlay() || HasAuthority() ? 0.f : 3.f;
+			BlastAge = Late;
+			Smashed = Late * WaveSpeed;
+			if (Seen) Seen->Go(Ground, Late);
 		}
+		else if (Seen && State == EBombState::Planted) Seen->Arm(Ground);
+		if (Seen && bHushed && State != EBombState::Exploded) Seen->Hush(false);
+		bHushed = false;
 	}
 }
 
@@ -185,14 +199,40 @@ void ABomb::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 	if (HasAuthority()) UpdateServer();
 
+	if (State == EBombState::Exploded)
+	{
+		BlastAge += DeltaTime;
+		const float Front = BlastAge * WaveSpeed;
+		if (HasAuthority() && Front - DeltaTime * WaveSpeed < KillReach) Strike(FMath::Min(Front, KillReach));
+		// Things break as it comes by, a ring at a time
+		if (Smashed < KillReach && Front - Smashed > 350.f)
+		{
+			ASmashProps::Blast(this, FVector(Ground) + FVector(0.f, 0.f, 60.f), KillReach, Smashed, Front);
+			Smashed = Front;
+		}
+		return;
+	}
+
 	// The lamp blinks and the beeps come quicker as the time runs out
 	const AShooterGameState* GS = GetWorld()->GetGameState<AShooterGameState>();
 	LampGlow = FMath::Max(0.f, LampGlow - DeltaTime * 7.f);
-	if (State == EBombState::Planted && GS)
+	if (State == EBombState::Planted && GS && GS->Search.Phase == ESearchPhase::Planted)
 	{
 		const float Left = FMath::Max(0.f, GS->Search.PhaseEnd - ServerTime());
+		if (Left < 1.32f && !bHushed)
+		{
+			bHushed = true;
+			if (ABombBlast* Seen = Fx()) Seen->Hush(true);
+		}
 		BeepWait -= DeltaTime;
-		if (BeepWait <= 0.f)
+		if (Left < 1.f)
+		{
+			// It has made up its mind: no more beeps, the light swells and stays
+			const float Rise = FMath::Square(1.f - Left);
+			LampGlow = 1.2f + 14.f * Rise * (0.8f + 0.2f * FMath::Sin(Left * 90.f));
+			Lamp->SetAttenuationRadius(420.f + 900.f * Rise);
+		}
+		else if (BeepWait <= 0.f)
 		{
 			BeepWait = FMath::Clamp(Left / 45.f, 0.09f, 1.f);
 			LampGlow = 1.f;
@@ -235,7 +275,8 @@ void ABomb::UpdateServer()
 	if (Game == nullptr) return;
 	const float Now = GetWorld()->GetTimeSeconds();
 
-	if (State == EBombState::Planted && Now >= Game->GetPhaseEnd()) { Explode(); return; }
+	// Won or lost without it: then it stays as it is
+	if (const AShooterGameState* Rounds = GetWorld()->GetGameState<AShooterGameState>(); State == EBombState::Planted && Rounds && Rounds->Search.Phase == ESearchPhase::Planted && Now >= Game->GetPhaseEnd()) { Explode(); return; }
 	if (State == EBombState::Carried)
 	{
 		if (!IsValid(Carrier) || Carrier->IsElimed() || Carrier->GetController() == nullptr)
@@ -269,6 +310,7 @@ void ABomb::UpdateServer()
 		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
 		{
 			if (*It == Sleeper.Get() || It->IsElimed() || It->GetTeam() != AShooterGameState::Attackers) continue;
+			if (Now < PlayersFirstUntil && !It->IsPlayerControlled()) continue;
 			// Measured flat, with the height checked apart: on stairs the bomb lay a step above the last attacker,
 			// 1 m away, and counted as out of reach; he stood beside it till the time ran out.
 			// Bots stop 1.3 m short of where they go, so the reach is a bit more than that
@@ -316,7 +358,7 @@ void ABomb::UpdateServer()
 		if (Use == EBombUse::None) { It->SetUsingBomb(false); continue; }
 		User = *It;
 		UseStart = Now;
-		UseLength = Use == EBombUse::Plant ? PlantSeconds : DefuseSeconds;
+		UseLength = Use == EBombUse::Plant ? PlantSeconds : Mode() && Mode()->HasKit(User) ? KitDefuseSeconds : DefuseSeconds;
 		// It goes on the ground at once and is armed there
 		if (Use == EBombUse::Plant) { PutDown(User->GetActorLocation() + User->GetActorForwardVector() * 38.f); OnRep_State(); }
 		ForceNetUpdate();
@@ -328,11 +370,34 @@ void ABomb::UpdateServer()
 void ABomb::Explode()
 {
 	SetState(EBombState::Exploded);
-	const FVector Middle = FVector(Ground) + FVector(0.f, 0.f, 60.f);
-	TArray<AShooterCharacter*> Near;
-	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (!It->IsElimed() && It->GetDistanceTo(this) < KillReach) Near.Add(*It);
-	ASmashProps::Blast(this, Middle, KillReach);
-	// The blast takes no sides and nobody gets the kill
-	for (AShooterCharacter* Each : Near) UGameplayStatics::ApplyDamage(Each, 1000.f, nullptr, this, nullptr);
 	if (ASearchGameMode* Game = Mode()) Game->OnBombExploded();
 }
+
+void ABomb::Strike(float Front)
+{
+	TArray<TPair<float, TWeakObjectPtr<AShooterCharacter>>> Reached;
+	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+	{
+		const float Away = FVector::Dist(It->GetActorLocation(), Ground);
+		if (!It->IsElimed() && Away < Front) Reached.Emplace(Away, *It);
+	}
+	Reached.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
+	// The blast takes no sides and nobody gets the kill
+	for (const auto& Each : Reached)
+	{
+		AShooterCharacter* Who = Each.Value.Get();
+		if (Who == nullptr || Who->IsElimed()) continue;
+		TGuardValue<bool> Now(bStriking, true);
+		UGameplayStatics::ApplyDamage(Who, 1000.f, nullptr, this, nullptr);
+		UE_LOG(LogTemp, Log, TEXT("[Search] the blast reached %s after %.2f s at %.0f cm%s"), *Who->GetName(), BlastAge, Each.Key, Who->IsElimed() ? TEXT("") : TEXT(", still standing"));
+	}
+}
+
+#if !UE_BUILD_SHIPPING
+void ABomb::TestPlant(const FVector& Where)
+{
+	PutDown(Where);
+	SetState(EBombState::Planted);
+	if (ASearchGameMode* Game = Mode()) Game->OnBombPlanted(nullptr, nullptr);
+}
+#endif

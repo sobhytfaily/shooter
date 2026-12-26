@@ -6,6 +6,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Net/UnrealNetwork.h"
 #include "Shooter/PickUps/PickUp.h"
 #include "Shooter/PickUps/ThrowablesBox.h"
@@ -85,14 +86,21 @@ void ASmashProps::Build()
 	for (FProp& Prop : Props)
 	{
 		const FBox& B = Prop.World;
-		for (AStaticMeshActor* Each : Light)
+		// What stands on something that rides comes down too: the lamps on the pole on the stand
+		float Top = B.Max.Z;
+		for (int32 Had = -1; Had != Prop.Riders.Num();)
 		{
-			const FBox Other = Each->GetStaticMeshComponent()->Bounds.GetBox();
-			const FVector C = Other.GetCenter();
-			if (C.X < B.Min.X || C.X > B.Max.X || C.Y < B.Min.Y || C.Y > B.Max.Y || Other.Min.Z < B.Min.Z + B.GetSize().Z * 0.2f || Other.Min.Z > B.Max.Z + 6.f) continue;
-			Prop.Riders.Add(Each);
-			++Riding;
-			UE_LOG(LogSmash, Verbose, TEXT("%s rides on %s"), *Each->GetStaticMeshComponent()->GetStaticMesh()->GetName(), *KindOf(Prop).Mesh->GetName());
+			Had = Prop.Riders.Num();
+			for (AStaticMeshActor* Each : Light)
+			{
+				const FBox Other = Each->GetStaticMeshComponent()->Bounds.GetBox();
+				const FVector C = Other.GetCenter();
+				if (C.X < B.Min.X || C.X > B.Max.X || C.Y < B.Min.Y || C.Y > B.Max.Y || Other.Min.Z < B.Min.Z + B.GetSize().Z * 0.2f || Other.Min.Z > Top + 6.f || Prop.Riders.Contains(Each)) continue;
+				Prop.Riders.Add(Each);
+				Top = FMath::Max(Top, (float)Other.Max.Z);
+				++Riding;
+				UE_LOG(LogSmash, Verbose, TEXT("%s rides on %s"), *Each->GetStaticMeshComponent()->GetStaticMesh()->GetName(), *KindOf(Prop).Mesh->GetName());
+			}
 		}
 		for (const FBox& Other : Others)
 		{
@@ -145,7 +153,7 @@ void ASmashProps::Shot(const APawn* Shooter, const FVector& From, const FVector&
 	}
 }
 
-void ASmashProps::Blast(const UObject* Context, const FVector& Origin, float Radius)
+void ASmashProps::Blast(const UObject* Context, const FVector& Origin, float Radius, float Nearest, float Furthest)
 {
 	ASmashProps* Me = Get(Context);
 	if (Me == nullptr || Radius < 1.f) return;
@@ -164,7 +172,7 @@ void ASmashProps::Blast(const UObject* Context, const FVector& Origin, float Rad
 		if (Prop.State == ESmash::Broken || (Prop.State == ESmash::Whole && !Me->HasAuthority())) continue;
 		const FVector Middle = Me->MiddleOf(Prop);
 		const float Away = FVector::Dist(From, Middle) / Radius;
-		if (Away >= 1.f) continue;
+		if (Away >= 1.f || Away * Radius < Nearest || Away * Radius >= Furthest) continue;
 		FCollisionQueryParams Own = Params;
 		if (Prop.Actor.IsValid()) Own.AddIgnoredActor(Prop.Actor.Get());
 		FHitResult Wall;
@@ -286,6 +294,16 @@ UStaticMeshComponent* ASmashProps::MakeBody(UStaticMesh* Mesh, const FTransform&
 	return Body;
 }
 
+// Which set a prop sounds like, when its entry in the list names no sound of its own
+static FName SoundOf(const FSmashKind& Kind, bool bBreaks)
+{
+	const FString Name = GetNameSafe(Kind.Mesh);
+	auto Has = [&Name](std::initializer_list<const TCHAR*> Words) { for (const TCHAR* Word : Words) if (Name.Contains(Word)) return true; return false; };
+	if (bBreaks) return Has({ TEXT("Vase"), TEXT("Clay") }) ? TEXT("Break_Clay") : TEXT("Break_Glass");
+	if (Has({ TEXT("Can_"), TEXT("GasCan"), TEXT("Light"), TEXT("Cup"), TEXT("TeaPot"), TEXT("Folding") })) return TEXT("Knock_Metal");
+	return Has({ TEXT("Chair"), TEXT("Stool") }) ? TEXT("Knock_Wood") : TEXT("Knock_Soft");
+}
+
 void ASmashProps::Loosen(FProp& Prop, const FVector& Dir, const FVector& Off, float Power, int32 Seed, bool bQuiet)
 {
 	AStaticMeshActor* Actor = Prop.Actor.Get();
@@ -297,7 +315,9 @@ void ASmashProps::Loosen(FProp& Prop, const FVector& Dir, const FVector& Off, fl
 	Prop.Body = MakeBody(Kind.Loose, Prop.Place, Actor->GetStaticMeshComponent());
 	Push(Prop, Dir, Off, Power, 0.f);
 	DropRiders(Prop, Dir * 120.f, bQuiet);
-	if (!bQuiet && Kind.KnockSound) UGameplayStatics::PlaySoundAtLocation(this, Kind.KnockSound, MiddleOf(Prop));
+	if (bQuiet) return;
+	if (Kind.KnockSound) UGameplayStatics::PlaySoundAtLocation(this, Kind.KnockSound, MiddleOf(Prop));
+	else if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayWorld(SoundOf(Kind, false), MiddleOf(Prop), 0.8f, ECarry::Close);
 }
 
 void ASmashProps::Push(FProp& Prop, const FVector& Dir, const FVector& Off, float Power, float Wait)
@@ -354,6 +374,7 @@ void ASmashProps::Break(FProp& Prop, const FVector& Dir, const FVector& Off, flo
 	}
 	DropRiders(Prop, Dir * 90.f * Hard, false);
 	if (Kind.BreakSound) UGameplayStatics::PlaySoundAtLocation(this, Kind.BreakSound, Middle);
+	else if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayWorld(SoundOf(Kind, true), Middle, 0.8f, ECarry::Close, Size > 45.f ? 0.92f : 1.06f);
 }
 
 void ASmashProps::DropRiders(FProp& Prop, const FVector& Speed, bool bQuiet)

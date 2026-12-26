@@ -41,13 +41,24 @@ namespace ShooterUpscaling
 
 	// Push the saved values to the renderer (startup + after every change)
 	void ApplySaved();
+
+	/** Frame generation shows its pictures from a thread of its own, and must not do that while the window changes size or mode or loses
+	    the screen: that was the crash in docs/release/frame_generation_crash.md. It rests for at least this long, and until the window is in
+	    front again. True = it was running, so whoever is about to change the window should give it a few frames to stop */
+	bool RestFrameGen(float Seconds);
 }
 
-/** Applies the saved upscaling settings once when the game starts. */
+/** Applies the saved upscaling settings once when the game starts, and lets frame generation rest whenever the window is busy. */
 UCLASS()
 class SHOOTER_API UUpscalingSubsystem : public UGameInstanceSubsystem
 {
 	GENERATED_BODY()
 public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+private:
+	void OnActivation(const bool bActive);
+	void OnResolution(uint32 X, uint32 Y);
+	void OnResized(class FViewport* Viewport, uint32 Unused);
+	void OnPresentError(class IConsoleVariable* Counter);
 };

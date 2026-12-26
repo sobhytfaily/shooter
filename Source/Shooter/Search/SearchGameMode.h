@@ -15,6 +15,7 @@ struct FSearchTactics
 	int32 Round = -1;
 	ESearchStyle Style = ESearchStyle::Together;
 	FVector Stage[2] = { FVector::ZeroVector, FVector::ZeroVector };   // where the attackers gather
+	FVector Via[2] = { FVector::ZeroVector, FVector::ZeroVector };     // a place on the way of each group, zero: straight on
 	FVector Entry[2] = { FVector::ZeroVector, FVector::ZeroVector };   // where they come into each site
 	bool bGo = false;
 	float LiveAt = 0.f;
@@ -42,28 +43,26 @@ class SHOOTER_API ASearchGameMode : public ATeamsGameMode
 	GENERATED_BODY()
 public:
 	ASearchGameMode() { FriendlyDamage = 1.f; }   // look before you shoot
+	virtual EBotMatchMode GetMode() const override;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	int32 RoundsToWin = 4;
+	int32 RoundsToWin = 7;   // best of twelve
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	int32 RoundsPerHalf = 3;
+	int32 RoundsPerHalf = 6;   // at 6 - 6 one more round decides, with full pockets for both
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	float PrepareSeconds = 7.f;
+	float PrepareSeconds = 15.f;   // time to buy
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
 	float RoundSeconds = 120.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	float BombSeconds = 45.f;
+	float BombSeconds = 35.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
 	float RoundOverSeconds = 6.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
 	float PlantSeconds = 4.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	float DefuseSeconds = 6.f;
-	/** Everybody starts a round with the rifle of their side, besides the pistol */
+	float DefuseSeconds = 5.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	TSubclassOf<class AWeapon> AttackerRifle;
-	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	TSubclassOf<AWeapon> DefenderRifle;
+	float KitDefuseSeconds = 3.5f;
 
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
 	virtual void Tick(float DeltaTime) override;
@@ -84,6 +83,11 @@ public:
 	void OnBombTaken(AShooterCharacter* By);
 
 	float GetPhaseEnd() const;
+	/** Money, shop and what is carried over */
+	class USearchMoney* GetMoney() const { return Money; }
+	bool HasKit(const AShooterCharacter* Who) const;
+	/** How long this soldier needs for it */
+	float DefuseSecondsOf(const AShooterCharacter* Who) const { return HasKit(Who) ? KitDefuseSeconds : DefuseSeconds; }
 	FSearchTactics Tactics;
 	/** The site the attacking bots go for this round */
 	ABombSite* GetPlan() const { return Plan; }
@@ -105,13 +109,20 @@ private:
 	void EndRound(ETeam Winner, ERoundEnd How);
 	void FinishMatch();
 	void SwitchSides();
+	virtual bool MayBotsLeave() const override;
+	/** Players who asked for the other team go over between two rounds, when nobody carries anything */
+	void TakeSideChanges();
 	void ClearField();
-	void PassOutBomb();
+	/** The bomb lies in front of the attackers; whoever walks over it has it */
+	void LayOutBomb();
+	FVector FindBombSpot(const FVector& Middle, const FVector& Way, float Front) const;
 	void SetFrozen(bool bFrozen);
 	void CountAlive();
 	void ArmPlayer(AShooterCharacter* Who);
 	void Tell(const FString& Line);
 
+	UPROPERTY()
+	TObjectPtr<USearchMoney> Money;
 	UPROPERTY()
 	TObjectPtr<class ABomb> Bomb;
 	UPROPERTY()

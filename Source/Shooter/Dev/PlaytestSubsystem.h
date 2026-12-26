@@ -38,13 +38,35 @@ private:
 	TMap<FKey, float> Sticks;              // stick KEY value: held until set to 0
 	TWeakObjectPtr<class AShooterCharacter> Dummy;   // dummy x y z [walk]: one bot without a mind
 	float DummyWalk = 0.f;
+	// squad: a team stands in rows and runs straight ahead together, for trailers
+	struct FSquadMan { TWeakObjectPtr<class AShooterCharacter> Who; FVector Slot = FVector::ZeroVector; float Wait = 0.f; };
+	TArray<FSquadMan> Squad;
+	FVector SquadWay = FVector::ForwardVector;
+	float SquadFrom = -1.f;
+	void RunSquad();
+	void SetSquad(const TArray<FString>& A);
+	bool bWatchGuns = false;   // gunwatch: is a rifle ever turned through the body of the one who holds it
+	struct FGunWatch { int32 Frames = 0, Through = 0; float Worst = 0.f, Since = -1.f, Longest = 0.f; };
+	TMap<TWeakObjectPtr<class AShooterCharacter>, FGunWatch> GunsWatched;
+	FString RackOf;                        // rackpick
+	FVector RackAt = FVector::ZeroVector;
+	bool bWaitOther = false;               // waitother: the clock stands until somebody has joined and holds a gun
+	struct FBodyWatch { float Since = -1.f, Fastest = 0.f, Longest = 0.f; FVector From = FVector::ZeroVector; bool bTold = false; };
+	TMap<TWeakObjectPtr<class AShooterCharacter>, FBodyWatch> Watched;
+	bool bWatchBodies = false;
+	int32 BodiesDead = 0, BodiesLying = 0;
 	float AimUntil = -1.f;
 	float FaceUntil = -1.f;
 	float Thumb = 0.f;                     // thumb gain: a late and unsteady player follows the dummy with the right stick
 	TArray<FVector2D> Seen;
 	FName LockBone = TEXT("spine_03");
 	float LockUntil = -1.f;                // lock secs: the aim stays on the dummy's chest
-	float TrackUntil = -1.f;
+	float TrackUntil = -1.f, StepsUntil = -1.f;
+	float WallUntil = -1.f;                // wall secs: how far the eye and the body are from the wall of gowall
+	FVector WallOut = FVector::ZeroVector;
+	float LegsUntil = -1.f;                // legs secs: how every player moves, as this machine sees it
+	bool bSync = false;                    // sync: the script waits until the host puts this player somewhere else (tpother)
+	FVector SyncFrom = FVector::ZeroVector;
 	FString Tag;
 	FVector CamOffset = FVector::ZeroVector;
 	FVector CamLook = FVector::ZeroVector;     // cam x y z [lx ly lz]: what it looks at, also from the player

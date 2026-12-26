@@ -39,9 +39,17 @@ struct FBotTargetMemory
 	UPROPERTY(BlueprintReadOnly, Category = "Bot")
 	bool bCurrentlyVisible = false;
 
+	// Smoke in between: the senses only look again now and then, this is looked at all the time
+	bool bInSmoke = false;
+	bool IsSeen() const { return bCurrentlyVisible && !bInSmoke; }
+
 	UPROPERTY(BlueprintReadOnly, Category = "Bot")
 	EBotSenseSource LastSense = EBotSenseSource::Sight;
 };
+
+/** What a bot looks at */
+enum class EBotLook : uint8 { Ahead, Order, Throw, Enemy, Noise, Hit, Memory };
+namespace BotLooks { bool IsCalm(); }
 
 /**
  * AI controller for bots. Server only. Owns a player state (name, score, team), perceives enemies (sight, hearing,
@@ -54,6 +62,8 @@ class SHOOTER_API AShooterAIController : public AAIController, public IBotAimInt
 {
 	GENERATED_BODY()
 public:
+	/** The next match brings its own bots */
+	virtual bool ShouldParticipateInSeamlessTravel() const override { return false; }
 	AShooterAIController();
 
 	// IBotAimInterface. Placeholder (T-0022 adds aim error): the current focus point, or far along the view direction.
@@ -97,12 +107,15 @@ public:
 	float GetLastDamageTime() const { return LastDamageTime; }
 
 	class UBotBrainComponent* GetBotBrain() const { return BotBrain; }
+	EBotLook GetLookKind() const { return LookKind; }
+	FVector GetLookPoint() const { return CachedFocusPoint; }
 
 	// ---- Look control (extension points for T-0022 / T-0023) ----
 
 	// Brain override: look at this point until ClearLookOverride. Takes priority over perception focus.
+	// Exact: the aim itself, for a throw. Everything else is a look round, which stays level and gives way to the running feet.
 	UFUNCTION(BlueprintCallable, Category = "Bot")
-	void SetLookOverride(const FVector& Point);
+	void SetLookOverride(const FVector& Point, bool bExact = false);
 	UFUNCTION(BlueprintCallable, Category = "Bot")
 	void ClearLookOverride();
 
@@ -153,6 +166,7 @@ private:
 	TMap<TWeakObjectPtr<AActor>, FBotTargetMemory> Memory;
 	FTimerHandle MemoryTimer;
 	void PruneMemory();
+	void LookThroughSmoke();
 	void RememberTarget(AActor* Actor, const FVector& Location, EBotSenseSource Sense, bool bVisible);
 
 	FVector LastNoiseLocation = FVector::ZeroVector;
@@ -164,7 +178,15 @@ private:
 	FVector LookOverridePoint = FVector::ZeroVector;
 
 	// Picks the point to turn toward; false = nothing to look at
-	bool ChooseFocusPoint(FVector& OutPoint) const;
+	bool ChooseFocusPoint(FVector& OutPoint, EBotLook& OutKind) const;
+	/** Without an enemy in view: where a person would look instead of staring at that point */
+	FRotator CalmLook(const FVector& Focus, const FRotator& AtFocus, float DeltaTime);
+	EBotLook LookKind = EBotLook::Ahead;
+	bool bExactLook = false;
+	bool bLooksAhead = false;
+	bool bFocusHidden = false;
+	float NextHiddenCheck = 0.f;
+	FVector HiddenCheckedAt = FVector::ZeroVector;
 	FVector CachedFocusPoint = FVector::ZeroVector;
 	bool bHasFocus = false;
 };

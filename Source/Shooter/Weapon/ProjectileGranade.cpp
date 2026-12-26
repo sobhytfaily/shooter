@@ -4,6 +4,8 @@
 #include "ProjectileGranade.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
+#include "Shooter/Weapon/ShotMarks.h"
 #include "Sound/SoundCue.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/Shooter.h"
@@ -156,6 +158,14 @@ void AProjectileGranade::OnBounce(const FHitResult& ImpactResult, const FVector&
 		VelocityMagnitude >= MinBounceVelocity && 
 		(CurrentTime - LastBounceSoundTime) >= BounceSoundCooldown)
 	{
+		LastBounceSoundTime = CurrentTime;
+		const FString Floor = AShotMarks::SoundOf(ImpactResult.GetComponent());
+		const FName Set = Floor == TEXT("Dirt") || Floor == TEXT("Grass") || Floor == TEXT("Flesh") ? TEXT("Bounce_Soft") : TEXT("Bounce_Hard");
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this); Audio && Audio->HasSet(Set))
+		{
+			Audio->PlayWorld(Set, GetActorLocation() + FVector(0.f, 0.f, 12.f), FMath::GetMappedRangeValueClamped(FVector2f(MinBounceVelocity, 900.f), FVector2f(0.35f, 1.f), VelocityMagnitude), ECarry::Close);
+			return;
+		}
 		UGameplayStatics::SpawnSoundAtLocation(
 			this,
 			BounceSound,
@@ -181,6 +191,6 @@ void AProjectileGranade::Tick(float DeltaTime)
 void AProjectileGranade::Destroyed()
 {
 	ExplodeDamage();
+	if (UShooterAudioSubsystem* Audio = GetWorld() && !GetWorld()->bIsTearingDown && GetNetMode() != NM_DedicatedServer ? UShooterAudioSubsystem::Get(this) : nullptr) bBlastHeard = Audio->PlayBlast(GetActorLocation(), TEXT("Grenade"));
 	Super::Destroyed();
-
 }

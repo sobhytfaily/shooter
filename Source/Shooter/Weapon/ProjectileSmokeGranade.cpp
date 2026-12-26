@@ -2,6 +2,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Shooter/Weapon/SmokeCloud.h"
 #include "Sound/SoundCue.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 
 AProjectileSmokeGranade::AProjectileSmokeGranade()
 {
@@ -17,7 +18,9 @@ void AProjectileSmokeGranade::Destroyed()
 	if (World && !World->bIsTearingDown)
 	{
 		if (HasAuthority()) ASmokeCloud::Deploy(World, GetActorLocation(), GetInstigator());
-		if (SmokeDeploySound) UGameplayStatics::SpawnSoundAtLocation(this, SmokeDeploySound, GetActorLocation());
+		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+		if (Audio && Audio->HasSet(TEXT("Smoke_Pop"))) Audio->PlayWorld(TEXT("Smoke_Pop"), GetActorLocation() + FVector(0.f, 0.f, 20.f), 0.9f, ECarry::Voice);
+		else if (SmokeDeploySound) UGameplayStatics::SpawnSoundAtLocation(this, SmokeDeploySound, GetActorLocation());
 	}
 	AActor::Destroyed();   // no explosion
 }

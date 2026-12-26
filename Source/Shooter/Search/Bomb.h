@@ -32,20 +32,38 @@ public:
 	/** Who is planting or defusing, and how far (0 to 1) */
 	AShooterCharacter* GetUser() const { return User; }
 	float GetUseShare() const;
+	/** How long the one who is at it needs */
+	float GetUseLength() const { return UseLength; }
 	ABombSite* GetSite() const { return Site; }
 	bool IsPlanted() const { return State == EBombState::Planted; }
 	EBombUse WhatCanDo(const AShooterCharacter* Who) const;
 
 	// Server
 	void GiveTo(AShooterCharacter* Who);
+	/** On the floor under From, for whoever takes it */
+	void LayDown(const FVector& From) { PutDown(From); SetState(EBombState::Dropped); }
+	/** Until then bots leave it to the players of their team */
+	float PlayersFirstUntil = 0.f;
 	float PlantSeconds = 4.f;
-	float DefuseSeconds = 6.f;
+	float DefuseSeconds = 5.f;
+	float KitDefuseSeconds = 3.5f;
 	/** Walking over the bomb takes it up; not while a round is being set up */
 	bool bCanPickUp = true;
 
 	static constexpr float DefuseReach = 190.f;
 	static constexpr float PickUpReach = 150.f;
-	static constexpr float KillReach = 1700.f;
+	/** The front of the blast runs outwards and kills whoever it comes to, until KillReach */
+	static constexpr float KillReach = 3000.f;
+	static constexpr float WaveSpeed = 4000.f;
+	/** Seconds since it went off, below zero before */
+	float GetBlastAge() const { return State == EBombState::Exploded ? BlastAge : -1.f; }
+	/** Only while the blast deals its damage */
+	bool IsStriking() const { return bStriking; }
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+#if !UE_BUILD_SHIPPING
+	/** For the tests: planted at this place, by nobody */
+	void TestPlant(const FVector& Where);
+#endif
 
 private:
 	UPROPERTY(ReplicatedUsing = OnRep_State)
@@ -69,6 +87,16 @@ private:
 	void UpdateServer();
 	void PutDown(const FVector& From);
 	void Explode();
+	/** Server: whoever the front has come to by now */
+	void Strike(float Front);
+	/** What one sees of it here. There from the start, so that nothing has to be loaded at the bang */
+	class ABombBlast* Fx();
+	UPROPERTY(Transient)
+	TObjectPtr<ABombBlast> BlastFx;
+	float BlastAge = -1.f;
+	float Smashed = 0.f;    // how far the front has broken things
+	bool bStriking = false;
+	bool bHushed = false;   // the last second is running
 	float ServerTime() const;
 	class ASearchGameMode* Mode() const;
 
@@ -76,10 +104,6 @@ private:
 	TObjectPtr<class UStaticMeshComponent> Mesh;
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<class UPointLightComponent> Lamp;
-	UPROPERTY()
-	TObjectPtr<class UParticleSystem> Blast;
-	UPROPERTY()
-	TObjectPtr<class USoundBase> BlastSound;
 	UPROPERTY()
 	TObjectPtr<class USoundBase> BeepSound;
 	UPROPERTY()

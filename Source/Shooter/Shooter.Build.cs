@@ -8,11 +8,22 @@ public class Shooter : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "AnimationCore", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "Niagara", "MultiplayerSessions", "OnlineSubsystem", "OnlineSubsystemSteam",
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "AnimationCore", "CoreUObject", "CoreOnline", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "Niagara", "MultiplayerSessions", "OnlineSubsystem", "OnlineSubsystemSteam",
 			// Bot mode (T-0018). StateTree / GameplayStateTree plugins must also be enabled in Shooter.uproject.
 			"AIModule", "NavigationSystem", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule"});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "RHI", "MoviePlayer" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "EngineSettings", "RenderCore", "RHI", "MoviePlayer", "AudioMixer", "HTTP", "Json" });
+
+		// Asks Steam which controller is really plugged in (Input/PadNames.cpp)
+		if (Target.Platform == UnrealTargetPlatform.Win64)
+		{
+			AddEngineThirdPartyPrivateStaticDependencies(Target, "Steamworks");
+			PrivateDefinitions.Add("SHOOTER_WITH_STEAM=1");
+		}
+		else
+		{
+			PrivateDefinitions.Add("SHOOTER_WITH_STEAM=0");
+		}
 
 		// Editor-only helpers (UShooterEditorUtils): anim blueprint asset retargeting
 		if (Target.bBuildEditor)

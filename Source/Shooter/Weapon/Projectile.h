@@ -27,6 +27,8 @@ public:
 
 	//Used with Server side Rewind
 	bool bUseServerSideRewind = false;
+	/** This machine's own copy of somebody's shot, to be seen and heard: it neither hurts nor claims a hit */
+	bool bOnlyShow = false;
 	FVector_NetQuantize TraceStart;
 	FVector_NetQuantize100 InitialVelocity;
 
@@ -58,6 +60,7 @@ protected:
 	class UParticleSystem* ImpactParticles;
 	UPROPERTY(EditAnywhere)
 	class USoundCue* ImpactSound;
+	bool bBlastHeard = false;   // the explosion played already
 	UPROPERTY(EditAnywhere)
 	class UBoxComponent* CollisionBox;
 	UPROPERTY(VisibleAnywhere) 
@@ -96,6 +99,7 @@ private:
 	struct FVisual { TWeakObjectPtr<USceneComponent> Component; FVector Home; };
 	TArray<FVisual> Visuals;
 	FVector VisualOffset = FVector::ZeroVector;
+	FVector VisualFrom = FVector::ZeroVector;
 	float DarkUntil = 0.f;   // flown this far before it can be seen: aiming, the barrel is right behind the sight
 	FVector DarkFrom = FVector::ZeroVector;
 	float VisualAge = 0.f;
@@ -103,9 +107,11 @@ private:
 	FTimerHandle DestroyTimerHandle;
 	FTimerHandle InstigatorIgnoreTimerHandle;
 
+protected:
 	UPROPERTY(EditAnywhere)
 	UParticleSystem* Tracer;
 
+private:
 	class UParticleSystemComponent* TracerComponent;
 
 

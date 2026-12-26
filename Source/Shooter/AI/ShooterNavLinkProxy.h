@@ -71,7 +71,9 @@ private:
 		float TopFeet = 0.f;      // the higher end of this link, feet height: no climb goes far above it
 		FVector LastLocation = FVector::ZeroVector;
 		double LastTime = 0.0;
-		float Stalled = 0.f;      // seconds without moving
+		FVector MarkLocation = FVector::ZeroVector;   // where it was at MarkTime: trembling against an edge is not getting anywhere
+		double MarkTime = 0.0;
+		bool bStalled = false;
 		bool bLed = false;        // going down and held: moved by the link itself, to the rungs and down them
 	};
 	TMap<TWeakObjectPtr<class AShooterCharacter>, FClimb> Climbers;
@@ -80,6 +82,7 @@ private:
 
 	void UpdateClimbers();
 	void FinishClimb(class AShooterCharacter* Character);
+	void StartLeading(class AShooterCharacter* Character) const;
 	/** Moves a held climber itself, no sweep: the column it moves through is the one climbers use */
 	void LeadTo(class AShooterCharacter* Character, const FVector& To) const;
 	bool HasFloor(const class AShooterCharacter* Character, const FVector& Location, float HalfHeight) const;

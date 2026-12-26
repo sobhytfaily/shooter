@@ -7,6 +7,7 @@
 #include "Engine/SkeletalMeshSocket.h"
 #include "Projectile.h"
 #include "ProjectileBullet.h"
+#include "ShotMarks.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 
@@ -44,9 +45,8 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 
 	if (MuzzleFlashSocket && world)
 	{
-		FTransform SocketTransform = MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh());
 		// The local shooter's bullets start on the aim line (see GetShotOrigin); server copies use the muzzle
-		const FVector SpawnLocation = InstigatorPawn->IsLocallyControlled() ? GetShotOrigin() : SocketTransform.GetLocation();
+		const FVector SpawnLocation = InstigatorPawn->IsLocallyControlled() ? GetShotOrigin() : KeepOnOwnSide(GetMuzzleLocation());
 		const FRotator TargetRotation = GetLaunchRotation(SpawnLocation, HitTarget);
 		FActorSpawnParameters SpawnParams;
 		SpawnParams.Owner = GetOwner();
@@ -90,7 +90,7 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 							AShooterCharacter* ShooterOwner = Cast<AShooterCharacter>(InstigatorPawn);
 							if (Cast<AProjectileBullet>(SpawnedProjectile) && ShooterOwner && ShooterOwner->GetLagCompansationComponent())
 							{
-								ShooterOwner->GetLagCompansationComponent()->GrantProjectileCredit(SpawnedProjectile->TraceStart, SpawnedProjectile->InitialVelocity, this);
+								ShooterOwner->GetLagCompansationComponent()->GrantProjectileCredit(SpawnedProjectile->TraceStart, SpawnedProjectile->InitialVelocity, this, HitTarget);
 							}
 						}
 					}
@@ -115,8 +115,7 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 						}
 					}
 				}
-				// Simulated proxy: do NOT spawn anything locally.
-				// The server-spawned replicated projectile will appear here automatically via Actor replication.
+				// Simulated proxy: its bullet is spawned below. Rockets and grenades appear here via Actor replication.
 			}
 		}
 		else
@@ -141,11 +140,39 @@ void AProjectileWeapon::Fire(const FVector& HitTarget)
 			}
 		}
 
+		// A bullet is gone within a frame or two, far too quick to be sent over the network. Whoever has none by now (everybody who watches, and
+		// a shooter whose hits the server judges alone) flies one of their own, just to be seen
+		if (SpawnedProjectile == nullptr && !InstigatorPawn->HasAuthority() && ProjectileClass && ProjectileClass->IsChildOf(AProjectileBullet::StaticClass()))
+		{
+			SpawnedProjectile = world->SpawnActor<AProjectile>(ProjectileClass, SpawnLocation, TargetRotation, SpawnParams);
+			if (SpawnedProjectile)
+			{
+				SpawnedProjectile->bOnlyShow = true;
+				SpawnedProjectile->damage = Damage;   // the size of the hole
+				SpawnedProjectile->SourceWeapon = this;
+				SpawnedProjectile->TraceStart = SpawnLocation;
+				SpawnedProjectile->InitialVelocity = SpawnedProjectile->GetActorForwardVector() * SpawnedProjectile->InitialSpeed;
+			}
+		}
+
 		if (SpawnedProjectile && InstigatorPawn->IsLocallyControlled())
 		{
 			const AShooterCharacter* Shooter = Cast<AShooterCharacter>(InstigatorPawn);
 			const bool bBehindSight = Shooter && Shooter->IsAimingConst() && Shooter->IsInFirstPersonView() && Shooter->IsPlayerControlled() && Cast<AProjectileBullet>(SpawnedProjectile) != nullptr;
-			SpawnedProjectile->StartVisualsAt(GetEffectTransform(SocketTransform).GetLocation(), bBehindSight ? 1200.f : 0.f);
+			SpawnedProjectile->StartVisualsAt(GetEffectTransform(GetMuzzleTip()).GetLocation(), bBehindSight ? 1200.f : 0.f);
+		}
+		if (SpawnedProjectile && SpawnedProjectile->IsA<AProjectileBullet>() && GetNetMode() != NM_DedicatedServer)
+		{
+			// Its light, on every machine: out of the barrel that is drawn, to what the bullet is about to hit
+			const AShooterCharacter* Shooter = Cast<AShooterCharacter>(InstigatorPawn);
+			const bool bBehindSight = Shooter && Shooter->IsLocallyControlled() && Shooter->IsAimingConst() && Shooter->IsInFirstPersonView() && Shooter->IsPlayerControlled();
+			FHitResult Ahead;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(BulletStreak), true, this);
+			Params.AddIgnoredActor(InstigatorPawn);
+			Params.AddIgnoredActor(SpawnedProjectile);
+			const FVector End = SpawnLocation + TargetRotation.Vector() * 20000.;
+			const bool bHit = world->LineTraceSingleByChannel(Ahead, SpawnLocation, End, ECC_Visibility, Params);
+			AShotMarks::Streak(this, GetEffectTransform(GetMuzzleTip()).GetLocation(), bHit ? Ahead.ImpactPoint : End, bBehindSight ? 1200.f : 200.f);
 		}
 
 		// Only the authority is expected to spawn a projectile; clients/proxies legitimately spawn none

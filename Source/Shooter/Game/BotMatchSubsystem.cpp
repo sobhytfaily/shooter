@@ -4,13 +4,12 @@
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
 #include "Menu.h"
-#include "MultiplayerPanel.h"
+#include "HostSettings.h"
 #include "MultiplayerSessionsSubsystem.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#include "BotMatchSettingsWidget.h"
-#include "Shooter/HUD/SettingsWidget.h"
-#include "GameFramework/PlayerController.h"
+#include "Misc/PackageName.h"
+#include "Shooter/HUD/MainMenuWidget.h"
 
 const FString UBotMatchSubsystem::SaveSlotName = TEXT("BotMatchSettings");
 
@@ -22,29 +21,7 @@ void UBotMatchSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		Settings = Saved->Settings;
 	}
 	SanitizeSettings(Settings);
-	MenuHandle = UMenu::OnPlayVsBotsRequested.AddUObject(this, &UBotMatchSubsystem::OpenSettingsPanel);
-	SettingsHandle = UMenu::OnSettingsRequested.AddLambda([this](UMenu* Menu)
-	{
-		APlayerController* PC = GetGameInstance() ? GetGameInstance()->GetFirstLocalPlayerController() : nullptr;
-		USettingsWidget::OpenFromMainMenu(PC, Menu ? Menu->GetMenuFont() : FSlateFontInfo());
-	});
-}
-
-void UBotMatchSubsystem::Deinitialize()
-{
-	UMenu::OnPlayVsBotsRequested.Remove(MenuHandle);
-	UMenu::OnSettingsRequested.Remove(SettingsHandle);
-	Super::Deinitialize();
-}
-
-void UBotMatchSubsystem::OpenSettingsPanel(UMenu* Menu)
-{
-	APlayerController* PC = GetGameInstance() ? GetGameInstance()->GetFirstLocalPlayerController() : nullptr;
-	if (!PC) return;
-	UBotMatchSettingsWidget* Panel = CreateWidget<UBotMatchSettingsWidget>(PC, UBotMatchSettingsWidget::StaticClass());
-	if (!Panel) return;
-	if (Menu) Panel->SetBaseFont(Menu->GetMenuFont());
-	Panel->Open(PC);
+	UMenu::ScreenClass = UMainMenuWidget::StaticClass();
 }
 
 void UBotMatchSubsystem::SetSettings(const FBotMatchSettings& NewSettings)
@@ -54,21 +31,46 @@ void UBotMatchSubsystem::SetSettings(const FBotMatchSettings& NewSettings)
 	SaveSettings();
 }
 
-TArray<FName> UBotMatchSubsystem::GetMapsForMode(EBotMatchMode Mode) const
+const TArray<FName>& UBotMatchSubsystem::MapsOf(EBotMatchMode Mode)
 {
-	// One map per mode for now, the same pairing as online matches (LobbyGameMode)
-	switch (Mode)
+	// The first one is also the first after an update that brings a second one
+	// Launch Site only in a build that has it: a release may be packed without it
+	auto WithLaunch = [](TArray<FName> Maps)
 	{
-	case EBotMatchMode::CaptureTheFlag:
-		return { FName(TEXT("CaptureTheFlag")) };
-	case EBotMatchMode::SearchAndDestroy:
-		return { FName(TEXT("OilTown")) };
-	case EBotMatchMode::Teams:
-		return { FName(TEXT("Teams")) };
-	case EBotMatchMode::FreeForAll:
-	default:
-		return { FName(TEXT("ShooterMap")) };
-	}
+		if (FPackageName::DoesPackageExist(TEXT("/Game/Maps/LaunchSite"))) Maps.Insert(FName(TEXT("LaunchSite")), 0);
+		return Maps;
+	};
+	static const TArray<FName> Free = WithLaunch({ FName(TEXT("BlackIce")), FName(TEXT("ShooterMap")) });
+	static const TArray<FName> Teams = WithLaunch({ FName(TEXT("BlackIce")), FName(TEXT("Teams")) });
+	static const TArray<FName> Search = { FName(TEXT("BlackIce")), FName(TEXT("OilTown")) };
+	static const TArray<FName> Flags = { FName(TEXT("CaptureTheFlag")) };
+	return Mode == EBotMatchMode::Teams ? Teams : Mode == EBotMatchMode::SearchAndDestroy ? Search : Mode == EBotMatchMode::CaptureTheFlag ? Flags : Free;
+}
+
+const TCHAR* UBotMatchSubsystem::NameOfMap(FName Map)
+{
+	return Map == TEXT("OilTown") ? TEXT("OIL TOWN") : Map == TEXT("BlackIce") ? TEXT("BLACK ICE") : Map == TEXT("LaunchSite") ? TEXT("LAUNCH SITE") : TEXT("AIRFIELD");
+}
+
+FName UBotMatchSubsystem::TakeNextMap(EBotMatchMode Mode, FName Choice)
+{
+	const TCHAR* Section = TEXT("UrbanAssault.Maps");
+	const FString Key = TEXT("Last") + StaticEnum<EBotMatchMode>()->GetNameStringByValue((int64)Mode);
+	const TArray<FName>& Maps = MapsOf(Mode);
+#if !UE_BUILD_SHIPPING
+	FParse::Value(FCommandLine::Get(), TEXT("-PlaytestMap="), Choice);   // tests: as if picked in the menu
+#endif
+	FString Last;
+	GConfig->GetString(Section, *Key, Last, GGameUserSettingsIni);
+	const FName Next = Maps.Contains(Choice) ? Choice : Maps[(Maps.IndexOfByKey(FName(*Last)) + 1) % Maps.Num()];   // never played: the first one
+	GConfig->SetString(Section, *Key, *Next.ToString(), GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
+	return Next;
+}
+
+FName UBotMatchSubsystem::GetMapChoice(EBotMatchMode Mode, bool bOnline) const
+{
+	return bOnline ? FName(*FHostSettings::Get().Map) : Settings.Mode == Mode ? Settings.MapChoice : NAME_None;
 }
 
 void UBotMatchSubsystem::SanitizeSettings(FBotMatchSettings& InOut) const
@@ -80,6 +82,7 @@ void UBotMatchSubsystem::SanitizeSettings(FBotMatchSettings& InOut) const
 	{
 		InOut.Map = Maps[0];
 	}
+	if (!Maps.Contains(InOut.MapChoice)) InOut.MapChoice = NAME_None;
 	InOut.PlayerTeam = ETeam::ET_NoTeam;   // chosen in the match; older settings may still hold one
 }
 
@@ -107,6 +110,7 @@ const FSoftClassPath& UBotMatchSubsystem::GetGameModeFor(EBotMatchMode Mode) con
 bool UBotMatchSubsystem::StartBotMatch()
 {
 	SanitizeSettings(Settings);
+	Settings.Map = TakeNextMap(Settings.Mode, Settings.MapChoice);
 	SaveSettings();
 
 	const FSoftClassPath& GameModePath = GetGameModeFor(Settings.Mode);
@@ -132,6 +136,12 @@ bool UBotMatchSubsystem::StartBotMatch()
 	return true;
 }
 
+void UBotMatchSubsystem::StartRange()
+{
+	bBotMatchActive = true;
+	UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/ShootingRange")), true, TEXT("game=/Script/Shooter.RangeGameMode"));
+}
+
 bool UBotMatchSubsystem::IsInBotMatch() const
 {
 	const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
@@ -148,7 +158,7 @@ bool UBotMatchSubsystem::ShouldFillOnline() const
 #if !UE_BUILD_SHIPPING
 	if (FCString::Strifind(FCommandLine::Get(), TEXT("-PlaytestBots="))) return true;
 #endif
-	return UMultiplayerPanel::LoadBotSkill() >= 0;
+	return FHostSettings::Get().bBots;
 }
 
 EBotDifficulty UBotMatchSubsystem::GetBotSkill() const
@@ -158,7 +168,7 @@ EBotDifficulty UBotMatchSubsystem::GetBotSkill() const
 	int32 Forced = -1;
 	if (FParse::Value(FCommandLine::Get(), TEXT("-PlaytestSkill="), Forced) && Forced >= 0) return static_cast<EBotDifficulty>(FMath::Clamp(Forced, 0, 3));
 #endif
-	const int32 Online = ShouldFillOnline() ? UMultiplayerPanel::LoadBotSkill() : -1;
+	const int32 Online = ShouldFillOnline() ? FHostSettings::Get().BotSkill : -1;
 	return Online >= 0 ? static_cast<EBotDifficulty>(Online) : Settings.Difficulty;
 }
 
@@ -177,4 +187,12 @@ void UBotMatchSubsystem::LeaveBotMatch()
 {
 	bBotMatchActive = false;
 	UGameplayStatics::OpenLevel(this, FName(*MainMenuMap));
+}
+
+int32 UBotMatchSubsystem::GetOnlineBots() const
+{
+#if !UE_BUILD_SHIPPING
+	if (FCString::Strifind(FCommandLine::Get(), TEXT("-PlaytestBots="))) return MaxBots;
+#endif
+	return FHostSettings::Get().Bots;
 }

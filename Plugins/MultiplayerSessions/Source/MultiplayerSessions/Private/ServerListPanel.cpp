@@ -1,6 +1,6 @@
 #include "ServerListPanel.h"
 #include "Menu.h"
-#include "MultiplayerPanel.h"
+#include "HostSettings.h"
 #include "MultiplayerSessionsSubsystem.h"
 #include "ShooterUITheme.h"
 #include "Blueprint/WidgetTree.h"
@@ -19,11 +19,15 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Styling/CoreStyle.h"
 
 namespace ServerUI
 {
 	const double RefreshEvery = 20.0;
+	const float Room = 44.f, Corner = 6.f;   // of the panel
+	const FLinearColor Quiet(0.78f, 0.77f, 0.75f, 1.f);   // second to the names, still easy to read
 
 	// Without an answer Steam says 999 or more
 	int32 ShownPing(const FOnlineSessionSearchResult& Result) { return Result.PingInMs >= 0 && Result.PingInMs < 999 ? Result.PingInMs : -1; }
@@ -37,15 +41,34 @@ namespace ServerUI
 	FButtonStyle RowStyle(bool bStripe, bool bChosen)
 	{
 		const FLinearColor Amber = FShooterUITheme::Accent;
-		const FLinearColor Base(1.f, 1.f, 1.f, bStripe ? 0.045f : 0.018f);
+		const FLinearColor Base(1.f, 1.f, 1.f, bStripe ? 0.04f : 0.012f);
 		FButtonStyle Style;
-		Style.SetNormal(FShooterUITheme::MakePanelBrush(bChosen ? FLinearColor(Amber.R, Amber.G, Amber.B, 0.16f) : Base, 3.f, bChosen ? 1.5f : 0.f, Amber));
-		Style.SetHovered(FShooterUITheme::MakePanelBrush(FLinearColor(Amber.R, Amber.G, Amber.B, bChosen ? 0.22f : 0.09f), 3.f, bChosen ? 1.5f : 1.f, bChosen ? Amber : FLinearColor(Amber.R, Amber.G, Amber.B, 0.45f)));
-		Style.SetPressed(FShooterUITheme::MakePanelBrush(FLinearColor(Amber.R, Amber.G, Amber.B, 0.28f), 3.f, 1.5f, Amber));
-		Style.SetDisabled(FShooterUITheme::MakePanelBrush(Base, 3.f));
+		Style.SetNormal(FShooterUITheme::MakePanelBrush(bChosen ? FLinearColor(Amber.R, Amber.G, Amber.B, 0.15f) : Base, 0.f));
+		Style.SetHovered(FShooterUITheme::MakePanelBrush(bChosen ? FLinearColor(Amber.R, Amber.G, Amber.B, 0.20f) : FLinearColor(1.f, 1.f, 1.f, 0.10f), 0.f));
+		Style.SetPressed(FShooterUITheme::MakePanelBrush(FLinearColor(Amber.R, Amber.G, Amber.B, 0.26f), 0.f));
+		Style.SetDisabled(FShooterUITheme::MakePanelBrush(Base, 0.f));
 		Style.SetNormalPadding(FMargin(0.f));
 		Style.SetPressedPadding(FMargin(0.f));
 		return Style;
+	}
+
+	// A button is only its word, like on the start page: grey, white under the mouse, amber when it is the one
+	void Word(UButton* Button, bool bOn)
+	{
+		if (!Button) return;
+		FButtonStyle Style;
+		const FSlateBrush Nothing = FShooterUITheme::MakePanelBrush(FLinearColor::Transparent, 0.f);
+		Style.SetNormal(Nothing);
+		Style.SetHovered(FShooterUITheme::MakePanelBrush(FLinearColor(1.f, 1.f, 1.f, 0.07f), 0.f));
+		Style.SetPressed(FShooterUITheme::MakePanelBrush(FLinearColor(1.f, 1.f, 1.f, 0.12f), 0.f));
+		Style.SetDisabled(Nothing);
+		Style.SetNormalForeground(FSlateColor(bOn ? FShooterUITheme::Accent : FLinearColor(1.f, 0.97f, 0.92f, 0.66f)));
+		Style.SetHoveredForeground(FSlateColor(bOn ? FShooterUITheme::Accent : FLinearColor::White));
+		Style.SetPressedForeground(FSlateColor(FShooterUITheme::Accent));
+		Style.SetDisabledForeground(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.3f)));
+		Style.SetNormalPadding(FMargin(12.f, 6.f));
+		Style.SetPressedPadding(FMargin(12.f, 6.f));
+		Button->SetStyle(Style);
 	}
 
 	void Place(UHorizontalBox* Box, UWidget* Child, EVerticalAlignment V = VAlign_Center, const FMargin& Pad = FMargin(0.f))
@@ -72,7 +95,7 @@ void UServerRow::Setup(UServerListPanel* InPanel, int32 InIndex, const FOnlineSe
 	Name = Result.Session.OwningUserName.IsEmpty() ? FString(TEXT("UNNAMED")) : Result.Session.OwningUserName;
 	if (Name.Len() > 22) Name = Name.Left(20) + TEXT("..");
 	Name += Name.EndsWith(TEXT("s"), ESearchCase::IgnoreCase) ? TEXT("' match") : TEXT("'s match");
-	Mode = UMultiplayerPanel::GetModeName(SS::GetMatchType(Result));
+	Mode = FHostSettings::NameOf(SS::GetMatchType(Result));
 	Players = FString::Printf(TEXT("%d / %d"), SS::GetPlayers(Result), SS::GetCapacity(Result));
 	Ping = ServerUI::ShownPing(Result);
 	bPrivate = SS::IsPrivate(Result);
@@ -95,11 +118,11 @@ TSharedRef<SWidget> UServerRow::RebuildWidget()
 		};
 		auto Chip = [this, P](const FString& Label, const FLinearColor& Color)
 		{
-			UBorder* Plate = WidgetTree->ConstructWidget<UBorder>();
-			Plate->SetBrush(T::MakePanelBrush(FLinearColor(Color.R, Color.G, Color.B, 0.14f), 3.f, 1.f, FLinearColor(Color.R, Color.G, Color.B, 0.6f)));
-			Plate->SetPadding(FMargin(7.f, 1.f, 7.f, 2.f));
-			Plate->AddChild(P->MakeText(this, Label, 9, Color, true));
-			return Plate;
+			UTextBlock* Text = P->MakeText(this, Label, 10, Color, true);
+			FSlateFontInfo Font = Text->GetFont();
+			Font.LetterSpacing = 140;
+			Text->SetFont(Font);
+			return Text;
 		};
 
 		USizeBox* Frame = WidgetTree->ConstructWidget<USizeBox>();
@@ -118,12 +141,12 @@ TSharedRef<SWidget> UServerRow::RebuildWidget()
 		}
 
 		UHorizontalBox* Who = WidgetTree->ConstructWidget<UHorizontalBox>();
-		ServerUI::Place(Who, P->MakeText(this, Name, 14, T::Text, true));
+		ServerUI::Place(Who, P->MakeText(this, Name, 15, T::Text, true));
 		if (bPrivate) ServerUI::Place(Who, Chip(TEXT("PRIVATE"), T::Accent), VAlign_Center, FMargin(12.f, 0.f, 0.f, 0.f));
 		if (bBots) ServerUI::Place(Who, Chip(TEXT("BOTS"), T::Grey), VAlign_Center, FMargin(8.f, 0.f, 0.f, 0.f));
 		Cell(Line, Who, UServerListPanel::NameW);
-		Cell(Line, P->MakeText(this, Mode, 13, T::TextMuted, true), UServerListPanel::ModeW);
-		Cell(Line, P->MakeText(this, bFull ? FString(TEXT("FULL")) : Players, 14, bFull ? T::Danger : T::Text, true), UServerListPanel::PlayersW);
+		Cell(Line, P->MakeText(this, Mode, 14, ServerUI::Quiet, true), UServerListPanel::ModeW);
+		Cell(Line, P->MakeText(this, bFull ? FString(TEXT("FULL")) : Players, 15, bFull ? T::Danger : T::Text, true), UServerListPanel::PlayersW);
 
 		// Signal bars and the number
 		UHorizontalBox* Signal = WidgetTree->ConstructWidget<UHorizontalBox>();
@@ -138,7 +161,7 @@ TSharedRef<SWidget> UServerRow::RebuildWidget()
 			Bar->AddChild(Fill);
 			ServerUI::Place(Signal, Bar, VAlign_Bottom, FMargin(0.f, 0.f, 2.5f, 0.f));
 		}
-		ServerUI::Place(Signal, P->MakeText(this, Ping < 0 ? FString(TEXT("-")) : FString::FromInt(Ping), 14, ServerUI::PingColor(Ping), true), VAlign_Center, FMargin(9.f, 0.f, 0.f, 0.f));
+		ServerUI::Place(Signal, P->MakeText(this, Ping < 0 ? FString(TEXT("-")) : FString::FromInt(Ping), 15, ServerUI::PingColor(Ping), true), VAlign_Center, FMargin(9.f, 0.f, 0.f, 0.f));
 		Cell(Line, Signal, UServerListPanel::PingW);
 
 		Button->OnClicked.AddDynamic(this, &UServerRow::OnClicked);
@@ -183,19 +206,21 @@ UTextBlock* UServerListPanel::MakeText(UUserWidget* Owner, const FString& InText
 {
 	UTextBlock* T = Owner->WidgetTree->ConstructWidget<UTextBlock>();
 	T->SetText(FText::FromString(InText));
-	FSlateFontInfo Font = bHasBaseFont && !bPlain ? BaseFont : FCoreStyle::GetDefaultFontStyle("Bold", Size);
+	FSlateFontInfo Font = bHasBaseFont && !bPlain ? BaseFont : FCoreStyle::GetDefaultFontStyle("Regular", Size);
 	Font.Size = Size;
+	if (bPlain) Font.LetterSpacing = 20;
 	T->SetFont(Font);
 	T->SetColorAndOpacity(FSlateColor(Color));
-	if (!bPlain) FShooterUITheme::StyleText(T, 1);
 	return T;
 }
 
 UButton* UServerListPanel::MakeButton(const FString& Label, int32 Size)
 {
 	UButton* B = WidgetTree->ConstructWidget<UButton>();
-	B->AddChild(MakeText(this, Label, Size, FShooterUITheme::Text));
-	FShooterUITheme::StyleButton(B, false);
+	UTextBlock* Text = MakeText(this, Label, Size, FShooterUITheme::Text);
+	Text->SetColorAndOpacity(FSlateColor::UseForeground());
+	B->AddChild(Text);
+	ServerUI::Word(B, false);
 	return B;
 }
 
@@ -205,32 +230,30 @@ void UServerListPanel::BuildTree()
 	const float Wide = NameW + ModeW + PlayersW + PingW + 32.f;
 
 	UBorder* Backdrop = WidgetTree->ConstructWidget<UBorder>();
-	Backdrop->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, 0.6f));
-	Backdrop->SetHorizontalAlignment(HAlign_Center);
+	Backdrop->SetBrushColor(FLinearColor::Transparent);
+	Backdrop->SetHorizontalAlignment(HAlign_Left);
 	Backdrop->SetVerticalAlignment(VAlign_Center);
+	Backdrop->SetPadding(FMargin(120.f - ServerUI::Room, 0.f, 0.f, 0.f));
 	WidgetTree->RootWidget = Backdrop;
-
-	UBorder* Plate = WidgetTree->ConstructWidget<UBorder>();
-	Plate->SetBrush(T::MakePanelBrush(FLinearColor(0.01f, 0.012f, 0.015f, 0.93f), 4.f, 1.f, FLinearColor(1.f, 1.f, 1.f, 0.08f)));
-	Plate->SetPadding(FMargin(40.f, 28.f));
-	Backdrop->AddChild(Plate);
+	// A dark panel with room around the words, so that the fight behind it never runs through them
+	UBorder* Card = WidgetTree->ConstructWidget<UBorder>();
+	Card->SetBrush(T::MakePanelBrush(FLinearColor(0.006f, 0.006f, 0.009f, 0.90f), ServerUI::Corner));
+	Card->SetPadding(FMargin(ServerUI::Room, 36.f, ServerUI::Room, 28.f));
+	Backdrop->AddChild(Card);
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-	Plate->AddChild(Column);
+	Card->AddChild(Column);
 
-	// ONLINE OPERATIONS / SERVERS ........ ALL | FFA | TEAMS | FLAG
+	// MULTIPLAYER ........ ALL  FREE FOR ALL  TEAMS  SEARCH AND DESTROY
 	UHorizontalBox* Top = WidgetTree->ConstructWidget<UHorizontalBox>();
 	Column->AddChildToVerticalBox(Top);
-	UVerticalBox* Titles = WidgetTree->ConstructWidget<UVerticalBox>();
-	Titles->AddChildToVerticalBox(MakeText(this, TEXT("ONLINE OPERATIONS"), 14, T::Accent));
-	Titles->AddChildToVerticalBox(MakeText(this, TEXT("SERVERS"), 40, T::Text));
-	ServerUI::Place(Top, Titles);
+	ServerUI::Place(Top, MakeText(this, TEXT("MULTIPLAYER"), 30, T::Text));
 	ServerUI::Gap(WidgetTree, Top);
-	const TCHAR* FilterNames[] = { TEXT("ALL"), TEXT("FREE FOR ALL"), TEXT("TEAMS"), TEXT("BOMB") }   /* the modes in the order of MultiplayerPanel.cpp */;
+	const TCHAR* FilterNames[] = { TEXT("ALL"), TEXT("FREE FOR ALL"), TEXT("TEAMS"), TEXT("SEARCH AND DESTROY") }   /* the modes in the order of HostSettings.cpp */;
 	for (const TCHAR* FilterName : FilterNames)
 	{
 		UButton* B = MakeButton(FilterName, 14);
 		FilterButtons.Add(B);
-		ServerUI::Place(Top, B, VAlign_Bottom, FMargin(8.f, 0.f, 0.f, 6.f));
+		ServerUI::Place(Top, B, VAlign_Bottom, FMargin(4.f, 0.f, 0.f, 0.f));
 	}
 	FilterButtons[0]->OnClicked.AddDynamic(this, &ThisClass::OnFilterAll);
 	FilterButtons[1]->OnClicked.AddDynamic(this, &ThisClass::OnFilter0);
@@ -239,10 +262,13 @@ void UServerListPanel::BuildTree()
 
 	USizeBox* RuleBox = WidgetTree->ConstructWidget<USizeBox>();
 	RuleBox->SetHeightOverride(2.f);
+	RuleBox->SetWidthOverride(44.f);
 	UBorder* Rule = WidgetTree->ConstructWidget<UBorder>();
 	Rule->SetBrushColor(T::Accent);
 	RuleBox->AddChild(Rule);
-	Column->AddChildToVerticalBox(RuleBox)->SetPadding(FMargin(0.f, 6.f, 0.f, 10.f));
+	UVerticalBoxSlot* RuleSlot = Column->AddChildToVerticalBox(RuleBox);
+	RuleSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 26.f));
+	RuleSlot->SetHorizontalAlignment(HAlign_Left);
 
 	// Column heads, a click sorts
 	UHorizontalBox* Heads = WidgetTree->ConstructWidget<UHorizontalBox>();
@@ -250,7 +276,7 @@ void UServerListPanel::BuildTree()
 	auto Head = [&](float Width)
 	{
 		UButton* B = WidgetTree->ConstructWidget<UButton>();
-		UTextBlock* Text = MakeText(this, TEXT(""), 10, T::TextMuted, true);
+		UTextBlock* Text = MakeText(this, TEXT(""), 12, ServerUI::Quiet, true);
 		B->AddChild(Text);
 		HeadTexts.Add(Text);
 		FButtonStyle Style;
@@ -282,12 +308,29 @@ void UServerListPanel::BuildTree()
 	UOverlay* Stack = WidgetTree->ConstructWidget<UOverlay>();
 	ListBox->AddChild(Stack);
 	List = WidgetTree->ConstructWidget<UScrollBox>();
+	FScrollBarStyle Bar = List->GetWidgetBarStyle();
+	auto Thin = [](const FLinearColor& Color)
+	{
+		FSlateBrush Brush = T::MakePanelBrush(Color, 1.f);
+		Brush.ImageSize = FVector2f(3.f, 3.f);   // or the brush makes the bar wide
+		return Brush;
+	};
+	const FSlateBrush Nothing = Thin(FLinearColor::Transparent);
+	Bar.SetNormalThumbImage(Thin(FLinearColor(1.f, 1.f, 1.f, 0.22f)));
+	Bar.SetHoveredThumbImage(Thin(FLinearColor(1.f, 1.f, 1.f, 0.45f)));
+	Bar.SetDraggedThumbImage(Thin(T::Accent));
+	Bar.SetVerticalBackgroundImage(Nothing);
+	Bar.SetVerticalTopSlotImage(Nothing);
+	Bar.SetVerticalBottomSlotImage(Nothing);
+	List->SetWidgetBarStyle(Bar);
+	List->SetScrollbarThickness(FVector2D(3.f, 3.f));
+	List->SetScrollbarPadding(FMargin(8.f, 0.f, 0.f, 4.f));
 	UOverlaySlot* ListSlot = Stack->AddChildToOverlay(List);
 	ListSlot->SetHorizontalAlignment(HAlign_Fill);
 	ListSlot->SetVerticalAlignment(VAlign_Fill);
 	EmptyBox = WidgetTree->ConstructWidget<UVerticalBox>();
 	EmptyText = MakeText(this, TEXT(""), 24, T::Text);
-	EmptyHint = MakeText(this, TEXT(""), 13, T::TextMuted, true);
+	EmptyHint = MakeText(this, TEXT(""), 14, ServerUI::Quiet, true);
 	EmptyBox->AddChildToVerticalBox(EmptyText)->SetHorizontalAlignment(HAlign_Center);
 	EmptyBox->AddChildToVerticalBox(EmptyHint)->SetHorizontalAlignment(HAlign_Center);
 	UOverlaySlot* EmptySlot = Stack->AddChildToOverlay(EmptyBox);
@@ -297,26 +340,26 @@ void UServerListPanel::BuildTree()
 	// 3 MATCHES  12 PLAYERS PLAYING ........ status
 	UHorizontalBox* Info = WidgetTree->ConstructWidget<UHorizontalBox>();
 	Column->AddChildToVerticalBox(Info)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
-	CountText = MakeText(this, TEXT(""), 11, T::TextMuted, true);
+	CountText = MakeText(this, TEXT(""), 12, ServerUI::Quiet, true);
 	ServerUI::Place(Info, CountText);
 	ServerUI::Gap(WidgetTree, Info);
 	StatusText = MakeText(this, TEXT(" "), 15, T::Accent);
 	ServerUI::Place(Info, StatusText);
 
-	// Asking for the code of a private match
+	// Asking for the password of a private match
 	CodeRow = WidgetTree->ConstructWidget<UHorizontalBox>();
 	UVerticalBoxSlot* CodeSlot = Column->AddChildToVerticalBox(CodeRow);
 	CodeSlot->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
 	CodeSlot->SetHorizontalAlignment(HAlign_Right);
-	ServerUI::Place(CodeRow, MakeText(this, TEXT("PRIVATE MATCH. CODE"), 18, T::Text), VAlign_Center, FMargin(0.f, 0.f, 14.f, 0.f));
+	ServerUI::Place(CodeRow, MakeText(this, TEXT("PASSWORD"), 18, T::Text), VAlign_Center, FMargin(0.f, 0.f, 14.f, 0.f));
 	USizeBox* CodeSize = WidgetTree->ConstructWidget<USizeBox>();
-	CodeSize->SetWidthOverride(170.f);
+	CodeSize->SetWidthOverride(230.f);
 	CodeSize->SetHeightOverride(40.f);
 	CodeBox = WidgetTree->ConstructWidget<UEditableTextBox>();
 	FEditableTextBoxStyle Style = FCoreStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("NormalEditableTextBox");
-	Style.SetBackgroundImageNormal(T::MakePanelBrush(FLinearColor(0.f, 0.f, 0.f, 0.6f), 3.f, 1.f, FLinearColor(1.f, 1.f, 1.f, 0.25f)));
-	Style.SetBackgroundImageHovered(T::MakePanelBrush(FLinearColor(0.f, 0.f, 0.f, 0.6f), 3.f, 1.f, T::Accent));
-	Style.SetBackgroundImageFocused(T::MakePanelBrush(FLinearColor(0.f, 0.f, 0.f, 0.7f), 3.f, 1.5f, T::Accent));
+	Style.SetBackgroundImageNormal(T::MakePanelBrush(FLinearColor(0.f, 0.f, 0.f, 0.5f), 0.f, 1.f, FLinearColor(1.f, 1.f, 1.f, 0.25f)));
+	Style.SetBackgroundImageHovered(T::MakePanelBrush(FLinearColor(0.f, 0.f, 0.f, 0.5f), 0.f, 1.f, T::Accent));
+	Style.SetBackgroundImageFocused(T::MakePanelBrush(FLinearColor(0.f, 0.f, 0.f, 0.6f), 0.f, 1.f, T::Accent));
 	Style.SetForegroundColor(FSlateColor(T::Accent));
 	Style.SetFocusedForegroundColor(FSlateColor(T::Accent));
 	Style.SetBackgroundColor(FSlateColor(FLinearColor::White));
@@ -344,7 +387,7 @@ void UServerListPanel::BuildTree()
 	ServerUI::Place(Buttons, CreateButton, VAlign_Center, FMargin(12.f, 0.f, 0.f, 0.f));
 	QuickButton = MakeButton(TEXT("QUICK JOIN"), 20);
 	ServerUI::Place(Buttons, QuickButton, VAlign_Center, FMargin(12.f, 0.f, 0.f, 0.f));
-	JoinButton = MakeButton(TEXT("JOIN  >"), 24);
+	JoinButton = MakeButton(TEXT("JOIN"), 20);
 	ServerUI::Place(Buttons, JoinButton, VAlign_Center, FMargin(12.f, 0.f, 0.f, 0.f));
 
 	BackButton->OnClicked.AddDynamic(this, &ThisClass::OnBack);
@@ -361,6 +404,7 @@ void UServerListPanel::BuildTree()
 void UServerListPanel::Open(APlayerController* PC)
 {
 	SetIsFocusable(true);
+	SetRenderOpacity(0.f);
 	AddToViewport(50);
 	Focus(PC);
 	AskForCode(false);
@@ -402,6 +446,23 @@ void UServerListPanel::SetResults(const TArray<FOnlineSessionSearchResult>& Resu
 		Seen.Add(Result.GetSessionIdStr(), &bTwice);
 		if (!bTwice) Found.Add(Result);
 	}
+#if !UE_BUILD_SHIPPING
+	// For pictures of a full list with nobody online: -ShowMatches=12
+	int32 Samples = 0;
+	FParse::Value(FCommandLine::Get(), TEXT("-ShowMatches="), Samples);
+	for (int32 i = 0; i < Samples; ++i)
+	{
+		FOnlineSessionSearchResult& Result = Found.AddDefaulted_GetRef();
+		const TCHAR* Hosts[] = { TEXT("Maverick"), TEXT("Wraith"), TEXT("Iron Fox"), TEXT("NightOwl_77"), TEXT("Bones"), TEXT("The Quiet Professional") };
+		Result.Session.OwningUserName = Hosts[i % 6];
+		Result.PingInMs = 24 + i * 37 % 240;
+		Result.Session.SessionSettings.NumPublicConnections = 12;
+		Result.Session.NumOpenPublicConnections = i * 5 % 12;
+		Result.Session.SessionSettings.Set(FName(TEXT("MatchType")), FString(FHostSettings::ModeType(i % FHostSettings::NumModes())), EOnlineDataAdvertisementType::ViaOnlineService);
+		Result.Session.SessionSettings.Set(FName(TEXT("UAPRIVATE")), int32(i % 4 == 1), EOnlineDataAdvertisementType::ViaOnlineService);
+		Result.Session.SessionSettings.Set(FName(TEXT("UABOTS")), int32(i % 3 != 1), EOnlineDataAdvertisementType::ViaOnlineService);
+	}
+#endif
 	Rebuild();
 }
 
@@ -412,7 +473,7 @@ void UServerListPanel::Rebuild()
 	Shown.Reset();
 	for (int32 i = 0; i < Found.Num(); ++i)
 	{
-		if (Filter < 0 || SS::GetMatchType(Found[i]) == UMultiplayerPanel::GetModeType(Filter)) Shown.Add(i);
+		if (Filter < 0 || SS::GetMatchType(Found[i]) == FHostSettings::ModeType(Filter)) Shown.Add(i);
 	}
 	Shown.StableSort([this](int32 IndexA, int32 IndexB)
 	{
@@ -453,7 +514,7 @@ void UServerListPanel::Rebuild()
 	{
 		const bool bLooking = bSearching || !bSearched;
 		EmptyText->SetText(FText::FromString(bLooking ? TEXT("LOOKING FOR MATCHES...") : Found.Num() > 0 ? TEXT("NO MATCH IN THIS MODE") : TEXT("NO MATCHES RIGHT NOW")));
-		EmptyHint->SetText(FText::FromString(bLooking ? TEXT(" ") : Found.Num() > 0 ? TEXT("Pick ALL to see the others") : TEXT("Create one. Bots can fill it until players join")));
+		EmptyHint->SetText(FText::FromString(bLooking ? TEXT(" ") : Found.Num() > 0 ? TEXT("Choose ALL to see more") : TEXT("Create one")));
 	}
 	int32 People = 0;
 	for (const FOnlineSessionSearchResult& Result : Found) People += SS::GetPlayers(Result);
@@ -465,7 +526,7 @@ void UServerListPanel::Rebuild()
 	{
 		const bool bOn = (int32)Sort == i;
 		HeadTexts[i]->SetText(FText::FromString(FString(Names[i]) + (bOn ? (bDescending ? TEXT("  \u25BC") : TEXT("  \u25B2")) : TEXT(""))));
-		HeadTexts[i]->SetColorAndOpacity(FSlateColor(bOn ? FShooterUITheme::Accent : FShooterUITheme::TextMuted));
+		HeadTexts[i]->SetColorAndOpacity(FSlateColor(bOn ? FShooterUITheme::Accent : ServerUI::Quiet));
 	}
 	UpdateButtons();
 }
@@ -480,11 +541,11 @@ void UServerListPanel::UpdateButtons()
 	if (!JoinButton) return;
 	const bool bCanJoin = !bBusyNow && GetSelected() != nullptr;
 	JoinButton->SetIsEnabled(bCanJoin);
-	FShooterUITheme::StyleButton(JoinButton, bCanJoin);
+	ServerUI::Word(JoinButton, bCanJoin);
 	QuickButton->SetIsEnabled(!bBusyNow && Shown.Num() > 0);
 	RefreshButton->SetIsEnabled(!bBusyNow && !bSearching);
 	CreateButton->SetIsEnabled(!bBusyNow);
-	FShooterUITheme::StyleButton(CreateButton, !bBusyNow && bSearched && Found.Num() == 0);
+	ServerUI::Word(CreateButton, !bBusyNow && bSearched && Found.Num() == 0);
 	List->SetIsEnabled(!bBusyNow);
 }
 
@@ -500,6 +561,7 @@ void UServerListPanel::SetBusy(bool bBusy, const FString& Status)
 void UServerListPanel::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	SetRenderOpacity(FMath::Min(1.f, GetRenderOpacity() + InDeltaTime * 6.f));
 	const bool bTyping = CodeRow && CodeRow->GetVisibility() == ESlateVisibility::Visible;
 	const bool bCreating = Menu.IsValid() && Menu->IsCreatePageOpen();
 	if (!bBusyNow && !bSearching && !bTyping && !bCreating && FPlatformTime::Seconds() > NextSearch) Search();
@@ -511,7 +573,7 @@ FReply UServerListPanel::NativeOnKeyDown(const FGeometry& MyGeometry, const FKey
 	if (Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right)
 	{
 		if (CodeRow && CodeRow->GetVisibility() == ESlateVisibility::Visible) OnCodeCancel();
-		else if (!bBusyNow) OnBack();
+		else OnBack();
 		return FReply::Handled();
 	}
 	if (Key == EKeys::F5 || Key == EKeys::Gamepad_FaceButton_Top)
@@ -525,7 +587,7 @@ FReply UServerListPanel::NativeOnKeyDown(const FGeometry& MyGeometry, const FKey
 void UServerListPanel::SetFilter(int32 InFilter)
 {
 	Filter = InFilter;
-	for (int32 i = 0; i < FilterButtons.Num(); ++i) FShooterUITheme::StyleButton(FilterButtons[i], i == Filter + 1);
+	for (int32 i = 0; i < FilterButtons.Num(); ++i) ServerUI::Word(FilterButtons[i], i == Filter + 1);
 	Rebuild();
 }
 
@@ -572,7 +634,7 @@ void UServerListPanel::AskForCode(bool bAsk)
 	CodeRow->SetVisibility(bAsk ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (!bAsk) return;
 	CodeBox->SetText(FText::GetEmpty());
-	StatusText->SetText(FText::FromString(TEXT("ASK THE HOST FOR THE CODE")));
+	StatusText->SetText(FText::FromString(TEXT("ASK THE HOST FOR THE PASSWORD")));
 	CodeBox->SetKeyboardFocus();
 }
 
@@ -582,7 +644,7 @@ void UServerListPanel::OnCodeJoin()
 	if (Code.IsEmpty() || bBusyNow) return;
 	if (!UMultiplayerSessionsSubsystem::IsCodeRight(Pending, Code))
 	{
-		StatusText->SetText(FText::FromString(TEXT("WRONG CODE")));
+		StatusText->SetText(FText::FromString(TEXT("WRONG PASSWORD")));
 		CodeBox->SetText(FText::GetEmpty());
 		CodeBox->SetKeyboardFocus();
 		return;

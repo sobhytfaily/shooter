@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameState.h"
 #include "Shooter/Team.h"
+#include "Shooter/Search/SearchMvp.h"
 #include "ShooterGameState.generated.h"
 
 UENUM()
@@ -23,7 +24,7 @@ struct FSearchRound
 	UPROPERTY() ERoundEnd How = ERoundEnd::None;
 	UPROPERTY() ETeam Winner = ETeam::ET_NoTeam;
 	UPROPERTY() uint8 Round = 0;          // counts from 1
-	UPROPERTY() uint8 RoundsToWin = 4;
+	UPROPERTY() uint8 RoundsToWin = 7;
 	UPROPERTY() uint8 AliveGreen = 0;
 	UPROPERTY() uint8 AliveGrey = 0;
 	UPROPERTY() bool bSwitched = false;   // the sides have just been switched
@@ -41,6 +42,8 @@ class SHOOTER_API AShooterGameState : public AGameState
 	GENERATED_BODY()
 public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	/** On a client: the rules are known now, so what belongs to other modes goes */
+	virtual void ReceivedGameModeClass() override;
 	void UpdateTopScore(class AShooterPlayerState* ScoringPlayer);
 	// Server only: rebuilds TopScore/TopScoringPlayers from PlayerArray, skipping ExcludedPlayer (a leaving player)
 	void RecomputeTopScore(class AShooterPlayerState* ExcludedPlayer = nullptr);
@@ -51,7 +54,15 @@ public:
 	FSearchRound Search;
 	UPROPERTY(Replicated)
 	TObjectPtr<class ABomb> Bomb;
+	/** The best of the winners: of the last round while it is over, of the match at its end */
+	UPROPERTY(Replicated)
+	FSearchMvp RoundMvp;
+	UPROPERTY(Replicated)
+	FSearchMvp MatchMvp;
 	bool IsSearch() const { return Search.Phase != ESearchPhase::None; }
+	/** On screen green stands left and grey right. In Search and Destroy your own team is always left: at half time everybody
+	 *  changes sides with their points, and the number a player was watching would jump to the other end */
+	bool ShowsGreyFirst(ETeam Mine) const { return IsSearch() && Mine == ETeam::ET_GreyTeam; }
 	/** Server: changes it and tells the player on this machine */
 	void SetSearch(const FSearchRound& New);
 	UFUNCTION()

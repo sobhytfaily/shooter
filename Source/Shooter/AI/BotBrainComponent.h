@@ -44,6 +44,7 @@ public:
 	bool IsAtHome() const;
 	/** For the log */
 	FString Describe() const;
+	bool IsRunningToCover() const { return State == EBotBrainState::Cover && !bCoverArrived; }
 
 	// Seconds between brain updates
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Brain", meta = (ClampMin = "0.05"))
@@ -145,6 +146,54 @@ private:
 	float CrouchUntil = 0.f;
 	bool bBotCrouching = false;
 
+	// ---- Aiming down sights, implemented in BotBrainAiming.cpp ----
+	/** Raises and lowers the sights as a player would. Whether they are up is the pawn's own state (IsAimingConst) */
+	void UpdateSights(class AShooterCharacter* Pawn, class AShooterAIController* AI, bool bHaveTarget, const struct FBotTargetMemory& Target, float Now);
+	void LowerSights(class AShooterCharacter* Pawn, float Now);
+	/** Nobody starts to shoot while the sights are still coming up, and a scoped rifle never fires far from the hip */
+	bool AreSightsReady(class AShooterCharacter* Pawn, float Distance, float Now) const;
+	/** Stands in the scope: does not walk until the shot is out */
+	bool IsHoldingScope(class AShooterCharacter* Pawn, float Now) const;
+	TWeakObjectPtr<class AWeapon> SightsGun;
+	uint8 SightsFor = 0;                 // what they were thought about for: nothing, a fight, a place to watch
+	bool bWantsSights = false;
+	float SightsWantedAt = 0.f;          // from then on they come up
+	float SightsChangedAt = -1000.f;
+	float SightsSettledAt = 0.f;
+	float NextSightsThink = 0.f;
+	float SightsShotAt = -1000.f;        // the last shot of a bolt gun, and until when the bolt keeps the hand busy
+	float SightsRestUntil = 0.f;
+
+	// ---- Who goes where, implemented in BotBrainRoutes.cpp ----
+	static const UBotBrainComponent* BrainOf(const class AShooterCharacter* Who);
+	/** The side of the map for this life: -0.67 left, 0 the middle, 0.67 right (FBotArea::Aside). Few of the team have it, and it is another one than before */
+	void DrawSide(class AShooterCharacter* Pawn, float Now);
+	void NoteGround(class AShooterCharacter* Pawn, float Now);
+	/** Standing on something no way leads from (the rail of a ladder, a roof edge): straight down onto the nearest ground. True: on it */
+	bool LeaveLedge(class AShooterCharacter* Pawn, class AShooterAIController* AI, bool bVisible, const struct FBotTargetMemory& Target, float Now);
+	float NextLedgeLook = 0.f, LedgeUntil = 0.f;
+	int32 LedgeCount = 0;
+	/** The next stretch of ground to look at: on the own side, not seen for a while, nobody of the team there */
+	bool PickArea(class AShooterCharacter* Pawn, FVector& OutGoal, FVector& OutLookDir);
+	/** Something is going on there. False: enough of them are there already or on the way */
+	bool IsWorthGoing(class AShooterCharacter* Pawn, const FVector& Place, int32 Enough, bool bAlsoNear = false) const;
+	/** The next point on the way to a far goal, round the own side */
+	FVector NextOnWay(class AShooterCharacter* Pawn, const FVector& Goal);
+	float Side = 0.f;
+	bool bHasSide = false;
+	float SideUntil = 0.f;
+	float NextGroundLook = 0.f;
+	FVector HeardAt = FVector::ZeroVector;         // a fight the others went to: looked for from another side
+	float HeardTime = -100.f;
+	TMap<int32, float> BeenAt;                     // areas, and when
+	bool bLongWay = false;                         // the team goal may be reached round a side
+	bool bWayRound = false;
+	FVector WayTo = FVector::ZeroVector, WayVia = FVector::ZeroVector;
+	bool bChaseRound = false;
+	int32 SearchGroup = INDEX_NONE;                // attackers go in two groups, each by its own way (FSearchTactics::Via)
+	bool bPassedVia = false;
+	FVector FollowSpot = FVector::ZeroVector;      // near the player
+
 	// ---- Team play (T-0027 team deathmatch, T-0028 capture the flag), implemented in BotBrainTeam.cpp ----
 	bool bTeamsMatch = false;
 	bool bHurtsMates = false;   // this mode has friendly damage
@@ -222,7 +271,8 @@ private:
 	void EnterState(EBotBrainState NewState, float Now);
 	void EnterRoam(float Now);
 	void EnterEngage(float Now);
-	void EnterChase(const FVector& Goal, float Now);
+	/** bRound: not straight there but round the own side, others are on the straight way already */
+	void EnterChase(const FVector& Goal, float Now, bool bRound = false);
 	void EnterSearch(const FVector& Center, float Now);
 
 	void UpdateRoam(class AShooterCharacter* Pawn, class AShooterAIController* AI, float Now);

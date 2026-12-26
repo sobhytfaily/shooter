@@ -19,8 +19,10 @@ struct FReloadKey
 	/** Where the knuckles point, and which way the thumb side faces */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Reload") FVector Fingers = FVector(0.f, 1.f, 0.f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Reload") FVector Thumb = FVector(0.f, 0.f, 1.f);
-	/** Opens the fingers, degrees per joint */
+	/** Opens the fingers, degrees per joint. Below 0: closed on the slide, -1 = all the way */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Reload") float Open = 0.f;
+	/** 1 = the hand has hold of the slide: Wrist is given for the closed slide and moves with the real one, so it never slips on it */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Reload") float Slide = 0.f;
 };
 
 /** A sound at a share of the reload */
@@ -33,6 +35,8 @@ struct FReloadCue
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Reload") float Volume = 1.f;
 	/** How hard the gun jolts in the hands with it */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Reload") float Jolt = 0.f;
+	/** Only when the gun was shot empty: the bolt goes home */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Reload") bool bEmptyOnly = false;
 };
 
 UENUM(BlueprintType)

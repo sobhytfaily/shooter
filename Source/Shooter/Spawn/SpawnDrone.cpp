@@ -46,7 +46,7 @@ ASpawnDrone::ASpawnDrone()
 	Drone->SetRelativeScale3D(FVector(SpawnDrone::DroneSize));
 }
 
-ASpawnDrone* ASpawnDrone::Send(AShooterCharacter* Soldier, bool bPrint)
+ASpawnDrone* ASpawnDrone::Send(AShooterCharacter* Soldier)
 {
 	UWorld* World = Soldier ? Soldier->GetWorld() : nullptr;
 	if (World == nullptr || World->GetNetMode() == NM_DedicatedServer || Soldier->GetMesh() == nullptr) return nullptr;
@@ -57,21 +57,16 @@ ASpawnDrone* ASpawnDrone::Send(AShooterCharacter* Soldier, bool bPrint)
 	ASpawnDrone* New = World->SpawnActor<ASpawnDrone>(ASpawnDrone::StaticClass(), FTransform(Soldier->GetActorLocation()), Params);
 	if (New == nullptr) return nullptr;
 	New->Soldier = Soldier;
-	New->bPrint = bPrint;
 	New->Side = FMath::RandBool() ? 1.f : -1.f;
 	New->ConeCopy = New->Cone->CreateDynamicMaterialInstance(0, New->ConeLook);
 	New->Tick(0.f);
 	return New;
 }
 
-void ASpawnDrone::Wrap(UMeshComponent* Mesh, TObjectPtr<UMaterialInterface>& Own, TObjectPtr<UMaterialInstanceDynamic>& Copy)
+UMaterialInstanceDynamic* ASpawnDrone::Dress(UMaterialInterface* Look, UMaterialInterface* Own, UObject* Outer)
 {
-	if (Mesh == nullptr || PrintLook == nullptr) return;
-	UMaterialInterface* Now = Mesh->GetMaterial(0);
-	if (Now == nullptr || (Copy && Now == Copy)) return;
-	// New, or the team's clothes have just arrived
-	Own = Now;
-	Copy = UMaterialInstanceDynamic::Create(PrintLook, this);
+	if (Look == nullptr || Own == nullptr) return nullptr;
+	UMaterialInstanceDynamic* Copy = UMaterialInstanceDynamic::Create(Look, Outer);
 	UTexture* Picture = nullptr;
 	if (!Own->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("Sheet")), Picture))
 	{
@@ -83,6 +78,17 @@ void ASpawnDrone::Wrap(UMeshComponent* Mesh, TObjectPtr<UMaterialInterface>& Own
 	FLinearColor Tint = FLinearColor::White;
 	Own->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("Tint")), Tint);
 	Copy->SetVectorParameterValue(TEXT("Tint"), Tint);
+	return Copy;
+}
+
+void ASpawnDrone::Wrap(UMeshComponent* Mesh, TObjectPtr<UMaterialInterface>& Own, TObjectPtr<UMaterialInstanceDynamic>& Copy)
+{
+	if (Mesh == nullptr || PrintLook == nullptr) return;
+	UMaterialInterface* Now = Mesh->GetMaterial(0);
+	if (Now == nullptr || (Copy && Now == Copy)) return;
+	// New, or the team's clothes have just arrived
+	Own = Now;
+	Copy = Dress(PrintLook, Own, this);
 	Mesh->SetMaterial(0, Copy);
 }
 
@@ -110,12 +116,12 @@ void ASpawnDrone::Finish()
 	bDone = true;
 	LeftAt = Age;
 	LeaveFrom = Drone->GetComponentLocation();
-	if (bPrint) Unwrap();
+	Unwrap();
 }
 
 void ASpawnDrone::EndPlay(const EEndPlayReason::Type Reason)
 {
-	if (bPrint) Unwrap();
+	Unwrap();
 	Super::EndPlay(Reason);
 }
 
@@ -126,18 +132,17 @@ void ASpawnDrone::Tick(float DeltaTime)
 	const bool bFirst = Age == 0.f;
 	Age += DeltaTime;
 	AShooterCharacter* Who = Soldier.Get();
-	if (Who && bPrint && Who->IsElimed()) { Finish(); Who = nullptr; }
+	if (Who && Who->IsElimed()) { Finish(); Who = nullptr; }
 	if (Who == nullptr && !bDone) Finish();
 
 	if (Who && !bDone)
 	{
 		Wrap(Who->GetMesh(), BodyOwn, BodyCopy);
-		if (bPrint) Wrap(Who->GetHeadwear(), HeadOwn, HeadCopy);
-		// A fallen one no longer moves the capsule: follow the body
+		Wrap(Who->GetHeadwear(), HeadOwn, HeadCopy);
 		const FVector Hips = Who->GetMesh()->GetSocketLocation(TEXT("pelvis")), Head = Who->GetMesh()->GetSocketLocation(TEXT("head"));
-		const FVector Mid = bPrint ? Hips * 0.6 + Head * 0.4 : (Hips + Head) * 0.5;
+		const FVector Mid = Hips * 0.6 + Head * 0.4;
 		const FVector Under = FVector(Mid.X, Mid.Y, Who->GetActorLocation().Z - Who->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-		Feet = bFirst ? Under : bPrint ? FMath::VInterpTo(Feet, Under, DeltaTime, 25.f) : FMath::VInterpTo(Feet, Under, DeltaTime, 6.f);
+		Feet = bFirst ? Under : FMath::VInterpTo(Feet, Under, DeltaTime, 25.f);
 		if (bFirst)
 		{
 			FHitResult Roof;
@@ -145,32 +150,26 @@ void ASpawnDrone::Tick(float DeltaTime)
 			const FVector From = Who->GetActorLocation();
 			if (GetWorld()->LineTraceSingleByChannel(Roof, From, From + FVector(0.f, 0.f, 320.f), ECC_Visibility, Params)) Hover = FMath::Clamp(Roof.ImpactPoint.Z - Feet.Z - 22.f, 190.f, 255.f);
 		}
-		if (bPrint)
+		// The gun comes last, once there are hands to hold it
+		AWeapon* Gun = Who->GetCombat() ? Who->GetCombat()->GetHudEquippedWeapon() : nullptr;
+		if (Gun && Held.Get() != Gun && !Who->IsUsingBomb())
 		{
-			// The gun comes last, once there are hands to hold it
-			AWeapon* Gun = Who->GetCombat() ? Who->GetCombat()->GetHudEquippedWeapon() : nullptr;
-			if (Gun && Held.Get() != Gun && !Who->IsUsingBomb())
-			{
-				if (Held.IsValid()) Held->SetActorHiddenInGame(false);
-				Held = Gun;
-				Gun->SetActorHiddenInGame(true);
-			}
+			if (Held.IsValid()) Held->SetActorHiddenInGame(false);
+			Held = Gun;
+			Gun->SetActorHiddenInGame(true);
 		}
 	}
 
-	const float Start = bPrint ? PrintStart : TakeStart, End = bPrint ? PrintEnd : TakeEnd;
-	const float T = FMath::Clamp((Age - Start) / (End - Start), 0.f, 1.f);
-	const float Tall = bPrint ? 196.f : 120.f;
-	const float Front = bPrint ? FMath::Lerp(-4.f, Tall, T) : FMath::Lerp(Tall, -6.f, Ease(T));
+	const float Front = FMath::Lerp(-4.f, 196.f, FMath::Clamp((Age - PrintStart) / (PrintEnd - PrintStart), 0.f, 1.f));
 	if (!bDone)
 	{
-		SetFront(Feet.Z + (bPrint || Age > Start ? Front : 1.e5f));
-		if (bPrint && Held.IsValid() && Front > 150.f) { Held->SetActorHiddenInGame(false); }
-		if (Age >= End) Finish();
+		SetFront(Feet.Z + Front);
+		if (Held.IsValid() && Front > 150.f) Held->SetActorHiddenInGame(false);
+		if (Age >= PrintEnd) Finish();
 	}
 
 	// The drone: floats in a little from above, hangs still while it works, and rises out of sight
-	const float Come = bPrint ? PrintStart + 0.25f : TakeStart;
+	const float Come = PrintStart + 0.25f;
 	FVector At = Feet + FVector(0.f, 0.f, Hover + FMath::Sin(Age * 3.f) * 2.f);
 	const FRotator Turn(0.f, Age * 25.f * Side, 0.f);
 	float Size = 1.f;
@@ -190,7 +189,7 @@ void ASpawnDrone::Tick(float DeltaTime)
 	Drone->SetWorldScale3D(FVector(DroneSize * FMath::Max(Size, 0.01f)));
 
 	// A faint light down to where it works
-	const float Fade = bDone ? FMath::Clamp(1.f - (Age - LeftAt) / 0.3f, 0.f, 1.f) : Ease((Age - Start + 0.1f) / 0.2f);
+	const float Fade = bDone ? FMath::Clamp(1.f - (Age - LeftAt) / 0.3f, 0.f, 1.f) : Ease((Age - PrintStart + 0.1f) / 0.2f);
 	const bool bOwnEyes = Who && Who->IsInFirstPersonView();
 	for (UStaticMeshComponent* Each : { Drone.Get(), Cone.Get() }) Each->SetOwnerNoSee(bOwnEyes);
 	Cone->SetVisibility(Fade > 0.f);

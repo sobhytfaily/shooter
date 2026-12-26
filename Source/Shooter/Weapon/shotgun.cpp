@@ -6,6 +6,7 @@
 #include "Engine/SkeletalMeshSocket.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Kismet/GameplayStatics.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
@@ -43,9 +44,11 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
         TMap<AShooterCharacter*, uint32> HeadShotHitMap; //Maps hit character to number of headshots
         TMap<AShooterCharacter*, float> DistanceMap; //Maps hit character to average distance (for falloff)
 
-        int32 Pellet = 0;
+        int32 Pellet = 0, Number = -1;
+        uint32 HeadPellets = 0;
         for (auto HitTarget : HitTargets)
         {
+            ++Number;
             FHitResult FireHit;
             WeaponTraceHit(Start, HitTarget, FireHit);
             ASmashProps::Shot(OwnerPawn, Start, FireHit.ImpactPoint, 1.3f);
@@ -68,6 +71,7 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
 
                 if (bHeadShot)
                 {
+                    if (Number < 32) HeadPellets |= 1u << Number;
                     if (HeadShotHitMap.Contains(ShooterCharacter)) HeadShotHitMap[ShooterCharacter]++;
                     else HeadShotHitMap.Emplace(ShooterCharacter, 1);
                 }
@@ -79,7 +83,8 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
 
                 // A little blood; a full splash for every third pellet only, or a close shot is a red cloud
                 AShotMarks::Blood(this, FireHit, FireHit.ImpactPoint - Start, 0.8f, Pellet++ % 3 == 0);
-                if (HitSound)
+                const UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+                if (HitSound && !(Audio && Audio->HasSet(TEXT("Hit_Flesh"))))   // the blood brings its own
                 {
                     UGameplayStatics::PlaySoundAtLocation(
                         this,
@@ -156,11 +161,13 @@ void Ashotgun::FireShotgun(const TArray<FVector_NetQuantize>& HitTargets)
             PlayerController = PlayerController == nullptr ? Cast<AShooterPlayerController>(InstigatorController) : PlayerController;
             if (PlayerCharacter && PlayerController && PlayerCharacter->GetLagCompansationComponent() && PlayerCharacter->IsLocallyControlled())
             {
+                UE_LOG(LogTemp, Verbose, TEXT("[Claim] sent: shell"));
                 PlayerCharacter->GetLagCompansationComponent()->ShotgunServerScoreRequest(
                     HitCharacters,
                     Start,
                     HitTargets,
-                    PlayerController->GetServerTime() - PlayerController->SingleTripTime
+                    PlayerController->GetServerTime() - PlayerController->SingleTripTime,
+                    HeadPellets
                 );
             }
         }

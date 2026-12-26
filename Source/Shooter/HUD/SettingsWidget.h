@@ -1,5 +1,5 @@
-// Settings screen, built entirely in code (no Widget Blueprint). Used by the in-game Esc menu (UReturnToMainMenu
-// embeds it and adds Resume / Leave Match to the footer) and by the main menu's Settings button.
+// Settings screen, built entirely in code (no Widget Blueprint). Opened by the menu of a match (UReturnToMainMenu)
+// and by the main menu; it closes itself.
 //
 // Adding a setting = one AddSelectorRow(...) call in USettingsWidget::BuildSettings with a label, the option names,
 // the current index and a lambda that applies + saves the choice.
@@ -22,6 +22,27 @@ class UScrollBox;
 class USettingsDropdownRow;
 class USettingsWidget;
 
+// What every row of the settings has: a ground that shows where the mouse is, and where a controller stands
+UCLASS(Abstract)
+class SHOOTER_API USettingsRow : public UUserWidget
+{
+	GENERATED_BODY()
+public:
+	void Mark(bool bNow) { bMarked = bNow; Paint(); }
+protected:
+	void Hover(bool bNow) { bUnderMouse = bNow; Paint(); }
+	// The name at the left, with the gold dash that grows in front of it while the row is the one in question
+	void AddLabel(class UHorizontalBox* Row, const FString& Label, const FSlateFontInfo& Font);
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
+	UPROPERTY() TObjectPtr<UBorder> Background;
+private:
+	void Paint();
+	bool bMarked = false, bUnderMouse = false;
+	float Lit = 0.f;
+	UPROPERTY() TObjectPtr<class USizeBox> Dash;
+	UPROPERTY() TObjectPtr<UTextBlock> Name;
+};
+
 // One clickable entry in a dropdown list
 UCLASS()
 class SHOOTER_API USettingsDropdownItem : public UUserWidget
@@ -42,7 +63,7 @@ private:
 
 // "LABEL   [ VALUE  v ]" row that opens an inline list of all options
 UCLASS()
-class SHOOTER_API USettingsDropdownRow : public UUserWidget
+class SHOOTER_API USettingsDropdownRow : public USettingsRow
 {
 	GENERATED_BODY()
 public:
@@ -51,6 +72,8 @@ public:
 	void Select(int32 NewIndex);
 protected:
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual void NativeOnFocusLost(const FFocusEvent& Event) override;
 	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
 private:
@@ -58,6 +81,7 @@ private:
 	void RebuildList();
 	TArray<FString> Options;
 	int32 Index = 0;
+	int32 Marked = 0;   // where a controller or the arrow keys stand in the open list
 	bool bListOpen = false;
 	FSlateFontInfo ItemFont;
 	TFunction<void(int32)> OnChanged;
@@ -69,16 +93,19 @@ private:
 
 // One "LABEL   <  VALUE  >" row
 UCLASS()
-class SHOOTER_API USettingsSelectorRow : public UUserWidget
+class SHOOTER_API USettingsSelectorRow : public USettingsRow
 {
 	GENERATED_BODY()
 public:
 	void Setup(const FString& Label, const TArray<FString>& InOptions, int32 InIndex, TFunction<void(int32)> InOnChanged,
 		const FSlateFontInfo& LabelFont, const FSlateFontInfo& ValueFont);
 	void SetIndex(int32 NewIndex);   // updates the display only (no callback)
+	void SetQuality(int32 Level);    // the same for a quality; below 0: the parts differ, so it is none of them
 	int32 GetIndex() const { return Index; }
+	UWidget* GetFocusTarget() const;
 
 protected:
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
 
@@ -91,7 +118,6 @@ private:
 	TArray<FString> Options;
 	int32 Index = 0;
 	TFunction<void(int32)> OnChanged;
-	UPROPERTY() TObjectPtr<UBorder> Background;
 	UPROPERTY() TObjectPtr<UTextBlock> ValueText;
 	UPROPERTY() TObjectPtr<UButton> PrevButton;
 	UPROPERTY() TObjectPtr<UButton> NextButton;
@@ -99,13 +125,16 @@ private:
 
 // "LABEL   ----|----   VALUE" row
 UCLASS()
-class SHOOTER_API USettingsSliderRow : public UUserWidget
+class SHOOTER_API USettingsSliderRow : public USettingsRow
 {
 	GENERATED_BODY()
 public:
 	void Setup(const FString& Label, float Min, float Max, float Value, TFunction<FString(float)> InFormat, TFunction<void(float)> InOnChanged,
 		const FSlateFontInfo& LabelFont, const FSlateFontInfo& ValueFont);
+	UWidget* GetFocusTarget() const;
 protected:
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& Event) override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
 private:
@@ -114,7 +143,6 @@ private:
 	float Low = 0.f, High = 1.f;
 	TFunction<FString(float)> Format;
 	TFunction<void(float)> OnChanged;
-	UPROPERTY() TObjectPtr<UBorder> Background;
 	UPROPERTY() TObjectPtr<USlider> Slider;
 	UPROPERTY() TObjectPtr<UTextBlock> ValueText;
 };
@@ -127,7 +155,6 @@ class SHOOTER_API USettingsTab : public UUserWidget
 public:
 	void Setup(const FString& Label, const FSlateFontInfo& Font, TFunction<void()> InOnPicked);
 	void SetActive(bool bNow);
-	void SetTabFont(const FSlateFontInfo& Font);
 protected:
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
@@ -142,7 +169,7 @@ private:
 
 // "ACTION   [ KEY ]" row: click it, then press the new key
 UCLASS()
-class SHOOTER_API USettingsKeyRow : public UUserWidget
+class SHOOTER_API USettingsKeyRow : public USettingsRow
 {
 	GENERATED_BODY()
 public:
@@ -163,7 +190,6 @@ private:
 	bool bGamepad = false;
 	bool bListening = false;
 	TWeakObjectPtr<USettingsWidget> Owner;
-	UPROPERTY() TObjectPtr<UBorder> Background;
 	UPROPERTY() TObjectPtr<UBorder> Chip;
 	UPROPERTY() TObjectPtr<UTextBlock> KeyText;
 };
@@ -173,41 +199,46 @@ class SHOOTER_API USettingsWidget : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	// Small amber line above the title ("PAUSED" in game, "OPTIONS" in the main menu)
-	void SetKicker(const FString& Text);
-	// Font for headings (the game's display font); labels/values use a clean sans
-	void SetDisplayFont(const FSlateFontInfo& Font);
-	// Adds a button to the footer (styled by the theme). Existing buttons (e.g. a bound Leave button) can be moved in.
+	// Adds a button to the footer
 	UButton* AddFooterButton(const FString& Label, bool bPrimary);
-	void AddExistingFooterButton(UButton* Button, const FString& Label, bool bPrimary);
-	// Flexible gap: buttons added after it sit at the right edge of the footer
-	void AddFooterSpacer();
 
 	/** 0 video, 1 audio, 2 controls, 3 keyboard, 4 controller */
 	void ShowTab(int32 Index);
+	/** LB and RB go through the tabs. Unhandled for every other key */
+	FReply TurnPage(const FKey& Key);
 	/** A key changed: all rows show their keys again, with a word about a swap */
 	void OnKeysChanged(const TCHAR* Traded);
 	/** What the line above the footer says */
 	void SetHint(const FString& Text);
 
 	// Opens the screen on top of the main menu with a Back button
-	static USettingsWidget* OpenFromMainMenu(APlayerController* PC, const FSlateFontInfo& DisplayFont);
+	static USettingsWidget* Open(APlayerController* PC);
 
 protected:
 	virtual void NativeOnInitialized() override;
 
 private:
+	TWeakObjectPtr<USettingsRow> MarkedRow;
 	void BuildLayout();
 	void BuildSettings(UVerticalBox* Body);
 	void BuildAudio(UVerticalBox* Body);
 	void BuildControlOptions(UVerticalBox* Body);
 	void BuildKeys(UVerticalBox* Body, bool bGamepad);
 	void BuildUpscalingRows();
+	void BuildResolutionRow();
+	void RefreshDisplay();
+	UFUNCTION() void OnKeepClicked();
+	/** What a controller stands on first after a change of tab */
+	UWidget* GetFirstRow(int32 Tab) const;
+	int32 ShownTab = 0;
+	FIntPoint ShownSize = FIntPoint::ZeroValue;
+	int32 ShownMode = INDEX_NONE;
 	void AddSection(UVerticalBox* Body, const FString& Title);
 	USettingsSelectorRow* AddSelectorRow(UVerticalBox* Body, const FString& Label, const TArray<FString>& Options, int32 Index, TFunction<void(int32)> OnChanged);
 	USettingsDropdownRow* AddDropdownRow(UVerticalBox* Body, const FString& Label, const TArray<FString>& Options, int32 Index, TFunction<void(int32)> OnChanged);
 	UTextBlock* MakeText(const FString& Text, const FSlateFontInfo& Font, const FLinearColor& Color);
-	FSlateFontInfo Display(int32 Size) const;
+	static FSlateFontInfo Display(int32 Size);
+	static FSlateFontInfo Caps();
 	static FSlateFontInfo Body(int32 Size, bool bBold = false);
 	void StyleFooterButton(UButton* Button, const FString& Label, bool bPrimary);
 	void RefreshScalabilityRows();
@@ -215,13 +246,12 @@ private:
 	USettingsSliderRow* AddSliderRow(UVerticalBox* Box, const FString& Label, float Min, float Max, float Value, TFunction<FString(float)> Format, TFunction<void(float)> OnChanged);
 	void RefreshLook();
 	UFUNCTION() void OnBackClicked();
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual void NativeOnFocusChanging(const FWeakWidgetPath& Previous, const FWidgetPath& Path, const FFocusEvent& Event) override;
 
-	FSlateFontInfo DisplayFont;
-	bool bHasDisplayFont = false;
 
-	UPROPERTY() TObjectPtr<UTextBlock> KickerText;
 	UPROPERTY() TObjectPtr<UTextBlock> TitleText;
-	UPROPERTY() TArray<TObjectPtr<UTextBlock>> HeadingTexts;
 	UPROPERTY() TObjectPtr<UHorizontalBox> Footer;
 	UPROPERTY() TArray<TObjectPtr<USettingsTab>> Tabs;
 	UPROPERTY() TArray<TObjectPtr<UScrollBox>> Pages;
@@ -230,4 +260,8 @@ private:
 	UPROPERTY() TArray<TObjectPtr<USettingsSelectorRow>> ScalabilityRows;   // per-feature quality rows, refreshed when Overall changes
 	UPROPERTY() TObjectPtr<USettingsSelectorRow> OverallRow;
 	UPROPERTY() TObjectPtr<UVerticalBox> UpscalingBox;
+	UPROPERTY() TObjectPtr<USettingsSelectorRow> ModeRow;
+	UPROPERTY() TObjectPtr<UVerticalBox> ResolutionBox;
+	UPROPERTY() TObjectPtr<UHorizontalBox> KeepRow;   // "keep this picture?", only after a change to exclusive full screen
+	UPROPERTY() TObjectPtr<UTextBlock> KeepText;
 };

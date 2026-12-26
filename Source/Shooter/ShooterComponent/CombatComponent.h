@@ -18,10 +18,17 @@ class SHOOTER_API UCombatComponent : public UActorComponent
 public:	
 
 	UCombatComponent();
+	friend struct FPhotoHands;   // Dev/PhotoSet.cpp
+	friend class UPlaytestSubsystem;
 	friend class AShooterCharacter;
+	friend class AMenuActor;
+	friend class UKnifeComponent;
+	friend struct FSearchHands;
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void PreNetReceive() override;
+	virtual void PostNetReceive() override;
 	void EquipWeapon(class AWeapon* Weapon);
 	void SwapWeapon();
 	void ReloadEmptyWeapon();
@@ -41,7 +48,11 @@ public:
 	TObjectPtr<class UStaticMesh> HolsterMesh;
 	void UpdateHolster();
 	/** A place on the standing figure, as it lies on the right thigh bone */
-	bool OnThigh(const FQuat& Turn, const FVector& Place, FTransform& Out) const;
+	bool OnThigh(const FQuat& Turn, const FVector& Place, FTransform& Out, bool bLeft = false) const;
+	/** With the knife out two long guns hang on the back: the second one the other way round and further out, so they cross instead of lying in each other */
+	void CrossOnBack(AActor* Gun) const;
+	UPROPERTY(EditAnywhere, Category = "Holster")
+	float SecondGunOut = 7.f;
 	/** Muzzle down, grip to the rear: from the thigh bone, out to the side / forward / up, in cm and the standing pose */
 	UPROPERTY(EditAnywhere, Category = "Holster")
 	FVector HolsterPistol = FVector(10.f, -8.f, -8.f);
@@ -53,14 +64,26 @@ public:
 	void AttachFlagToLeftHand(AWeapon* Flag);
 
 	void DropEquippedWeapon();
+	/** The player lets go of the gun in the hand: it falls and lies there for anybody. The other one comes up, or the knife if there is none */
+	void DropWeapon();
+	/** The gun on the back and the one that was in the hand change places while both hang there */
+	void TurnGuns();
+	bool KnifeOut() const;
 	void Reload();
 	void FireButtonPressed(bool bPressed);
 	/** Auto, burst, single, auto: rifles only */
 	void NextFireMode();
+	void ToggleLaser();
+	bool IsLaserOn() const { return bLaserOn; }
+	double LaserChanged = -100.0;   // for the HUD
 	/** Sniper scope: how far it is zoomed. Way 1 = closer, -1 = further out, 0 = the next step round */
 	void StepScope(int32 Way);
 	static constexpr float ScopeFovs[3] = { 28.f, 15.f, 8.2f };
 	static constexpr int32 ScopeTimes[3] = { 4, 8, 14 };
+	/** The scope in hand: how many magnifications it has, and the one it is set to. One that was put on the gun brings its own */
+	int32 GetScopeSteps() const;
+	int32 GetScopeTimes() const;
+	float GetScopeFov() const;
 	inline static int32 ScopeStep = 1;              // this player's, kept over lives and rounds
 	double ScopeSteppedAt = -100.0;   // FPlatformTime
 	inline static bool bKnowsScopeZoom = false;     // has used it: no more hint
@@ -70,11 +93,19 @@ public:
 	void JumpToShotgunEnd();
 	/** Server: adds carried ammo. Returns false (nothing added) for an untracked type or when already at MaxCarriedAmmo. */
 	bool PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount);
+	/** Owner on a client: counts the rounds in before the server's word has made its trip. False: rather wait for it */
+	bool PredictAmmo(const AActor* From, EWeaponType Type, int32 Amount);
+	/** The server did not give them: out again */
+	void ForgetAmmo(const AActor* From);
+	/** Which gun the rounds are for */
+	EWeaponType AmmoGoesTo(EWeaponType Type) const;
 	/** Server: add frags / smokes up to the carry limit. False when already full. */
 	bool PickUpGrenades(bool bSmoke, int32 Amount);
 
 	/** Server: the rifle a round starts with goes into the hands, the pistol moves to the back */
 	void TakeStartRifle(class AWeapon* Rifle);
+	/** Server: the other side's starting pistol in place of this one, in the hand or on the back */
+	void ReplaceStartPistol(class AWeapon* Old, class AWeapon* New);
 
 	bool bLocallyReloading = false;
 
@@ -101,6 +132,15 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerFinishSwap();
 
+	UFUNCTION(Server, Reliable)
+	void ServerDropWeapon(AWeapon* Gun);
+	bool CanDropWeapon() const;
+	void LetGo();
+	/** Owner on a client: asked to drop this one. No more shots from it on its way down */
+	TWeakObjectPtr<AWeapon> LettingGo;
+	double LetGoUntil = 0.0;
+	bool IsLettingGo() const;
+
 	UFUNCTION()void OnRep_EuippedWeapon();
 	UFUNCTION()void OnRep_SecondaryWeapon();
 
@@ -126,24 +166,24 @@ protected:
 	// Server-side fire validation (NET-001). Each accepted shot costs weapon FireDelay * this scale
 	// (<1 tolerates jitter) of "fire time debt"; the debt drains in real time.
 	UPROPERTY(EditAnywhere, Category = "Validation")
-	float MinFireIntervalScale = 0.8f;
-	// Extra debt (seconds) allowed so packets bunched by jitter are not rejected
+	float MinFireIntervalScale = 0.9f;
+	// Extra debt (seconds) allowed so packets bunched by jitter are not rejected. A lost packet holds up all that follow it
 	UPROPERTY(EditAnywhere, Category = "Validation")
-	float FireJitterTolerance = 0.1f;
-	float ServerFireDebt = 0.f;
+	float FireJitterTolerance = 0.5f;
 	// Extra shots allowed in a burst before the fire-rate budget rejects
 	UPROPERTY(EditAnywhere, Category = "Validation")
 	float BurstShots = 2.f;
 	// Max pellets accepted in one ServerShotgunFire
 	UPROPERTY(EditAnywhere, Category = "Validation")
 	int32 MaxShotgunPellets = 32;
-	// Server time of the last accepted ServerFire / ServerShotgunFire
-	double LastAcceptedServerFireTime = -1000.0;
 	// Returns true (and records the shot) if the server fire rate allows another shot
 	bool ConsumeServerFireBudget();
 public:
 	// Server state gates shared by ServerFire and the SSR score requests (weapon, ammo, CombatState)
 	bool CanServerAcceptShot(bool bShotgun) const;
+	/** Server: a remote player does something that needs free hands, so on their side the reload is over. Due by now, give or take the network: it is
+	 *  finished here as well. Far from due: they cut it short, and so is this one (only if bMayCut) */
+	void SettleReload(bool bMayCut);
 protected:
 
 
@@ -153,6 +193,9 @@ protected:
 	void UpdateShotBlocked();
 	UPROPERTY(EditAnywhere, Category = "Combat")
 	float ShotBlockedMinGap = 75.f;
+	// A shot aims at least this far ahead of the eye (cm)
+	UPROPERTY(EditAnywhere, Category = "Combat")
+	float NearestAim = 60.f;
 	// Only cover close to the gun counts (cm): further off, the mark only got in the way
 	UPROPERTY(EditAnywhere, Category = "Combat")
 	float ShotBlockedMaxRange = 800.f;
@@ -164,7 +207,11 @@ protected:
 public:
 		/** Crosshair, aim point and zoom run only for the player's own pawn. Called whenever controller or player state arrive, in any order */
 		void RefreshLocalControl();
+		/** A shot of the player at this machine, just before it flies: the gun, where the crosshair points from its muzzle, where each bullet goes, the cone (degrees). Only the shooting range listens */
+		DECLARE_MULTICAST_DELEGATE_FourParams(FOwnShot, class AWeapon&, const FVector&, const TArray<FVector>&, float);
+		static FOwnShot OnOwnShot;
 protected:
+		void TellShot(const TArray<FVector_NetQuantize>& Targets) const;
 
 		void SetHudCrosshairs(float DeltaTime);
 
@@ -193,10 +240,21 @@ protected:
 		bool bFlash = false;
 		UFUNCTION(Server, Reliable)
 		void ServerSetFlash(bool bNew);
+		/** Search and Destroy counts smokes and flashes apart (FSearchHands): how many there are of the kind that is not chosen */
+		UPROPERTY(Replicated)
+		int32 OtherTactical = 0;
+		/** The laser of whatever gun has one: one switch for the player, remembered like the choice above */
+		UPROPERTY(Replicated)
+		bool bLaserOn = true;
+		UFUNCTION(Server, Reliable)
+		void ServerSetLaser(bool bNew);
+		void SetLaser(bool bNew);
 		/** The player's choice of the last time, sent to the server once per life */
 		bool bFlashKnown = false;
 public:
 		TSubclassOf<class AProjectile> GetSlotClass(bool bSlot) const;
+		/** What is thrown: the frag, or the smoke or the flash */
+		TSubclassOf<class AProjectile> GetThrown(bool bSmoke, bool bFlashbang) const { return bFlashbang ? FlashClass : bSmoke ? SmokeGernadeClass : GernadeClass; }
 protected:
 
 			// Track which grenade type is being thrown
@@ -209,6 +267,11 @@ protected:
 				// Seconds into ThrowGrenadeMontage where the wind-up freezes while the button is held (tune in BP)
 				UPROPERTY(EditAnywhere, Category = "Grenade")
 				float GrenadeHoldPoseTime = 0.35f;
+				// A quick tap waits until the arm has wound up this long; holding longer changes nothing (tune in BP)
+				UPROPERTY(EditAnywhere, Category = "Grenade")
+				float MinGrenadeHoldTime = 0.42f;
+				FTimerHandle GrenadeTapTimer;
+				float GrenadePressedAt = -10.f;
 				// Montage play rate for the throw after the button is released (tune in BP)
 				UPROPERTY(EditAnywhere, Category = "Grenade")
 				float GrenadeReleasePlayRate = 1.75f;
@@ -243,6 +306,45 @@ protected:
 				void ClearStaleLocalReloading();
 				// Server: FinishSwapWeapons (attach/visibility) already ran for the current swap
 				bool bSwapAttachDone = false;
+				// A reload asked for while a gun is being drawn waits for it
+				bool bReloadAfterSwap = false;
+				float SwapWaitUntil = 0.f;
+				float ReloadCutAt = -10.f;   // when a reload was last cut short
+public:
+				bool WasJustCut() const;
+				bool IsSwapping() const;
+protected:
+				FTimerHandle SwapWaitTimer;
+				void WaitForSwap();
+	// Swaps, reloads and throws end with a mark in their clip. Should anything ever cut the clip short, this ends them instead: hands never stay locked
+	void FreeStuckHands();
+	// A swap ends by the clock: the marks in its clip are not told while a slide has the body, and the hands stayed locked until death
+	void StartSwapClock(const class UAnimMontage& Clip, float Rate);
+	void SwapIsDue(bool bEnd);
+	FTimerHandle SwapAttachTimer, SwapEndTimer;
+	FTimerHandle StuckTimer;
+	float HandsWaitSince = -1.f;
+				void ReloadAfterSwap();
+				void StartReload();
+	// A reload ends by the clock as well, for the same reason. Not a shotgun's: that one goes on until the tube is full
+	void StartReloadClock();
+public:
+	// Seconds until the rounds are in, at the gun's own speed. The shotgun: its whole tube, shell by shell
+	static float ReloadTime(const class UAnimMontage& Clip, AWeapon& Gun, bool bEmpty = false);
+	/** The clip's mark comes before the bolt is pulled: only the clock ends this reload */
+	bool bReloadHeld = false;
+private:
+	void StopReloadClock();
+	void ReloadIsDue();
+	FTimerHandle ReloadTimer;
+	double ReloadDueAt = 0.0;   // 0 = no clock is running
+	double ReloadBegan = 0.;
+	/** How much earlier than the server's own clip a remote player's reload may be over */
+	static constexpr double ReloadGrace = 0.3;
+	TWeakObjectPtr<AWeapon> ReloadingGun;
+	/** Owning client: the server cut the reload short, the rounds are still in the pockets */
+	UFUNCTION(Client, Reliable)
+	void ClientReloadCut(int32 Carried);
 
 				UFUNCTION()
 				void OnPawnControllerChanged(class APawn* Pawn, class AController* OldController, class AController* NewController);
@@ -289,9 +391,9 @@ protected:
 			int32 TrajectorySegments = 30;
 			/** Thickness on a 1920 wide picture */
 			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
-			float ThrowLinePixels = 1.9f;
+			float ThrowLinePixels = 1.2f;
 			UPROPERTY(EditAnywhere, Category = "Grenade|Trajectory")
-			float ThrowRingPixels = 1.4f;
+			float ThrowRingPixels = 1.1f;
 
 
 
@@ -333,9 +435,19 @@ protected:
 	// Smoothed spread shown by the crosshair (degrees)
 	float DisplayedSpreadDeg = 0.f;
 	float ShotSpreadDeg = 0.f;   // cone for the shot being fired (set in Fire)
+	float AimUp = 0.f;           // the player's own sights coming up, see GetAimedShare
+	double AimPressedAt = 0.;
 public:
 	// Current shot cone half-angle in degrees: weapon base (hip/aim) + movement + air + spray bloom
 	float GetCurrentSpreadDeg() const;
+	// The same from the hip or with the sights up; on the way up it is between the two
+	float GetSpreadDeg(bool bAimed) const;
+	// 0 = from the hip, 1 = the sights are up. As fast as the gun comes up on the screen, so aim speed counts
+	float GetAimedShare() const;
+#if !UE_BUILD_SHIPPING
+	// For a moment another gun counts as the one in hand (gun.Truth). Gives back the real one
+	AWeapon* TakeForTest(AWeapon* Gun) { AWeapon* const Was = EquippedWeapon; EquippedWeapon = Gun; return Was; }
+#endif
 	// Crouching on the ground tightens the whole spread (base + bloom + movement)
 	UPROPERTY(EditAnywhere, Category = "Combat|Spread")
 		float CrouchSpreadScale = 0.78f;
@@ -356,6 +468,7 @@ protected:
 		float ZoomInterpSpeed = 20.f;
 
 	void InterpFov(float DeltaTime);
+	void RaiseSights(float DeltaTime);
 
 	float CurrentFov;
 
@@ -363,6 +476,13 @@ protected:
 	FTimerHandle FireTimer;
 	void FireTimerFinished();
 	void StartFireTimer();
+	double NextShotAt = -100.0;
+	/** The pause after a shot belongs to the gun that fired it: called when another one comes into the hands. No shot for at least so many seconds */
+	void ReadyTrigger(float AtLeast = 0.f);
+	/** The trigger was pulled while the hands were busy, or held through it: the shot comes as soon as they are free */
+	void TryWaitingShot();
+	double PressedAt = -100.0;
+	bool bPressSpent = true;   // this pull of the trigger has had its shot
 
 
 	bool bCanFire = true;
@@ -375,6 +495,9 @@ protected:
 	UPROPERTY(EditAnywhere)
 	int32 MaxCarriedAmmo = 300.f;
 	TMap<EWeaponType, int32> CarriedAmmoMap;
+	struct FEarlyAmmo { TWeakObjectPtr<const AActor> From; EWeaponType Type; int32 Added = 0, Before = 0; };
+	TArray<FEarlyAmmo> EarlyAmmo;   // counted in by the owner, not confirmed yet
+	TMap<EWeaponType, int32> LastCarried;   // the server's last word on each kind
 	UPROPERTY(EditAnywhere)
 	int32 StartingAmmo = 30;
 	UPROPERTY(EditAnywhere)
@@ -399,7 +522,8 @@ protected:
 	ECombatState CombatState  = ECombatState::ECS_Unoccupied;
 
 	UFUNCTION()
-	void OnRep_CombatState();
+	void OnRep_CombatState(ECombatState Before);
+	ECombatState OwnState = ECombatState::ECS_Unoccupied;   // the hands of the player here, kept over a packet from the server
 
 	void UpdateAmmoValues();
 	void UpdateShotgunAmmoValues();
@@ -451,10 +575,10 @@ public:
 	FORCEINLINE bool IsHoldingGrenade() const { return bGrenadeHeld; }
 	/** Held frag, for the HUD: seconds until it goes off and the length of a whole fuse. False when none is cooking */
 	bool GetCooking(float& OutLeft, float& OutFuse) const;
-	int32 LastCookBeat = -1;
 	FORCEINLINE int32 GetGernades() const { return Gerandes; }
 	FORCEINLINE int32 GetSmokeGernades() const { return SmokeGerandes; }
 	bool HasFlash() const { return bFlash; }
+	int32 GetOtherTactical() const { return OtherTactical; }
 	/** Smoke or flash. Not while one is in the hand */
 	void SetFlash(bool bNew);
 	void SwitchTactical();

@@ -32,6 +32,47 @@ void ASpectateCamera::Begin(AShooterPlayerController* Player)
 	// Joined with nobody to say goodbye to
 	const AShooterCharacter* Mine = Cast<AShooterCharacter>(Player->GetPawn());
 	if (Mine == nullptr) Cam->Age = BodySeconds;
+	const ABomb* Bomb = ABomb::Get(Cam);
+	Cam->bFlung = Mine && Mine->GetMesh() && Bomb && Bomb->GetBlastAge() >= 0.f && Bomb->GetBlastAge() < ABomb::KillReach / ABomb::WaveSpeed + 0.6f;
+}
+
+bool ASpectateCamera::Fly(float DeltaTime, const AShooterCharacter* Mine)
+{
+	const ABomb* Bomb = ABomb::Get(this);
+	if (Bomb == nullptr || Mine == nullptr || Mine->GetMesh() == nullptr) return false;
+	const FVector Body = Mine->GetMesh()->GetBoneLocation(TEXT("pelvis")), Fire = Bomb->GetActorLocation() + FVector(0.f, 0.f, 200.f);
+	FCollisionQueryParams Params(NAME_None, false, Mine);
+	if (Side.IsZero())
+	{
+		// Where there is room, now and further along its way; ahead of it and to one side if possible
+		Follow = Body;
+		const FVector Out = (Body - Fire).GetSafeNormal2D();
+		float Best = -1.f;
+		for (const float Yaw : { 38.f, -38.f, 62.f, -62.f, 95.f, -95.f, 140.f, -140.f })
+		{
+			const FVector Way = Out.RotateAngleAxis(Yaw, FVector::UpVector) * 560.f + FVector(0.f, 0.f, 40.f);
+			float Free = 0.f;
+			for (const float Later : { 0.f, 500.f })
+			{
+				FHitResult Wall;
+				const FVector From = Body + Out * Later + FVector(0.f, 0.f, Later * 0.3f);
+				Free += GetWorld()->SweepSingleByChannel(Wall, From, From + Way, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(14.f), Params) ? Wall.Time : 1.f;
+			}
+			Free += 0.35f * FMath::Cos(FMath::DegreesToRadians(Yaw));
+			if (Free > Best) { Best = Free; Side = Way; }
+		}
+	}
+	Follow = FMath::VInterpTo(Follow, Body, DeltaTime, 4.5f);
+	FHitResult Wall;
+	FVector Want = Follow + Side * (1.f + 0.12f * Age);
+	Want.Z = FMath::Max(Want.Z, Mine->GetActorLocation().Z + 70.f);   // not down in the dirt when the body lies
+	const bool bWall = GetWorld()->SweepSingleByChannel(Wall, Follow, Want, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(14.f), Params);
+	FVector At = bWall ? Wall.Location : Want;
+	if (bWall && Player->GetViewTarget() == this && FVector::DistSquared(At, Body) < FMath::Square(300.f)) At = GetActorLocation();   // no room there: stay and look after it
+	const FVector Aside = (FVector(Fire.X, Fire.Y, Body.Z) - Body) * 0.10f;   // the fire in the picture too, but never the body out of it
+	SetActorLocationAndRotation(At, (Body + Aside.GetClampedToMaxSize(0.4f * FVector::Dist(At, Body)) - At).Rotation());
+	GetCameraComponent()->SetFieldOfView(86.f);
+	return true;
 }
 
 bool ASpectateCamera::AnybodyToWatch(const AShooterPlayerController* Player)
@@ -94,10 +135,23 @@ void ASpectateCamera::Tick(float DeltaTime)
 		Destroy();
 		return;
 	}
+	if (bFlung)
+	{
+		if (Age < FlungSeconds && Fly(DeltaTime, Mine))
+		{
+			if (Player->GetViewTarget() == this) return;
+			Player->SetViewTarget(this);
+			if (Player->PlayerCameraManager) Player->PlayerCameraManager->SetGameCameraCutThisFrame();
+			return;
+		}
+		bFlung = false;
+		Age = FMath::Max(Age, BodySeconds);
+		GetCameraComponent()->SetFieldOfView(80.f);
+	}
 	if (IsWithBody()) return;
 	if (Player->GetViewTarget() != this)
 	{
-		if (Player->PlayerCameraManager) SetActorLocationAndRotation(Player->PlayerCameraManager->GetCameraLocation(), Player->PlayerCameraManager->GetCameraRotation());
+		if (Player->PlayerCameraManager && !Player->IsViewHeld()) SetActorLocationAndRotation(Player->PlayerCameraManager->GetCameraLocation(), Player->PlayerCameraManager->GetCameraRotation());
 		Player->SetViewTarget(this);
 	}
 
@@ -117,12 +171,27 @@ void ASpectateCamera::Tick(float DeltaTime)
 		// Nobody left: watch the bomb, if it lies somewhere, slowly circling
 		if (const ABomb* Bomb = ABomb::Get(this); Bomb && Bomb->GetState() != EBombState::Carried)
 		{
-			const FRotator Around(-38.f, Age * 9.f, 0.f);
-			const FVector Middle = Bomb->GetActorLocation() + FVector(0.f, 0.f, 60.f);
-			FHitResult Wall;
-			const FVector Want = Middle - Around.Vector() * 900.f;
-			const bool bWall = GetWorld()->SweepSingleByChannel(Wall, Middle, Want, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(14.f));
-			SetActorLocationAndRotation(bWall ? Wall.Location : Want, Around);
+			const bool bBurns = Bomb->GetBlastAge() >= 0.f;   // from further away
+			const FVector Middle = Bomb->GetActorLocation() + FVector(0.f, 0.f, bBurns ? 160.f : 60.f);
+			const float Far = bBurns ? 2300.f : 900.f;
+			auto Room = [&](float Pitch)
+			{
+				FHitResult Wall;
+				return GetWorld()->SweepSingleByChannel(Wall, Middle, Middle - FRotator(Pitch, Age * 9.f, 0.f).Vector() * Far, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(14.f)) ? Wall.Time * Far : Far;
+			};
+			float Best = -38.f;
+			if (bBurns)
+			{
+				// Between houses it looks from above, or it would sit in the flames
+				float Most = 0.f;
+				for (const float Pitch : { -20.f, -42.f, -64.f }) if (const float Free = Room(Pitch); Free > Most + 500.f) { Most = Free; Best = Pitch; }
+			}
+			const bool bFirst = Off < 0.f;
+			Steep = bFirst || !bBurns ? Best : FMath::FInterpTo(Steep, Best, DeltaTime, 1.5f);
+			const float Free = Room(Steep);
+			Off = bFirst || !bBurns ? Free : FMath::Min(Free, FMath::FInterpTo(Off, Free, DeltaTime, 1.5f));
+			const FRotator Around(Steep, Age * 9.f, 0.f);
+			SetActorLocationAndRotation(Middle - Around.Vector() * Off, Around);
 		}
 		return;
 	}

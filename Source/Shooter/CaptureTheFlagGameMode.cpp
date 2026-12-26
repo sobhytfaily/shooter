@@ -2,10 +2,13 @@
 
 
 #include "CaptureTheFlagGameMode.h"
+#include "Shooter/Game/BotMatchSubsystem.h"
 #include "EngineUtils.h"
 #include "Shooter/Flag.h"
 #include "Shooter/CaptureTheFlag/FlagZone.h"
 #include "Shooter/GameState/ShooterGameState.h"
+
+EBotMatchMode ACaptureTheFlagGameMode::GetMode() const { return EBotMatchMode::CaptureTheFlag; }
 
 void ACaptureTheFlagGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AController* VictemController, AController* AttackerController)
 {

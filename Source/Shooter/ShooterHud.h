@@ -30,6 +30,8 @@ public:
 	 bool bDotOnly = false;   // third-person aiming: just the aim point
 	 uint8 WeaponType = 0;
 	 FString OpticLabel;
+	 FName Reticle;
+	 FLinearColor ReticleTone = FLinearColor::Red;
 	 float OpticAlpha = 0.f;   // glowing reticle inside a first-person optic
 	 float ScopeAlpha = 0.f;   // looking through the sniper's scope
 	 float ScopeRadius = 0.f;  // its opening, as a share of the screen height
@@ -68,12 +70,25 @@ public:
 	uint8 NextElimCause = 255;
 	EFeedSide NextKillerSide = EFeedSide::None;
 	EFeedSide NextVictimSide = EFeedSide::None;
-	/** The local player's latest kill, for the pop under the aim point */
-	void SetLastKill(const FString& Name, bool bHeadShot, bool bMate = false);
-	FString LastKillName;
-	bool bLastKillHeadShot = false;
-	bool bLastKillMate = false;   // shot one of their own
-	double LastKillTime = -100.0;
+	/** The local player's kills of the last seconds, drawn beside the crosshair */
+	struct FKill
+	{
+		FString Name;
+		bool bHeadShot = false;
+		bool bMate = false;    // shot one of their own
+		int32 Chain = 1;       // how many without a break
+		double Time = -100.0;
+	};
+	TArray<FKill> Kills;
+	static constexpr float ChainSeconds = 4.5f;
+	void AddKill(const FString& Name, bool bHeadShot, bool bMate);
+	/** The local player's last hit, drawn round the aim point (UMatchHudWidget::PaintKill) */
+	struct FHit { double Time = -100.0; bool bHead = false; } Hit;
+	void AddHit(bool bHead);
+	/** An enemy the local player had hurt fell to somebody else: a quiet word under the place of the kills */
+	void AddAssist(const FString& Name);
+	/** Widgets of our own blueprints whose sound stays and whose old picture is not wanted any more */
+	void HidePictureOf(const TCHAR* Widget) const;
 	// Plain line in the kill feed ("X joined the match")
 	void AddFeedMessage(const FString& Message);
 protected:
@@ -82,6 +97,8 @@ protected:
 private:
 	UPROPERTY()
 	class APlayerController* OwningPlayer;
+	UPROPERTY()
+	TObjectPtr<class UAssistNote> AssistNote;
 
 	FHUDPackage HUDPackage;
 	UPROPERTY(EditAnywhere)

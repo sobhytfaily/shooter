@@ -2,6 +2,8 @@
 
 
 #include "CombatComponent.h"
+#include "EngineUtils.h"
+#include "Shooter/Loadout/PlayerGuns.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "FirstPersonRigComponent.h"
 #include "Shooter/Weapon.h"
@@ -34,6 +36,9 @@
 #include "Components/DecalComponent.h"
 #include "Kismet/GameplayStaticsTypes.h"
 #include "Shooter/Weapon/SmokeCloud.h"
+#include "Shooter/Knife/KnifeComponent.h"
+#include "Shooter/Search/SearchHands.h"
+#include "Shooter/Search/SearchShop.h"
 
 
 
@@ -61,6 +66,8 @@ void UCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(UCombatComponent, Gerandes);
 	DOREPLIFETIME(UCombatComponent, SmokeGerandes);
 	DOREPLIFETIME(UCombatComponent, bFlash);
+	DOREPLIFETIME_CONDITION(UCombatComponent, OtherTactical, COND_OwnerOnly);
+	DOREPLIFETIME(UCombatComponent, bLaserOn);
 	DOREPLIFETIME(UCombatComponent, bHoldingTheFlag);
 
 }
@@ -68,6 +75,7 @@ void UCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 void UCombatComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	if (GetWorld()) GetWorld()->GetTimerManager().SetTimer(StuckTimer, this, &UCombatComponent::FreeStuckHands, 0.25f, true);
 	if (Controller)
 	{
 		Character = Character == nullptr ? Cast<AShooterCharacter>(Controller->GetCharacter()) : Character;
@@ -131,27 +139,20 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		FHitResult HitResult;
 		TraceUnderCrosshairs(HitResult);
 		HitTarget = HitResult.ImpactPoint;
+		if (UKnifeComponent* Knife = Character->GetKnife()) Knife->OwnerTick(DeltaTime);
 		UpdateShotBlocked();
 		SetHudCrosshairs(DeltaTime);
 		InterpFov(DeltaTime);
+		RaiseSights(DeltaTime);
 
 		if (!bFlashKnown && Character->IsPlayerControlled())
 		{
 			bFlashKnown = true;
-			if (ShooterBindings::GetFlag(TEXT("UseFlash")) != bFlash) SetFlash(!bFlash);
+			if (ShooterBindings::GetFlag(TEXT("UseFlash")) != bFlash && !SearchShop::IsHere(GetWorld())) SetFlash(!bFlash);
+			if (ShooterBindings::GetFlag(TEXT("LaserOff")) == bLaserOn) SetLaser(!bLaserOn);
 		}
 		// Update grenade trajectory while aiming
 		UpdateGrenadeTrajectory();
-
-		// The fuse can be heard: once a second, then faster when it is time to let go
-		float Left = 0.f, Fuse = 0.f;
-		const bool bCooking = GetCooking(Left, Fuse);
-		const int32 Beat = !bCooking ? -1 : Left > 1.2f ? FMath::FloorToInt(Fuse - Left) : 100 + FMath::FloorToInt((1.2f - Left) / 0.2f);
-		if (Beat > LastCookBeat && Beat > 0)
-		{
-			if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"), Beat >= 100 ? 0.8f : 0.6f, Beat >= 100 ? 1.25f : 1.f);
-		}
-		LastCookBeat = Beat;
 	}
 }
 
@@ -181,13 +182,16 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 				HUDPackage.CrosshairsBottom = nullptr;
 				HUDPackage.CrosshairsTop = nullptr;
 			}
+			// With the knife in the hand nothing of the gun on the back counts: only the dot, also on the run
+			const bool bKnife = KnifeOut();
 			// Aiming: in first person the gun's own sights do the job, and the sniper has its scope. Over the shoulder keeps only the dot.
 			const bool bOwnSights = bAiming && (Character->IsInFirstPersonView() || Character->IsScoped());
-			HUDPackage.bShowCrosshair = EquippedWeapon && !Character->IsSprinting() && !Character->IsElimed() && !Character->IsUsingBomb() && !Character->IsClimbing() && !bOwnSights;
-			HUDPackage.bDotOnly = bAiming;
-			HUDPackage.OpticAlpha = EquippedWeapon && EquippedWeapon->bOpticReticle && Character->FirstPersonRig ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
+			HUDPackage.bShowCrosshair = (bKnife || (EquippedWeapon && !Character->IsSprinting())) && !Character->IsElimed() && !Character->IsUsingBomb() && !Character->IsClimbing() && !bOwnSights;
+			HUDPackage.bDotOnly = bAiming || bKnife;
+			HUDPackage.OpticAlpha = !bKnife && EquippedWeapon && EquippedWeapon->bOpticReticle && Character->FirstPersonRig ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
 			HUDPackage.OpticLabel = EquippedWeapon ? EquippedWeapon->OpticLabel : FString();
-			const bool bHasScope = Character->FirstPersonRig && EquippedWeapon && EquippedWeapon->bThroughScope;
+			if (EquippedWeapon) { HUDPackage.Reticle = EquippedWeapon->Reticle; HUDPackage.ReticleTone = EquippedWeapon->ReticleTone; }
+			const bool bHasScope = !bKnife && Character->FirstPersonRig && EquippedWeapon && EquippedWeapon->bThroughScope;
 			HUDPackage.ScopeAlpha = bHasScope && Character->IsScoped() ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
 			HUDPackage.ScopeKick = bHasScope ? Character->FirstPersonRig->GetKick() : 0.f;
 			HUDPackage.ScopeRadius = bHasScope ? Character->FirstPersonRig->ScopeSize : 0.f;
@@ -219,7 +223,7 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 			CrosshairShootingFactor = FMath::FInterpTo(CrosshairShootingFactor, 0.f, DeltaTime, 25.f);
 
 			// The crosshair shows the real shot cone (same value Fire uses), eased so it doesn't jitter
-			const float TargetSpread = GetCurrentSpreadDeg();
+			const float TargetSpread = bKnife ? 0.f : GetCurrentSpreadDeg();
 			DisplayedSpreadDeg = FMath::FInterpTo(DisplayedSpreadDeg, TargetSpread, DeltaTime, TargetSpread > DisplayedSpreadDeg ? 30.f : 12.f);
 			HUDPackage.CrosshairSpreadDeg = DisplayedSpreadDeg;
 			HUDPackage.CrosshairKickPx = CrosshairShootingFactor * 5.f;   // small visual punch per shot
@@ -228,22 +232,38 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 		}
 	}
 }
+int32 UCombatComponent::GetScopeSteps() const
+{
+	return EquippedWeapon && EquippedWeapon->ScopeTimes.Num() > 0 ? EquippedWeapon->ScopeTimes.Num() : (int32)UE_ARRAY_COUNT(ScopeFovs);
+}
+int32 UCombatComponent::GetScopeTimes() const
+{
+	const int32 Step = FMath::Min(ScopeStep, GetScopeSteps() - 1);
+	return EquippedWeapon && EquippedWeapon->ScopeTimes.IsValidIndex(Step) ? EquippedWeapon->ScopeTimes[Step] : ScopeTimes[Step];
+}
+float UCombatComponent::GetScopeFov() const
+{
+	const int32 Times = GetScopeTimes();
+	for (int32 i = 0; i < UE_ARRAY_COUNT(ScopeFovs); ++i) if (ScopeTimes[i] == Times) return ScopeFovs[i];
+	return 2.f * FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(ScopeFovs[0] * 0.5f)) * ScopeTimes[0] / FMath::Max(Times, 1)));
+}
 void UCombatComponent::StepScope(int32 Way)
 {
-	const int32 Last = UE_ARRAY_COUNT(ScopeFovs) - 1;
-	const int32 Next = Way == 0 ? (ScopeStep + 1) % (Last + 1) : FMath::Clamp(ScopeStep + Way, 0, Last);
+	const int32 Last = GetScopeSteps() - 1, Now = FMath::Min(ScopeStep, Last);
+	if (Last <= 0) return;
+	const int32 Next = Way == 0 ? (Now + 1) % (Last + 1) : FMath::Clamp(Now + Way, 0, Last);
 	ScopeSteppedAt = FPlatformTime::Seconds();
 	bKnowsScopeZoom = bKnowsScopeZoom || Next != ScopeStep;
 	ScopeStep = Next;
 }
 void UCombatComponent::InterpFov(float DeltaTime)
 {
-	if (EquippedWeapon == nullptr || Character == nullptr) return;
-	if (bAiming)
+	if (Character == nullptr) return;
+	if (bAiming && EquippedWeapon)   // a gun that is gone while aiming: the view goes back out
 	{
 		const bool bShoulder = EquippedWeapon->ShoulderZoomFov > 0.f && !Character->IsInFirstPersonView();   // no scope at the eye, no scope zoom
 		// Never wider than the player's own field of view
-		CurrentFov = FMath::FInterpTo(CurrentFov, FMath::Min(Character->IsScoped() && EquippedWeapon->bThroughScope ? ScopeFovs[ScopeStep] : bShoulder ? EquippedWeapon->ShoulderZoomFov : EquippedWeapon->GetZoomedFov(), DefualtFov), DeltaTime, bShoulder ? ZoomInterpSpeed : EquippedWeapon->GetZoomInterpSpeed());
+		CurrentFov = FMath::FInterpTo(CurrentFov, FMath::Min(EquippedWeapon->bThroughScope ? (Character->IsScoped() ? GetScopeFov() : DefualtFov) : bShoulder ? EquippedWeapon->ShoulderZoomFov : EquippedWeapon->GetZoomedFov(), DefualtFov), DeltaTime, (bShoulder ? ZoomInterpSpeed : EquippedWeapon->GetZoomInterpSpeed()) * EquippedWeapon->GetAimSpeed());
 	}
 	else
 	{
@@ -292,18 +312,44 @@ void UCombatComponent::FireTimerFinished()
 	{
 		Fire();
 	}
+	else TryWaitingShot();   // pulled again a moment too soon
 	ReloadEmptyWeapon();
 }
 void UCombatComponent::StartFireTimer()
 {
 	if (EquippedWeapon == nullptr || Character == nullptr ) return;
-	Character->GetWorldTimerManager().SetTimer(
-		FireTimer,
-		this,
-		&UCombatComponent::FireTimerFinished,
-		// A breath after each burst
-		EquippedWeapon->FireDelay + (GetFireMode() == EFireMode::Burst && BurstLeft == 0 ? 0.14f : 0.f)
-	);
+	// A breath after each burst
+	float Pause = EquippedWeapon->FireDelay + (GetFireMode() == EFireMode::Burst && BurstLeft == 0 ? 0.14f : 0.f);
+	const double Now = GetWorld()->GetTimeSeconds();
+	// The timer goes off with the picture after its time. What it was late comes off the next pause, or a rifle of ten shots a second fires eight at 60 frames
+	const double Late = Now - NextShotAt;
+	if (IsHumanControlled() && Late > 0.0 && Late < FMath::Min(0.05f, Pause * 0.5f)) Pause -= (float)Late;
+	NextShotAt = Now + Pause;
+	Character->GetWorldTimerManager().SetTimer(FireTimer, this, &UCombatComponent::FireTimerFinished, Pause);
+}
+void UCombatComponent::ReadyTrigger(float AtLeast)
+{
+	if (EquippedWeapon == nullptr || Character == nullptr) return;
+	const double Now = GetWorld()->GetTimeSeconds();
+	const float Left = FMath::Max((float)(EquippedWeapon->FiredAt + EquippedWeapon->FireDelay - Now), AtLeast);
+	FTimerManager& Timers = Character->GetWorldTimerManager();
+	bCanFire = Left <= 0.01f;
+	if (bCanFire)
+	{
+		Timers.ClearTimer(FireTimer);
+		return;
+	}
+	NextShotAt = Now + Left;
+	Timers.SetTimer(FireTimer, this, &UCombatComponent::FireTimerFinished, Left);
+}
+void UCombatComponent::TryWaitingShot()
+{
+	if (EquippedWeapon == nullptr || Character == nullptr || GetWorld() == nullptr || !Character->IsLocallyControlled()) return;
+	const bool bGoesOn = EquippedWeapon->bAutomatic && GetFireMode() == EFireMode::Auto;
+	const bool bHeld = bFireButtonPressed && (bGoesOn || !bPressSpent);
+	// Let go of already: it still counts for a blink, longer than that and a shot would come out of nowhere. Bots pull again by themselves
+	const bool bTapped = !bPressSpent && IsHumanControlled() && GetWorld()->GetTimeSeconds() - PressedAt < 0.2;
+	if ((bHeld || bTapped) && !EquippedWeapon->IsEmpty() && CanFire()) Fire();
 }
 EFireMode UCombatComponent::GetFireMode() const
 {
@@ -312,14 +358,44 @@ EFireMode UCombatComponent::GetFireMode() const
 }
 void UCombatComponent::NextFireMode()
 {
-	if (EquippedWeapon == nullptr || !EquippedWeapon->HasFireModes() || bHoldingTheFlag) return;
+	if (EquippedWeapon == nullptr || !EquippedWeapon->HasFireModes() || bHoldingTheFlag || KnifeOut()) return;
 	BurstLeft = 0;
 	EquippedWeapon->FireMode = EquippedWeapon->FireMode == EFireMode::Auto ? EFireMode::Burst : EquippedWeapon->FireMode == EFireMode::Burst ? EFireMode::Single : EFireMode::Auto;
 	EquippedWeapon->FireModeChanged = FPlatformTime::Seconds();
-	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"));
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayBody(Character, TEXT("Switch"), 0.3f, 0.45f, ECarry::Tiny, 0.9f);
+}
+void UCombatComponent::SetLaser(bool bNew)
+{
+	bLaserOn = bNew;
+	if (Character && !Character->HasAuthority()) ServerSetLaser(bNew);
+}
+void UCombatComponent::ServerSetLaser_Implementation(bool bNew)
+{
+	bLaserOn = bNew;
+}
+void UCombatComponent::ToggleLaser()
+{
+	if (EquippedWeapon == nullptr || !(EquippedWeapon->bHasLaser || EquippedWeapon->bHasLight) || bHoldingTheFlag || KnifeOut()) return;
+	SetLaser(!bLaserOn);
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayBody(Character, EquippedWeapon->bHasLight ? (bLaserOn ? TEXT("Light_On") : TEXT("Light_Off")) : (bLaserOn ? TEXT("Laser_On") : TEXT("Laser_Off")), 0.4f, 0.6f, ECarry::Tiny);
+	LaserChanged = FPlatformTime::Seconds();
+	ShooterBindings::SetFlag(TEXT("LaserOff"), !bLaserOn);
+	if (Character && Character->FirstPersonRig) Character->FirstPersonRig->Jolt(1.5f);   // the thumb on the switch
 }
 void UCombatComponent::OnRep_EuippedWeapon()
 {
+	// Somebody else took another gun in the middle of a reload: their hands stop loading the old one
+	if (Character && !Character->IsLocallyControlled())
+	{
+		UAnimInstance* Anim = Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
+		if (UAnimMontage* Montage = Character->GetReloadMontage(); Anim && Montage && Anim->Montage_IsPlaying(Montage))
+		{
+			Anim->Montage_Stop(0.15f, Montage);
+			if (CombatState == ECombatState::ECS_Reloading) HandleReload();
+		}
+	}
+	// The player here: the server put another gun into the hands in the middle of a reload
+	else if (Character && (bLocallyReloading || CombatState == ECombatState::ECS_Reloading) && ReloadingGun.Get() != EquippedWeapon) CancelReload();
 	if (EquippedWeapon && Character)
 	{
 		EquippedWeapon->SetWeaponState(EWeaponState::EWS_Equipped);
@@ -338,9 +414,15 @@ void UCombatComponent::OnRep_EuippedWeapon()
 
 		Character->GetCharacterMovement()->bOrientRotationToMovement = false;
 		Character->bUseControllerRotationYaw = true;
-		PlayEquipedWeaponSound(EquippedWeapon);
+		if (!KnifeOut()) PlayEquipedWeaponSound(EquippedWeapon);   // on the back: heard once it comes up
 		EquippedWeapon->SetHudAmmo();
-		if (Character->IsLocallyControlled()) ReloadEmptyWeapon();
+		if (Character->IsLocallyControlled())
+		{
+			// Not in this very moment: the gun may not know yet whose it is. After letting go of the other one this one has to come up first
+			if (CombatState == ECombatState::ECS_Unoccupied) ReadyTrigger(LettingGo.IsValid() ? KnifeRules::GunReady : 0.1f);
+			LettingGo.Reset();
+			ReloadEmptyWeapon();
+		}
 	}
 }
 void UCombatComponent::OnRep_SecondaryWeapon()
@@ -365,17 +447,20 @@ void UCombatComponent::OnRep_SecondaryWeapon()
 }
 void UCombatComponent::Fire()
 {
+	if (KnifeOut()) return;
 	// Pressing fire on an empty weapon starts a reload (fallback for any missed auto-reload trigger)
 	if (EquippedWeapon && EquippedWeapon->IsEmpty())
 	{
 		// Heard on every pull, but not from the hands that are already loading, swapping or throwing
 		if (IsHumanControlled() && bCanFire && !bLocallyReloading && CombatState == ECombatState::ECS_Unoccupied && !Character->IsUsingBomb()) EquippedWeapon->PlayDryClick();
+		bPressSpent = true;
 		ReloadEmptyWeapon();
 		return;
 	}
 	if(CanFire())
 	{
 		bCanFire = false;
+		bPressSpent = true;
 		UpdateBotHitTarget();
 		if (IsHumanControlled())
 		{
@@ -383,6 +468,15 @@ void UCombatComponent::Fire()
 			FHitResult AimHit;
 			TraceUnderCrosshairs(AimHit);
 			HitTarget = AimHit.ImpactPoint;
+			// Something right before the eye (the gun on somebody's back): the shot goes the way one looks, not across to it
+			if (const APlayerController* Own = Character->IsInFirstPersonView() ? Cast<APlayerController>(Character->GetController()) : nullptr)
+			{
+				FVector From;
+				FRotator Look;
+				Own->GetPlayerViewPoint(From, Look);
+				const double Ahead = FVector::DotProduct(FVector(HitTarget) - Character->GetShotEye(), Look.Vector());
+				if (Ahead < NearestAim) HitTarget = FVector(HitTarget) + Look.Vector() * (NearestAim - Ahead);
+			}
 		}
 		if (GetFireMode() != EFireMode::Burst) BurstLeft = 0;
 		else if (BurstLeft > 0) --BurstLeft;
@@ -391,8 +485,10 @@ void UCombatComponent::Fire()
 		{
 			// This shot uses the cone as it is now; then the spray blooms for the next one
 			ShotSpreadDeg = GetCurrentSpreadDeg();
+			UE_LOG(LogTemp, Verbose, TEXT("[Shot] spread %.2f aiming %d %s"), ShotSpreadDeg, bAiming, *GetNameSafe(EquippedWeapon));
 			EquippedWeapon->AddShotBloom(GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f);
 			CrosshairShootingFactor = 1.f;
+			if (IsHumanControlled()) UE_LOG(LogTemp, Verbose, TEXT("[Shot] fired %s of %d"), *GetNameSafe(EquippedWeapon->GetClass()), EquippedWeapon->GetAmmo());
 			switch (EquippedWeapon->FireType)
 			{
 			case EFireType::EFT_Projectile:
@@ -411,6 +507,17 @@ void UCombatComponent::Fire()
 		StartFireTimer();
 	}
 }
+UCombatComponent::FOwnShot UCombatComponent::OnOwnShot;
+
+void UCombatComponent::TellShot(const TArray<FVector_NetQuantize>& Targets) const
+{
+	if (!OnOwnShot.IsBound() || EquippedWeapon == nullptr || !IsHumanControlled()) return;
+	const FVector Origin = EquippedWeapon->GetShotOrigin();
+	TArray<FVector> Ways;
+	for (const FVector_NetQuantize& Target : Targets) Ways.Add((FVector(Target) - Origin).GetSafeNormal());
+	OnOwnShot.Broadcast(*EquippedWeapon, (FVector(HitTarget) - Origin).GetSafeNormal(), Ways, ShotSpreadDeg);
+}
+
 void UCombatComponent::FireProjectileWeapon()
 {
 	if (EquippedWeapon)
@@ -422,6 +529,7 @@ void UCombatComponent::FireProjectileWeapon()
 		const FVector Spread = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
 		// HitTarget itself stays on the crosshair: the body aims the gun at it, and must not jerk toward each shot's spread
 		const FVector ShotTarget = Origin + (Spread - Origin).GetSafeNormal() * Range;
+		TellShot({ ShotTarget });
 		if(Character && !Character->HasAuthority())	LocalFire(ShotTarget);
 		ServerFire(ShotTarget, EquippedWeapon->FireDelay);
 	}
@@ -433,6 +541,7 @@ void UCombatComponent::FireHitScanWeapon()
 	{
 		// Check if scatter should be applied based on aiming state
 		const FVector ShotTarget = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
+		TellShot({ ShotTarget });
 		if (Character && !Character->HasAuthority())	LocalFire(ShotTarget);
 		ServerFire(ShotTarget, EquippedWeapon->FireDelay);
 	}
@@ -444,6 +553,7 @@ void UCombatComponent::FireShotgun()
 	{
 		TArray<FVector_NetQuantize> HitTargets;
 		Shotgun->ShotgunTraceEndWithScatter(HitTarget, HitTargets, ShotSpreadDeg);
+		TellShot(HitTargets);
 		if (Character && !Character->HasAuthority())	LocalShotgunFire(HitTargets);
 		ServerShotgunFire(HitTargets, EquippedWeapon->FireDelay);
 	}
@@ -453,8 +563,15 @@ void UCombatComponent::FireButtonPressed(bool bPressed)
 	bFireButtonPressed = bPressed;
 	if(bFireButtonPressed)
 	{
-		
+		PressedAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		bPressSpent = false;
+		if (IsHumanControlled()) UE_LOG(LogTemp, Verbose, TEXT("[Shot] pressed, state %d ready %d"), (int32)CombatState, bCanFire);
 		Fire();
+	}
+	// The trigger of a pistol or a bolt gun comes forward again: a tick only its shooter hears
+	else if (IsHumanControlled() && EquippedWeapon && !EquippedWeapon->bAutomatic && !EquippedWeapon->IsEmpty() && Character && GetWorld()->GetTimeSeconds() - Character->GetLastShotTime() < 1.f)
+	{
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayGun(Character, EquippedWeapon, TEXT("Reset"), 0.f, 0.35f);
 	}
 }
 void UCombatComponent::LoopShellReload()
@@ -463,11 +580,19 @@ void UCombatComponent::LoopShellReload()
 	UAnimInstance* Anim = Character && Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
 	const UAnimMontage* Montage = Character ? Character->GetReloadMontage() : nullptr;
 	if (Anim == nullptr || Montage == nullptr || EquippedWeapon == nullptr || !Anim->Montage_IsPlaying(Montage)) return;
-	if (EquippedWeapon->GetAmmo() + 1 >= EquippedWeapon->GetMagCapacity() || CarriedAmmo <= 1) return;
+	// Others don't know how many shells are left in the pockets: they go on as long as it is a reload
+	const bool bWatching = !Character->HasAuthority() && !Character->IsLocallyControlled();
+	const bool bMore = EquippedWeapon->GetAmmo() + 1 < EquippedWeapon->GetMagCapacity() && (bWatching ? CombatState == ECombatState::ECS_Reloading : CarriedAmmo > 1);
+	if (!bMore)
+	{
+		if (EquippedWeapon->LoadsShells()) JumpToShotgunEnd();   // at once, not a round trip later
+		return;
+	}
+	const int32 Section = Montage->GetSectionIndexFromPosition(Anim->Montage_GetPosition(Montage));
 	float First = TNumericLimits<float>::Max(), Last = 0.f;
 	for (const FAnimNotifyEvent& Event : Montage->Notifies)
 	{
-		if (!Event.NotifyName.ToString().Contains(TEXT("Shell"))) continue;
+		if (!Event.NotifyName.ToString().Contains(TEXT("Shell")) || Montage->GetSectionIndexFromPosition(Event.GetTriggerTime()) != Section) continue;
 		First = FMath::Min(First, Event.GetTriggerTime());
 		Last = FMath::Max(Last, Event.GetTriggerTime());
 	}
@@ -476,11 +601,13 @@ void UCombatComponent::LoopShellReload()
 
 void UCombatComponent::ShotgunShellReload()
 {
+	if (CombatState == ECombatState::ECS_SwapingWeapons || WasJustCut()) return;
 	LoopShellReload();
 	if (Character && Character->HasAuthority())
 	{
 		UpdateShotgunAmmoValues();
 	}
+	else if (Character && EquippedWeapon && EquippedWeapon->LoadsShells() && !Character->IsLocallyControlled()) EquippedWeapon->CountShell();
 }
 void UCombatComponent::JumpToShotgunEnd()
 {
@@ -488,17 +615,68 @@ void UCombatComponent::JumpToShotgunEnd()
 	UAnimInstance* AnimInstance = Character->GetMesh()->GetAnimInstance();
 	if (AnimInstance)
 	{
-		if (Character->GetReloadMontage())
+		if (EquippedWeapon && EquippedWeapon->LoadsShells())
+		{
+			// Right behind the last shell of its own reload; already there, it just goes on
+			UAnimMontage* Montage = Character->GetReloadMontage();
+			const int32 Section = Montage ? Montage->GetSectionIndex(EquippedWeapon->GetReloadSection()) : INDEX_NONE;
+			if (Section == INDEX_NONE || !AnimInstance->Montage_IsPlaying(Montage)) return;
+			float Last = 0.f;
+			for (const FAnimNotifyEvent& Event : Montage->Notifies)
+			{
+				if (Event.NotifyName.ToString().Contains(TEXT("Shell")) && Montage->GetSectionIndexFromPosition(Event.GetTriggerTime()) == Section) Last = FMath::Max(Last, Event.GetTriggerTime());
+			}
+			if (Last > 0.f && AnimInstance->Montage_GetPosition(Montage) < Last) AnimInstance->Montage_SetPosition(Montage, Last + 0.02f);
+		}
+		else if (Character->GetReloadMontage())
 		{
 			AnimInstance->Montage_JumpToSection(FName("ShotgunEnd"));
 		}
 	}
 }
-bool UCombatComponent::PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount)
+EWeaponType UCombatComponent::AmmoGoesTo(EWeaponType Type) const
 {
 	// Rifle rounds fit the belt: whoever carries the machine gun and no rifle gets them for it
 	auto Has = [this](EWeaponType Type) { return (EquippedWeapon && EquippedWeapon->GetWeaponType() == Type) || (SecondaryWeapon && SecondaryWeapon->GetWeaponType() == Type); };
-	if (weaponType == EWeaponType::EWT_AssualtRifle && Has(EWeaponType::EWT_LMG) && !Has(EWeaponType::EWT_AssualtRifle)) weaponType = EWeaponType::EWT_LMG;
+	return Type == EWeaponType::EWT_AssualtRifle && Has(EWeaponType::EWT_LMG) && !Has(EWeaponType::EWT_AssualtRifle) ? EWeaponType::EWT_LMG : Type;
+}
+
+bool UCombatComponent::PredictAmmo(const AActor* From, EWeaponType Type, int32 Amount)
+{
+	if (Character == nullptr || Character->HasAuthority() || !Character->IsLocallyControlled() || Character->IsElimed() || Amount <= 0) return false;
+	Type = AmmoGoesTo(Type);
+	if (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() != Type)
+	{
+		const int32* Last = LastCarried.Find(Type);
+		return Last == nullptr || *Last < MaxCarriedAmmo;
+	}
+	if (CarriedAmmo >= MaxCarriedAmmo) return false;
+	const int32 Added = FMath::Min(Amount, MaxCarriedAmmo - CarriedAmmo);
+	EarlyAmmo.Add({ From, Type, Added, CarriedAmmo });
+	CarriedAmmo += Added;
+	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	if (Controller) Controller->SetHudCarriedAmmo(CarriedAmmo);
+	ReloadEmptyWeapon();
+	return true;
+}
+
+void UCombatComponent::ForgetAmmo(const AActor* From)
+{
+	for (int32 i = EarlyAmmo.Num() - 1; i >= 0; --i)
+	{
+		if (EarlyAmmo[i].From.Get() != From) continue;
+		if (EquippedWeapon && EquippedWeapon->GetWeaponType() == EarlyAmmo[i].Type)
+		{
+			CarriedAmmo = FMath::Max(0, CarriedAmmo - EarlyAmmo[i].Added);
+			if (Controller) Controller->SetHudCarriedAmmo(CarriedAmmo);
+		}
+		EarlyAmmo.RemoveAt(i);
+	}
+}
+
+bool UCombatComponent::PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount)
+{
+	weaponType = AmmoGoesTo(weaponType);
 	int32* Carried = CarriedAmmoMap.Find(weaponType);
 	if (Carried == nullptr || AmmoAmount <= 0 || *Carried >= MaxCarriedAmmo) return false;
 	*Carried = FMath::Clamp(*Carried + AmmoAmount, 0, MaxCarriedAmmo);
@@ -514,7 +692,7 @@ bool UCombatComponent::PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount)
 void UCombatComponent::UpdateShotBlocked()
 {
 	HUDPackage.bShotBlocked = false;
-	if (EquippedWeapon == nullptr || Character == nullptr || GetWorld() == nullptr || Character->IsSprinting()) return;
+	if (EquippedWeapon == nullptr || Character == nullptr || GetWorld() == nullptr || Character->IsSprinting() || KnifeOut()) return;
 	const FVector Origin = EquippedWeapon->GetShotOrigin();
 	const FVector ToTarget = FVector(HitTarget) - Origin;
 	if (ToTarget.SizeSquared() < 1.f) return;
@@ -559,7 +737,15 @@ void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 			if (!Character->IsInFirstPersonView())
 			{
 				float DistanceToCharacter = (Character->GetActorLocation() - Start).Size();
+				const FVector Beside = Start + CrosshairWorldDirection * FMath::Max(0., FVector::DotProduct(Character->GetShotEye() - Start, CrosshairWorldDirection));
 				Start += CrosshairWorldDirection * (DistanceToCharacter + 100.f);
+				// But not somebody face to face with the player
+				for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+				{
+					FHitResult Close;
+					if (*It == Character || It->IsElimed() || It->GetMesh() == nullptr || FVector::DistSquared(It->GetActorLocation(), Character->GetActorLocation()) > FMath::Square(300.f)) continue;
+					if (It->GetMesh()->LineTraceComponent(Close, Beside, Start, FCollisionQueryParams(SCENE_QUERY_STAT(CrosshairClose), false))) { Start = Beside; break; }
+				}
 			}
 		}
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(CrosshairTrace), true, Character);
@@ -590,7 +776,7 @@ void UCombatComponent::TraceUnderCrosshairs(FHitResult& TraceHitResult)
 bool UCombatComponent::CanServerAcceptShot(bool bShotgun) const
 {
 	if (Character && (Character->IsElimed() || Character->getDisabledGameplay())) return false;
-	if (EquippedWeapon == nullptr || EquippedWeapon->IsEmpty()) return false;
+	if (EquippedWeapon == nullptr || EquippedWeapon->IsEmpty() || KnifeOut()) return false;
 	if (CombatState == ECombatState::ECS_Unoccupied) return true;
 	return bShotgun && CombatState == ECombatState::ECS_Reloading;
 }
@@ -599,20 +785,23 @@ bool UCombatComponent::ConsumeServerFireBudget()
 	if (EquippedWeapon == nullptr || GetWorld() == nullptr) return false;
 	// The listen-server host's own pawn is the authority; never rate-limit it
 	if (Character && Character->IsLocallyControlled()) return true;
-	const double Now = GetWorld()->GetTimeSeconds();
 	const float Cost = EquippedWeapon->FireDelay * MinFireIntervalScale;
-	// Drain the debt by the real time since the last accepted shot, then add this shot's cost
-	const float Elapsed = static_cast<float>(FMath::Max(Now - LastAcceptedServerFireTime, 0.0));
-	const float NewDebt = FMath::Max(ServerFireDebt - Elapsed, 0.f) + Cost;
-	if (NewDebt > Cost + FMath::Max(FireJitterTolerance, BurstShots * Cost)) return false;
-	ServerFireDebt = NewDebt;
-	LastAcceptedServerFireTime = Now;
-	return true;
+	return EquippedWeapon->ShotPace.Take(GetWorld()->GetTimeSeconds(), Cost, FMath::Max(FireJitterTolerance, BurstShots * Cost));
+}
+void UCombatComponent::SettleReload(bool bMayCut)
+{
+	if (Character == nullptr || EquippedWeapon == nullptr || !Character->HasAuthority() || Character->IsLocallyControlled() || CombatState != ECombatState::ECS_Reloading) return;
+	if (ReloadDueAt > 0.0 && GetWorld()->GetTimeSeconds() >= ReloadDueAt - ReloadGrace) { bReloadHeld = false; FinishReloading(); }
+	// An empty gun has nothing to gain from being cut short
+	else if (bMayCut && !EquippedWeapon->IsEmpty()) CancelReload();
 }
 void UCombatComponent::ServerFire_Implementation(const FVector_NetQuantize& TraceHitTarget, float FireDelay)
 {
 	// NET-001: validate against server state; ignore the client-supplied FireDelay
-	if (!CanServerAcceptShot(false) || !ConsumeServerFireBudget())
+	SettleReload(true);
+	const bool bReady = CanServerAcceptShot(false), bTaken = bReady && ConsumeServerFireBudget();
+	if (Character && !Character->IsLocallyControlled()) UE_LOG(LogTemp, Verbose, TEXT("[Shot] server %s %s of %d, state %d"), bTaken ? TEXT("took") : bReady ? TEXT("REFUSED (pace)") : TEXT("REFUSED (state)"), *GetNameSafe(EquippedWeapon ? EquippedWeapon->GetClass() : nullptr), EquippedWeapon ? EquippedWeapon->GetAmmo() : -1, (int32)CombatState);
+	if (!bTaken)
 	{
 		// Reconcile the client's predicted (now rejected) round
 		if (EquippedWeapon && Character && !Character->IsLocallyControlled()) EquippedWeapon->ResyncOwnerAmmo();
@@ -636,7 +825,9 @@ void UCombatComponent::ServerShotgunFire_Implementation(const TArray<FVector_Net
 	// NET-001: validate against server state; ignore the client-supplied FireDelay
 	const Ashotgun* ServerShotgun = Cast<Ashotgun>(EquippedWeapon);
 	const int32 PelletCap = ServerShotgun ? FMath::Min(MaxShotgunPellets, static_cast<int32>(ServerShotgun->GetNumberOfPellets())) : 0;
-	if (!CanServerAcceptShot(true) || TraceHitTargets.Num() == 0 || TraceHitTargets.Num() > PelletCap || !ConsumeServerFireBudget())
+	const bool bReady = CanServerAcceptShot(true) && TraceHitTargets.Num() > 0 && TraceHitTargets.Num() <= PelletCap, bTaken = bReady && ConsumeServerFireBudget();
+	if (Character && !Character->IsLocallyControlled()) UE_LOG(LogTemp, Verbose, TEXT("[Shot] server %s %s of %d, state %d"), bTaken ? TEXT("took") : bReady ? TEXT("REFUSED (pace)") : TEXT("REFUSED (state)"), *GetNameSafe(EquippedWeapon ? EquippedWeapon->GetClass() : nullptr), EquippedWeapon ? EquippedWeapon->GetAmmo() : -1, (int32)CombatState);
+	if (!bTaken)
 	{
 		// Reconcile the client's predicted (now rejected) round
 		if (EquippedWeapon && Character && !Character->IsLocallyControlled()) EquippedWeapon->ResyncOwnerAmmo();
@@ -689,7 +880,7 @@ void UCombatComponent::SeverSetAiming_Implementation(bool bisAiming)
 void UCombatComponent::SetAiming(bool bisAiming)
 {
 	// Releasing aim must always work (even with no weapon) so the aim state can't stick
-	if (Character == nullptr || (EquippedWeapon == nullptr && bisAiming)) return;
+	if (Character == nullptr || ((EquippedWeapon == nullptr || KnifeOut()) && bisAiming)) return;
 	if (bisAiming && (Character->IsElimed() || Character->getDisabledGameplay())) return;   // no scope / ADS while dead
 	const bool bWasAiming = bAiming;
 	bAiming = bisAiming;
@@ -713,7 +904,12 @@ void UCombatComponent::EquipWeapon(AWeapon* WeaponToEquip)
 	if (Character == nullptr || WeaponToEquip == nullptr) return;
 	// Already carried: equipping it again would put one gun in the hand and on the back at once
 	if (WeaponToEquip == EquippedWeapon || WeaponToEquip == SecondaryWeapon) return;
-	if (CombatState != ECombatState::ECS_Unoccupied) return;
+	// In the middle of a reload as well: the gun in the hands is dropped as it is. One that goes to the back lets the reload go on
+	const bool bToBack = EquippedWeapon && SecondaryWeapon == nullptr && WeaponToEquip->GetWeaponType() != EWeaponType::EWT_Flag;
+	SettleReload(false);
+	if (CombatState == ECombatState::ECS_Reloading && !bToBack) CancelReload();
+	if (CombatState != ECombatState::ECS_Unoccupied && CombatState != ECombatState::ECS_Reloading) return;
+	if (UKnifeComponent* Knife = Character->GetKnife()) Knife->Force(false);   // the hands are needed
 	
 	if (WeaponToEquip->GetWeaponType() == EWeaponType::EWT_Flag)
 	{
@@ -728,7 +924,8 @@ void UCombatComponent::EquipWeapon(AWeapon* WeaponToEquip)
 	}
 	else
 	{
-		if (EquippedWeapon != nullptr && SecondaryWeapon == nullptr)
+		if (SearchShop::IsHere(GetWorld())) FSearchHands::Take(this, WeaponToEquip, !FSearchHands::IsPistol(WeaponToEquip));   // there every kind has its own place
+		else if (EquippedWeapon != nullptr && SecondaryWeapon == nullptr)
 		{
 			EquipSecondayWeapon(WeaponToEquip);
 		}
@@ -743,6 +940,28 @@ void UCombatComponent::EquipWeapon(AWeapon* WeaponToEquip)
 		Character->bUseControllerRotationYaw = true;
 	}
 
+}
+void UCombatComponent::ReplaceStartPistol(AWeapon* Old, AWeapon* New)
+{
+	if (Character == nullptr || Old == nullptr || New == nullptr) return;
+	// The other one was heard a moment ago
+	USoundBase* Sound = New->EquipeSound;
+	New->EquipeSound = nullptr;
+	if (Old == EquippedWeapon)
+	{
+		EquippedWeapon = nullptr;
+		Old->Destroy();
+		EquipPrimaryWeapon(New);
+		UpdateCarriedAmmo();
+		UpdateAmmoValues();
+	}
+	else if (Old == SecondaryWeapon)
+	{
+		SecondaryWeapon = nullptr;
+		Old->Destroy();
+		EquipSecondayWeapon(New);
+	}
+	New->EquipeSound = Sound;
 }
 void UCombatComponent::TakeStartRifle(AWeapon* Rifle)
 {
@@ -780,21 +999,48 @@ void UCombatComponent::CheckNearMiss(const FVector& Target) const
 	if (Along < 100.f || Along > Long + 60.f) return;   // stopped short of the player, or fired from right beside them
 	const FVector Passed = From + Way / Long * FMath::Min(Along, Long);
 	const float Close = FVector::Dist(Passed, Head);
-	constexpr float Near = 25.f, Far = 160.f;
+	constexpr float Near = 25.f, Far = 160.f, Heard = 420.f;
+	if (Close > Heard) return;
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayFlyby(Passed, 1.f - FMath::SmoothStep(Near, Heard, Close));
 	if (Close > Far) return;
 	Me->NoteNearMiss(1.f - FMath::SmoothStep(Near, Far, Close), Passed);
 }
 
+bool UCombatComponent::WasJustCut() const
+{
+	return GetWorld() && GetWorld()->GetTimeSeconds() - ReloadCutAt < 0.25f;
+}
+
 void UCombatComponent::CancelReload()
 {
+	bReloadAfterSwap = false;
 	bLocallyReloading = false;
+	StopReloadClock();
+	ReloadCutAt = GetWorld()->GetTimeSeconds();
 	UAnimInstance* Anim = Character && Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
 	if (UAnimMontage* Montage = Character ? Character->GetReloadMontage() : nullptr; Anim && Montage && Anim->Montage_IsPlaying(Montage)) Anim->Montage_Stop(0.15f, Montage);
-	if (Character && Character->HasAuthority() && CombatState == ECombatState::ECS_Reloading) CombatState = ECombatState::ECS_Unoccupied;
+	if (Character == nullptr || CombatState != ECombatState::ECS_Reloading || !(Character->HasAuthority() || Character->IsLocallyControlled())) return;
+	CombatState = ECombatState::ECS_Unoccupied;
+	UE_LOG(LogTemp, Verbose, TEXT("[Reload] %s of %s cut short"), *GetNameSafe(EquippedWeapon), *GetNameSafe(Character));
+	// Should the owner have counted the new magazine in already: here is what is really there
+	if (Character->HasAuthority() && Character->IsPlayerControlled() && !Character->IsLocallyControlled() && EquippedWeapon)
+	{
+		EquippedWeapon->TellOwnerAmmo();
+		ClientReloadCut(CarriedAmmo);
+	}
+}
+
+void UCombatComponent::ClientReloadCut_Implementation(int32 Carried)
+{
+	CarriedAmmo = Carried;
+	Controller = Controller == nullptr && Character ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+	if (Controller) Controller->SetHudCarriedAmmo(CarriedAmmo);
 }
 
 void UCombatComponent::SwapWeapon()
 {
+	if (KnifeOut()) return;   // both hang there: UKnifeComponent::PutAway
+	bReloadAfterSwap = false;
 	if (CombatState == ECombatState::ECS_Reloading && EquippedWeapon && SecondaryWeapon) CancelReload();
 	if (CombatState != ECombatState::ECS_Unoccupied || Character == nullptr || EquippedWeapon == nullptr || SecondaryWeapon == nullptr) return;
 
@@ -810,6 +1056,7 @@ void UCombatComponent::SwapWeapon()
 }
 void UCombatComponent::ServerSwapWeapon_Implementation()
 {
+	SettleReload(false);   // the new magazine stays in the gun that goes to the back
 	if (ShouldSwapWeapons())
 	{
 		SwapWeapon();
@@ -831,11 +1078,13 @@ void UCombatComponent::EquipPrimaryWeapon(AWeapon* WeaponToEquip)
 	// fires and both bLocallyReloading and CombatState stay locked. Reset them here.
 	bCanFire = true;
 	bLocallyReloading = false;
+	StopReloadClock();
 	if (Character->HasAuthority() && CombatState == ECombatState::ECS_Reloading)
 	{
 		CombatState = ECombatState::ECS_Unoccupied;
 	}
 	DropEquippedWeapon();
+	UPlayerGuns::Taken(WeaponToEquip, Character);
 	EquippedWeapon = WeaponToEquip;
 	EquippedWeapon->SetOwner(Character);
 	EquippedWeapon->SetWeaponState(EWeaponState::EWS_Equipped);
@@ -863,6 +1112,7 @@ void UCombatComponent::EquipPrimaryWeapon(AWeapon* WeaponToEquip)
 void UCombatComponent::EquipSecondayWeapon(AWeapon* WeaponToEquip)
 {
 	if (WeaponToEquip == nullptr || Character == nullptr) return;
+	UPlayerGuns::Taken(WeaponToEquip, Character);
 	SecondaryWeapon = WeaponToEquip;
 	SecondaryWeapon->SetOwner(Character);
 	SecondaryWeapon->SetWeaponState(EWeaponState::EWS_EquippedSecondary);
@@ -891,10 +1141,10 @@ void UCombatComponent::OnRep_Aiming()
 void UCombatComponent::ReloadEmptyWeapon()
 {
 	// Event-driven auto-reload (PERF-005); only the owning player starts reloads
-	if (Character == nullptr || !Character->IsLocallyControlled()) return;
+	if (Character == nullptr || !Character->IsLocallyControlled() || KnifeOut()) return;
 	if (EquippedWeapon && EquippedWeapon->IsEmpty())
 	{
-		Reload();
+		if (IsSwapping()) WaitForSwap(); else Reload();
 	}
 }
 void UCombatComponent::PlayEquipedWeaponSound(AWeapon* WeaponToEquip)
@@ -902,6 +1152,8 @@ void UCombatComponent::PlayEquipedWeaponSound(AWeapon* WeaponToEquip)
 	
 	if (Character && WeaponToEquip && WeaponToEquip->EquipeSound)
 	{
+		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(Character);
+		if (Audio && Audio->PlayGun(Character, WeaponToEquip, TEXT("Draw"), 0.8f, 0.7f)) return;
 		Character->PlayCharacterSound(WeaponToEquip->EquipeSound);
 	}
 }
@@ -920,13 +1172,21 @@ void UCombatComponent::UpdateCarriedAmmo()
 		Controller->SetHudCarriedAmmo(CarriedAmmo);
 	}
 }
+/** Sockets give everything the body's own scale; a gun that was made too big gets its own on top */
+static void SizeInHands(AActor* Item)
+{
+	if (const AWeapon* Gun = Cast<AWeapon>(Item)) Item->SetActorRelativeScale3D(FVector(Gun->CarriedSize));
+}
 void UCombatComponent::AttachActorToRightHand(AActor* ActorToAttach)
 {
 	if (Character == nullptr || ActorToAttach == nullptr || Character->GetMesh() == nullptr) return;
+	// The knife is in that hand: the gun hangs where the other ones hang, whoever asks
+	if (ActorToAttach == EquippedWeapon && KnifeOut()) { AttachActorToBackPack(ActorToAttach); return; }
 	const USkeletalMeshSocket* HandSocket = Character->GetMesh()->GetSocketByName(FName("RightHandSocket"));
 	if (HandSocket)
 	{
 		HandSocket->AttachActor(ActorToAttach, Character->GetMesh());
+		SizeInHands(ActorToAttach);
 	}
 }
 void UCombatComponent::AttachActorToLeftHand(AActor* ActorToAttach)
@@ -938,22 +1198,26 @@ void UCombatComponent::AttachActorToLeftHand(AActor* ActorToAttach)
 	if (HandSocket)
 	{
 		HandSocket->AttachActor(ActorToAttach, Character->GetMesh());
+		SizeInHands(ActorToAttach);
 	}
 }
 void UCombatComponent::AttachActorToBackPack(AActor* ActorToAttach)
 {
 	if (Character == nullptr || ActorToAttach == nullptr || Character->GetMesh() == nullptr) return;
 	const AWeapon* Gun = Cast<AWeapon>(ActorToAttach);
+	// Back and right thigh hold one gun each. While the knife is out there can be two of a kind: the second pistol goes on the other leg
+	const bool bSecond = Gun && Gun == EquippedWeapon && KnifeOut() && IsValid(SecondaryWeapon) && GoesOnThigh(SecondaryWeapon) == GoesOnThigh(Gun);
 	if (GoesOnThigh(Gun))
 	{
 		const FVector Place = Gun->GetWeaponType() == EWeaponType::EWT_SMG ? HolsterSmg : HolsterPistol;
 		// Guns point along +Y with their top at +Z: muzzle down, top to the front
 		FTransform OnBone;
-		if (OnThigh(FRotationMatrix::MakeFromYZ(-FVector::UpVector, FVector::YAxisVector).ToQuat(), Place, OnBone))
+		if (OnThigh(FRotationMatrix::MakeFromYZ(-FVector::UpVector, FVector::YAxisVector).ToQuat(), Place, OnBone, bSecond))
 		{
-			ActorToAttach->AttachToComponent(Character->GetMesh(), FAttachmentTransformRules(EAttachmentRule::KeepRelative, EAttachmentRule::KeepRelative, EAttachmentRule::KeepWorld, true), TEXT("thigh_r"));
+			ActorToAttach->AttachToComponent(Character->GetMesh(), FAttachmentTransformRules(EAttachmentRule::KeepRelative, EAttachmentRule::KeepRelative, EAttachmentRule::KeepWorld, true), bSecond ? TEXT("thigh_l") : TEXT("thigh_r"));
 			ActorToAttach->SetActorRelativeLocation(OnBone.GetLocation());
 			ActorToAttach->SetActorRelativeRotation(OnBone.GetRotation());
+			SizeInHands(ActorToAttach);
 			return;
 		}
 	}
@@ -961,18 +1225,35 @@ void UCombatComponent::AttachActorToBackPack(AActor* ActorToAttach)
 	if (BackPackSocket)
 	{
 		BackPackSocket->AttachActor(ActorToAttach, Character->GetMesh());
+		SizeInHands(ActorToAttach);
+		if (bSecond) CrossOnBack(ActorToAttach);
 	}
 
 }
-bool UCombatComponent::OnThigh(const FQuat& Turn, const FVector& Place, FTransform& Out) const
+void UCombatComponent::CrossOnBack(AActor* Gun) const
+{
+	const USkeletalMesh* Body = Character->GetMesh()->GetSkeletalMeshAsset();
+	const USkeletalMeshSocket* Socket = Character->GetMesh()->GetSocketByName(FName("BackSocket"));
+	const int32 Bone = Body && Socket ? Body->GetRefSkeleton().FindBoneIndex(Socket->BoneName) : INDEX_NONE;
+	if (Bone == INDEX_NONE) return;
+	// On the standing figure (it faces +Y, its right is -X): the mirror image of the way the first one hangs, a hand's breadth behind it
+	FTransform Hangs = Socket->GetSocketLocalTransform() * FAnimationRuntime::GetComponentSpaceTransformRefPose(Body->GetRefSkeleton(), Bone);
+	Hangs.SetScale3D(FVector::OneVector);
+	auto Other = [](FVector Way) { Way.X = -Way.X; return Way; };
+	const FQuat Turn = FRotationMatrix::MakeFromYZ(Other(Hangs.GetUnitAxis(EAxis::Y)), Other(Hangs.GetUnitAxis(EAxis::Z))).ToQuat();
+	const FTransform There = FTransform(Turn, Other(Hangs.GetLocation()) - FVector(0.f, SecondGunOut, 0.f)).GetRelativeTransform(Hangs);
+	Gun->SetActorRelativeLocation(There.GetLocation());
+	Gun->SetActorRelativeRotation(There.GetRotation());
+}
+bool UCombatComponent::OnThigh(const FQuat& Turn, const FVector& Place, FTransform& Out, bool bLeft) const
 {
 	const USkeletalMesh* Body = Character && Character->GetMesh() ? Character->GetMesh()->GetSkeletalMeshAsset() : nullptr;
-	const int32 Bone = Body ? Body->GetRefSkeleton().FindBoneIndex(TEXT("thigh_r")) : INDEX_NONE;
+	const int32 Bone = Body ? Body->GetRefSkeleton().FindBoneIndex(bLeft ? TEXT("thigh_l") : TEXT("thigh_r")) : INDEX_NONE;
 	if (Bone == INDEX_NONE) return false;
 	// Placed on the standing figure (it faces +Y, its right is -X); from there it moves with the leg
 	const FTransform Leg = FAnimationRuntime::GetComponentSpaceTransformRefPose(Body->GetRefSkeleton(), Bone);
-	const FQuat Tilt = FQuat(FVector::YAxisVector, FMath::DegreesToRadians(HolsterTilt.Y)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-HolsterTilt.X));
-	Out = FTransform(Tilt * Turn, Leg.GetLocation() + FVector(-Place.X, Place.Y, Place.Z)).GetRelativeTransform(Leg);
+	const FQuat Tilt = FQuat(FVector::YAxisVector, FMath::DegreesToRadians(bLeft ? -HolsterTilt.Y : HolsterTilt.Y)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-HolsterTilt.X));
+	Out = FTransform(Tilt * Turn, Leg.GetLocation() + FVector(bLeft ? Place.X : -Place.X, Place.Y, Place.Z)).GetRelativeTransform(Leg);
 	return true;
 }
 
@@ -996,7 +1277,7 @@ void UCombatComponent::UpdateHolster()
 	}
 	// Painted like the soldier; an SMG hangs there without it
 	if (Holster->GetMaterial(0) != Body->GetMaterial(0)) Holster->SetMaterial(0, Body->GetMaterial(0));
-	const AWeapon* Big = SecondaryWeapon && SecondaryWeapon->GetWeaponType() == EWeaponType::EWT_SMG ? SecondaryWeapon : (Character->IsClimbing() || Character->IsUsingBomb()) && EquippedWeapon && EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SMG ? EquippedWeapon : nullptr;
+	const AWeapon* Big = SecondaryWeapon && SecondaryWeapon->GetWeaponType() == EWeaponType::EWT_SMG ? SecondaryWeapon : (Character->IsClimbing() || Character->IsUsingBomb() || (KnifeOut() && !GoesOnThigh(SecondaryWeapon))) && EquippedWeapon && EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SMG ? EquippedWeapon : nullptr;
 	const bool bSeen = Body->IsVisible() && !Big;
 	if (Holster->IsVisible() != bSeen) Holster->SetVisibility(bSeen);
 	if (Holster->bOwnerNoSee != Body->bOwnerNoSee) Holster->SetOwnerNoSee(Body->bOwnerNoSee);
@@ -1023,18 +1304,240 @@ void UCombatComponent::DropEquippedWeapon()
 		EquippedWeapon->Dropped();
 	}
 }
+bool UCombatComponent::KnifeOut() const
+{
+	const UKnifeComponent* Knife = Character ? Character->GetKnife() : nullptr;
+	return Knife && Knife->IsOut();
+}
+void UCombatComponent::TurnGuns()
+{
+	if (Character == nullptr || !IsValid(EquippedWeapon) || !IsValid(SecondaryWeapon)) return;
+	Swap(EquippedWeapon, SecondaryWeapon);
+	EquippedWeapon->SetWeaponState(EWeaponState::EWS_Equipped);
+	SecondaryWeapon->SetWeaponState(EWeaponState::EWS_EquippedSecondary);
+	AttachActorToBackPack(SecondaryWeapon);
+	AttachActorToRightHand(EquippedWeapon);
+	if (Character->HasAuthority()) UpdateCarriedAmmo();
+	else if (const int32* Last = LastCarried.Find(EquippedWeapon->GetWeaponType())) CarriedAmmo = *Last;
+	EquippedWeapon->SetHudAmmo();
+}
+bool UCombatComponent::IsLettingGo() const
+{
+	return LettingGo.IsValid() && LettingGo.Get() == EquippedWeapon && GetWorld()->GetTimeSeconds() < LetGoUntil;
+}
+bool UCombatComponent::CanDropWeapon() const
+{
+	if (Character == nullptr || !IsValid(EquippedWeapon) || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_Flag || KnifeOut() || bHoldingTheFlag || bGrenadeHeld) return false;
+	if (Character->IsElimed() || Character->AreHandsLocked() || Character->AreHandsBusy() || Character->IsOnLadderState()) return false;
+	return CombatState == ECombatState::ECS_Unoccupied || CombatState == ECombatState::ECS_Reloading;
+}
+void UCombatComponent::DropWeapon()
+{
+	if (!CanDropWeapon() || !Character->IsLocallyControlled() || IsLettingGo()) return;
+	Character->StopInspect();
+	FireButtonPressed(false);
+	SetAiming(false);
+	CancelReload();
+	if (Character->HasAuthority()) { LetGo(); return; }
+	LettingGo = EquippedWeapon;
+	LetGoUntil = GetWorld()->GetTimeSeconds() + 1.0;
+	ServerDropWeapon(EquippedWeapon);
+}
+void UCombatComponent::ServerDropWeapon_Implementation(AWeapon* Gun)
+{
+	SettleReload(false);
+	if (Gun == nullptr || Gun != EquippedWeapon || !CanDropWeapon()) return;
+	if (CombatState == ECombatState::ECS_Reloading) CancelReload();
+	LetGo();
+}
+void UCombatComponent::LetGo()
+{
+	AWeapon* Gun = EquippedWeapon;
+	// A starting pistol goes with its owner. On the ground it is a gun like any other: it lies there as long as every dropped one, then it is gone.
+	// None comes back in its place, that is for guns of the map
+	Gun->bDestroyWeapon = false;
+	EquippedWeapon = nullptr;
+	Gun->Dropped();
+	// Thrown where they look, as one hands it to a mate, not let fall on the own feet
+	{
+		const FRotator Aim = Character->GetBaseAimRotation();
+		const FVector Eye = Character->GetPawnViewLocation(), Way = Aim.Vector(), Side = FRotationMatrix(Aim).GetUnitAxis(EAxis::Y);
+		const FVector At = Eye + Way * 45. + Side * 14. - FVector(0., 0., 22.);
+		FHitResult Wall;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(ThrowGun), false, Character);
+		Params.AddIgnoredActor(Gun);
+		const bool bRoom = !GetWorld()->SweepSingleByChannel(Wall, Eye, At, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(16.f), Params);
+		Gun->Throw(bRoom ? At : Eye - FVector(0., 0., 30.), Way * (bRoom ? 480. : 120.) + FVector(0., 0., 170.) + Character->GetVelocity() * 0.8, Side * -190. + FVector(0., 0., FMath::FRandRange(-90., 90.)));
+	}
+	if (!IsValid(SecondaryWeapon))
+	{
+		SecondaryWeapon = nullptr;
+		if (UKnifeComponent* Knife = Character->GetKnife()) Knife->Force(true);
+		return;
+	}
+	EquippedWeapon = SecondaryWeapon;
+	SecondaryWeapon = nullptr;
+	FinishSwapWeapons();
+	if (Character->IsLocallyControlled()) ReadyTrigger(KnifeRules::GunReady);
+}
+bool UCombatComponent::IsSwapping() const
+{
+	return CombatState == ECombatState::ECS_SwapingWeapons || (Character && Character->IsPlayingSwap());
+}
+void UCombatComponent::StartSwapClock(const UAnimMontage& Clip, float Rate)
+{
+	if (Character == nullptr || !(Character->HasAuthority() || Character->IsLocallyControlled())) return;
+	bSwapAttachDone = false;
+	float Attach = Clip.GetPlayLength() * 0.5f, End = Clip.GetPlayLength();
+	for (const FAnimNotifyEvent& Event : Clip.Notifies)
+	{
+		const FString Name = Event.NotifyName.ToString();
+		if (Name.Contains(TEXT("Attach"))) Attach = Event.GetTriggerTime();
+		else if (Name.Contains(TEXT("Finish"))) End = Event.GetTriggerTime();
+	}
+	Rate *= Clip.RateScale;   // the clip has a pace of its own on top
+	// A blink behind the clip's own marks: normally those come first and there is nothing left to do
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	Timers.SetTimer(SwapAttachTimer, FTimerDelegate::CreateUObject(this, &UCombatComponent::SwapIsDue, false), Attach / FMath::Max(Rate, 0.1f) + 0.05f, false);
+	Timers.SetTimer(SwapEndTimer, FTimerDelegate::CreateUObject(this, &UCombatComponent::SwapIsDue, true), End / FMath::Max(Rate, 0.1f) + 0.05f, false);
+}
+void UCombatComponent::SwapIsDue(bool bEnd)
+{
+	if (Character == nullptr || Character->IsElimed() || CombatState != ECombatState::ECS_SwapingWeapons) return;
+	UE_LOG(LogTemp, Verbose, TEXT("[Swap] by the clock, end %d attached %d clip %d"), bEnd, bSwapAttachDone, Character->IsPlayingSwap());
+	if (!bSwapAttachDone) FinishSwapWeapons();
+	if (bEnd) FinishSwap();
+}
+void UCombatComponent::FreeStuckHands()
+{
+	if (Character == nullptr || Character->IsElimed() || !(Character->HasAuthority() || Character->IsLocallyControlled())) return;
+	const bool bBusy = CombatState != ECombatState::ECS_Unoccupied || bLocallyReloading;
+	// A grenade in the hand waits for its button, and has its own limit; a reload with its clock running ends by that
+	const bool bWaits = bBusy && !bGrenadeHeld && ReloadDueAt <= 0.0 && !Character->HasHandsClip();
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (!bWaits) { HandsWaitSince = -1.f; return; }
+	if (HandsWaitSince < 0.f) HandsWaitSince = Now;
+	if (Now - HandsWaitSince < 1.5f) return;   // well behind the swap's own clock and the grenade's
+	HandsWaitSince = -1.f;
+	UE_LOG(LogTemp, Warning, TEXT("[Hands] %s was stuck in state %d, set free"), *GetNameSafe(Character), (int32)CombatState);
+	if (CombatState == ECombatState::ECS_SwapingWeapons) FinishSwap();
+	else if (CombatState == ECombatState::ECS_ThrowingGernade)
+	{
+		if (Character->HasAuthority()) CancelGrenade(); else ClientCancelGrenade_Implementation();
+		CombatState = ECombatState::ECS_Unoccupied;
+		AttachActorToRightHand(EquippedWeapon);
+	}
+	else
+	{
+		bLocallyReloading = false;
+		CombatState = ECombatState::ECS_Unoccupied;
+		ReloadEmptyWeapon();
+	}
+}
+void UCombatComponent::WaitForSwap()
+{
+	if (Character == nullptr || Character->GetWorldTimerManager().IsTimerActive(SwapWaitTimer)) return;
+	SwapWaitUntil = GetWorld()->GetTimeSeconds() + 2.f;
+	Character->GetWorldTimerManager().SetTimer(SwapWaitTimer, this, &UCombatComponent::ReloadAfterSwap, 0.03f, true);
+}
+void UCombatComponent::ReloadAfterSwap()
+{
+	const bool bLate = GetWorld()->GetTimeSeconds() > SwapWaitUntil;
+	if (Character == nullptr || (IsSwapping() && !bLate)) return;
+	Character->GetWorldTimerManager().ClearTimer(SwapWaitTimer);
+	const bool bAsked = bReloadAfterSwap;
+	bReloadAfterSwap = false;
+	UE_LOG(LogTemp, Verbose, TEXT("[Swap] %s is up, reload asked %d empty %d late %d"), *GetNameSafe(EquippedWeapon), bAsked, EquippedWeapon && EquippedWeapon->IsEmpty(), bLate);
+	if (!Character->IsElimed() && EquippedWeapon && (bAsked || EquippedWeapon->IsEmpty())) StartReload();
+}
 void UCombatComponent::Reload()
 {
-	if (CarriedAmmo > 0 && CombatState == ECombatState::ECS_Unoccupied && EquippedWeapon && !EquippedWeapon->IsFull() && !bLocallyReloading)
+	if (KnifeOut()) return;
+	// Drawing a gun comes first: the reload follows as soon as it is up
+	if (IsSwapping()) { bReloadAfterSwap = true; WaitForSwap(); }
+	else StartReload();
+}
+void UCombatComponent::StartReload()
+{
+	if (CarriedAmmo > 0 && CombatState == ECombatState::ECS_Unoccupied && EquippedWeapon && !EquippedWeapon->IsFull() && !bLocallyReloading && !KnifeOut() && !IsLettingGo())
 	{
 		ServerReload();
 		HandleReload();
 		bLocallyReloading = true;
+		if (Character && !Character->HasAuthority()) CombatState = ECombatState::ECS_Reloading;   // see PostNetReceive
 	}
+}
+float UCombatComponent::ReloadTime(const UAnimMontage& Clip, AWeapon& Gun, bool bEmpty)
+{
+	// Up to the mark that says the magazine is in; the sniper's lies in a part of the clip behind its own
+	float Wait = 0.f;
+	bool bFound = false;
+	int32 Section = Clip.GetSectionIndex(AShooterCharacter::ReloadSectionOf(Gun));
+	if (Gun.LoadsShells() && Clip.CompositeSections.IsValidIndex(Section))
+	{
+		float From = 0.f, To = 0.f, First = TNumericLimits<float>::Max(), Second = TNumericLimits<float>::Max();
+		Clip.GetSectionStartAndEndTime(Section, From, To);
+		for (const FAnimNotifyEvent& Event : Clip.Notifies)
+		{
+			const float At = Event.GetTriggerTime();
+			if (At < From || At >= To || !Event.NotifyName.ToString().Contains(TEXT("Shell"))) continue;
+			if (At < First) { Second = First; First = At; }
+			else Second = FMath::Min(Second, At);
+		}
+		if (Second < To) return (First - From + (Second - First) * FMath::Max(Gun.GetMagCapacity() - 1, 0)) / FMath::Max(Clip.RateScale, 0.1f);
+	}
+	for (int32 Part = 0; Part < 3 && !bFound && Clip.CompositeSections.IsValidIndex(Section); ++Part)
+	{
+		float From = 0.f, To = 0.f;
+		Clip.GetSectionStartAndEndTime(Section, From, To);
+		float End = To;
+		for (const FAnimNotifyEvent& Event : Clip.Notifies)
+		{
+			const float At = Event.GetTriggerTime();
+			if (At < From || At >= To || !Event.NotifyName.ToString().Contains(TEXT("Finish"))) continue;
+			End = FMath::Min(End, At);
+			bFound = true;
+		}
+		Wait += End - From;
+		Section = Clip.GetSectionIndex(Clip.CompositeSections[Section].NextSectionName);
+	}
+	if (bEmpty) Wait = FMath::Max(Wait, Gun.GetRackDone());
+	return Wait / FMath::Max(Clip.RateScale, 0.1f);
+}
+
+void UCombatComponent::StartReloadClock()
+{
+	StopReloadClock();
+	ReloadingGun = EquippedWeapon;
+	ReloadBegan = GetWorld()->GetTimeSeconds();
+	const UAnimMontage* Clip = Character ? Character->GetReloadMontage() : nullptr;
+	if (Clip == nullptr || EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_ShotGun || !(Character->HasAuthority() || Character->IsLocallyControlled())) return;
+	// A shot fired between the magazine and the bolt broke the hand off halfway to the handle
+	const float Marked = ReloadTime(*Clip, *EquippedWeapon);
+	float Wait = ReloadTime(*Clip, *EquippedWeapon, EquippedWeapon->IsEmpty());
+	bReloadHeld = Wait > Marked + 0.01f;
+	if (Wait <= 0.f) return;
+	Wait /= FMath::Max(EquippedWeapon->ReloadSpeed, 0.1f);
+	ReloadDueAt = GetWorld()->GetTimeSeconds() + Wait;
+	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UCombatComponent::ReloadIsDue, Wait + 0.05f, false);   // a blink behind the mark: normally that comes first
+}
+void UCombatComponent::StopReloadClock()
+{
+	ReloadDueAt = 0.0;
+	bReloadHeld = false;
+	if (GetWorld()) GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
+}
+void UCombatComponent::ReloadIsDue()
+{
+	ReloadDueAt = 0.0;
+	if (Character == nullptr || Character->IsElimed() || (CombatState != ECombatState::ECS_Reloading && !bLocallyReloading)) return;
+	UE_LOG(LogTemp, Verbose, TEXT("[Reload] %s by the clock"), *GetNameSafe(EquippedWeapon));
+	FinishReloading();
 }
 void UCombatComponent::ServerReload_Implementation()
 {
-	if (Character == nullptr || EquippedWeapon == nullptr) return;
+	if (Character == nullptr || EquippedWeapon == nullptr || KnifeOut()) return;
+	SettleReload(false);
 	// Reject if already reloading — prevents double-reload from race conditions
 	if (CombatState == ECombatState::ECS_Reloading) return;
 
@@ -1049,6 +1552,7 @@ void UCombatComponent::HandleReload()
 	if (Character)
 	{
 		Character->PlayReloadMontage();
+		StartReloadClock();
 	}
 }
 int32 UCombatComponent::AmountToReload() 
@@ -1065,7 +1569,7 @@ int32 UCombatComponent::AmountToReload()
 }
 void UCombatComponent::ThrowGernade()
 {
-	if (CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr || Gerandes == 0) return;
+	if (CombatState != ECombatState::ECS_Unoccupied || Gerandes == 0) return;
 	// Still holding (e.g. server auto-threw but its ClientCancelGrenade hasn't arrived yet): don't start a new throw
 	if (bGrenadeHeld || bLocallyReloading || bHoldingTheFlag) return;
 	if (Character && (Character->IsElimed() || Character->getDisabledGameplay())) return;
@@ -1098,12 +1602,14 @@ void UCombatComponent::ThrowGernade()
 void UCombatComponent::ServerThrowGernade_Implementation()
 {
 	// NET-011: only a valid, idle, armed, living player may start a throw
-	if (Character == nullptr || Gerandes <= 0 || CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr ||
+	SettleReload(true);
+	if (Character == nullptr || Gerandes <= 0 || CombatState != ECombatState::ECS_Unoccupied ||
 		bHoldingTheFlag || Character->IsElimed() || Character->getDisabledGameplay())
 	{
 		if (Character && !Character->IsLocallyControlled()) ClientCancelGrenade();
 		return;
 	}
+	if (UKnifeComponent* Knife = Character->GetKnife()) Knife->StowNow();
 	bThrowingSmokeGernade = false;  // Regular grenade
 	bGrenadeHeld = true;
 	bGrenadeLaunched = false;
@@ -1137,12 +1643,26 @@ void UCombatComponent::UpdateHudSmokeGerandes()
 	}
 }
 
-void UCombatComponent::OnRep_CombatState()
+void UCombatComponent::PreNetReceive()
 {
+	Super::PreNetReceive();
+	OwnState = CombatState;
+}
+void UCombatComponent::PostNetReceive()
+{
+	Super::PostNetReceive();
+	// Before any OnRep runs: a gun handed over in the middle of a reload came in the same packet, ended the reload and got it back a line later
+	if (Character && Character->IsLocallyControlled() && !Character->HasAuthority()) CombatState = OwnState;
+}
+void UCombatComponent::OnRep_CombatState(ECombatState Before)
+{
+	// The player's own hands are led from here: every swap, reload and throw begins and ends on this machine first. What the server says of them
+	// is a trip old. It kept the trigger locked for that long after each reload, and could lock a gun again that was just up. PostNetReceive has
+	// put the own state back already
+	if (Character && Character->IsLocallyControlled()) return;
 	switch (CombatState)
 	{
 	case ECombatState::ECS_Unoccupied:
-		ClearStaleLocalReloading();
 		// Remote view of a grenade thrown on release: cut the throw montage short like the owner did.
 		if (Character && !Character->IsLocallyControlled() && bGrenadeHeld)
 		{
@@ -1151,10 +1671,6 @@ void UCombatComponent::OnRep_CombatState()
 			Character->StopGrenadeMontage();
 			ShowAttachedGernade(false);
 			AttachActorToRightHand(EquippedWeapon);
-		}
-		if (bFireButtonPressed)
-		{
-			Fire();
 		}
 		break; 
 	case ECombatState::ECS_Reloading:
@@ -1260,17 +1776,35 @@ TSubclassOf<AProjectile> UCombatComponent::GetSlotClass(bool bSlot) const
 void UCombatComponent::SetFlash(bool bNew)
 {
 	if (bFlash == bNew || CombatState == ECombatState::ECS_ThrowingGernade || bGrenadeHeld) return;
+	if (SearchShop::IsHere(GetWorld()))
+	{
+		// The other kind comes forward if there is any; the server says so
+		if (OtherTactical <= 0 || Character == nullptr) return;
+		if (!Character->HasAuthority()) { ServerSetFlash(bNew); return; }
+		Swap(SmokeGerandes, OtherTactical);
+		bFlash = bNew;
+		UpdateHudSmokeGerandes();
+		return;
+	}
 	bFlash = bNew;
 	if (Character && !Character->HasAuthority()) ServerSetFlash(bNew);
 }
 
 void UCombatComponent::ServerSetFlash_Implementation(bool bNew)
 {
-	if (CombatState != ECombatState::ECS_ThrowingGernade) bFlash = bNew;
+	if (SearchShop::IsHere(GetWorld())) SetFlash(bNew);
+	else if (CombatState != ECombatState::ECS_ThrowingGernade) bFlash = bNew;
 }
 
 void UCombatComponent::SwitchTactical()
 {
+	if (SearchShop::IsHere(GetWorld()))
+	{
+		if (OtherTactical <= 0) return;
+		SetFlash(!bFlash);
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"));
+		return;
+	}
 	const bool bWas = bFlash;
 	SetFlash(!bFlash);
 	if (bWas == bFlash) return;
@@ -1291,20 +1825,46 @@ void UCombatComponent::OnRep_SmokeGernades()
 
 void UCombatComponent::FinishReloading()
 {
-	if (Character == nullptr) return;
+	// A reload cut short still reports its end while it fades: that must not fill the gun being drawn, nor end the swap
+	if (Character == nullptr || CombatState == ECombatState::ECS_SwapingWeapons || WasJustCut()) return;
+	if (bReloadHeld && ReloadDueAt > 0.0 && GetWorld()->GetTimeSeconds() < ReloadDueAt) return;
+	// Once per reload: the mark in the clip and the clock both come here, and a remote player's next shot may have ended it already
+	if (Character->HasAuthority() ? CombatState != ECombatState::ECS_Reloading : Character->IsLocallyControlled() && !bLocallyReloading) return;
+	UE_LOG(LogTemp, Verbose, TEXT("[Reload] %s of %s is in after %.3f s, clock left %.2f"), *GetNameSafe(EquippedWeapon), *GetNameSafe(Character), GetWorld()->GetTimeSeconds() - ReloadBegan, ReloadDueAt > 0.0 ? ReloadDueAt - GetWorld()->GetTimeSeconds() : 0.0);
+	StopReloadClock();
 	bLocallyReloading = false;
 	if(Character->HasAuthority())
 	{
 		CombatState = ECombatState::ECS_Unoccupied;
 		UpdateAmmoValues();
 	}
+	else if (Character->IsLocallyControlled())
+	{
+		CombatState = ECombatState::ECS_Unoccupied;
+		// The rounds are in as well: the server does the same sum in this moment, and its word on it takes a trip. Shells were counted one by one
+		if (EquippedWeapon && EquippedWeapon->GetWeaponType() != EWeaponType::EWT_ShotGun)
+		{
+			const int32 Rounds = FMath::Clamp(EquippedWeapon->GetMagCapacity() - EquippedWeapon->GetAmmo(), 0, FMath::Max(CarriedAmmo, 0));
+			EquippedWeapon->PredictAmmo(Rounds);
+			CarriedAmmo -= Rounds;
+			Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
+			if (Controller) Controller->SetHudCarriedAmmo(CarriedAmmo);
+		}
+	}
 	if(bFireButtonPressed)
 	{
 		Fire();
 	}
+	else TryWaitingShot();
 }
 void UCombatComponent::FinishSwap()
 {
+	// A clip that was cut short still reports its end while it fades. By then the hands may be loading: that must not end as well
+	if (Character && CombatState != ECombatState::ECS_SwapingWeapons && (Character->HasAuthority() || Character->IsLocallyControlled()))
+	{
+		Character->bFinishedSwaping = true;
+		return;
+	}
 	if (Character && Character->HasAuthority())
 	{
 		// BUG-043: the server may never run the mid-montage FinishSwapWeapons notify; make sure the re-attach happened
@@ -1327,6 +1887,11 @@ void UCombatComponent::FinishSwap()
 		Character->bFinishedSwaping = true;
 	}
 	ReloadEmptyWeapon(); // swapped to an empty weapon: state is Unoccupied now, so Reload() can run
+	if (Character && Character->IsLocallyControlled())
+	{
+		ReadyTrigger();
+		TryWaitingShot();
+	}
 }
 void UCombatComponent::ClearStaleLocalReloading()
 {
@@ -1389,6 +1954,7 @@ void UCombatComponent::ThrowGernadeFinish()
 	AttachActorToRightHand(EquippedWeapon);
 	bThrowingSmokeGernade = false;  // Reset flag
 	ReloadEmptyWeapon(); // e.g. the throw interrupted a reload of an empty weapon
+	TryWaitingShot();
 }
 void UCombatComponent::LunchGernade()
 {
@@ -1428,7 +1994,7 @@ bool UCombatComponent::ShouldSwapWeapons()
 void UCombatComponent::ThrowSmokeGernade()
 {
 	if (SmokeGerandes == 0) return;
-	if (CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr) return;
+	if (CombatState != ECombatState::ECS_Unoccupied) return;
 	if (bGrenadeHeld || bLocallyReloading || bHoldingTheFlag) return;
 	if (Character && (Character->IsElimed() || Character->getDisabledGameplay())) return;
 
@@ -1458,12 +2024,14 @@ void UCombatComponent::ThrowSmokeGernade()
 void UCombatComponent::ServerThrowSmokeGernade_Implementation()
 {
 	// NET-011: only a valid, idle, armed, living player may start a throw
-	if (Character == nullptr || SmokeGerandes <= 0 || CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr ||
+	SettleReload(true);
+	if (Character == nullptr || SmokeGerandes <= 0 || CombatState != ECombatState::ECS_Unoccupied ||
 		bHoldingTheFlag || Character->IsElimed() || Character->getDisabledGameplay())
 	{
 		if (Character && !Character->IsLocallyControlled()) ClientCancelGrenade();
 		return;
 	}
+	if (UKnifeComponent* Knife = Character->GetKnife()) Knife->StowNow();
 	bThrowingSmokeGernade = true;  // Set flag for smoke grenade
 	bGrenadeHeld = true;
 	bGrenadeLaunched = false;
@@ -1479,7 +2047,7 @@ void UCombatComponent::ServerThrowSmokeGernade_Implementation()
 
 bool UCombatComponent::CanFire()
 {
-	if (EquippedWeapon == nullptr) return false;
+	if (EquippedWeapon == nullptr || KnifeOut() || IsLettingGo()) return false;
 	// No shooting while sprinting (local check only: the server's sprint state lags the client's by a round trip)
 	if (Character && Character->IsLocallyControlled() && Character->IsSprinting()) return false;
 	if (Character && Character->IsUsingBomb()) return false;
@@ -1497,6 +2065,18 @@ bool UCombatComponent::CanFire()
 void UCombatComponent::OnRep_CarriedAmmo()
 {
 	if (Character == nullptr) return;
+	if (EquippedWeapon && Character->IsLocallyControlled())
+	{
+		const EWeaponType Type = EquippedWeapon->GetWeaponType();
+		LastCarried.Add(Type, CarriedAmmo);
+		UE_LOG(LogTemp, Verbose, TEXT("[Ammo] the server says %d, %d early"), CarriedAmmo, EarlyAmmo.Num());
+		// A number from before the server saw the owner at the box: the rounds stay counted in. Any other has them in it
+		for (int32 i = EarlyAmmo.Num() - 1; i >= 0; --i)
+		{
+			if (EarlyAmmo[i].From.IsValid() && EarlyAmmo[i].Type == Type && CarriedAmmo <= EarlyAmmo[i].Before) CarriedAmmo = FMath::Min(CarriedAmmo + EarlyAmmo[i].Added, MaxCarriedAmmo);
+			else EarlyAmmo.RemoveAt(i);
+		}
+	}
 	Controller = Controller == nullptr ? Cast<AShooterPlayerController>(Character->Controller) : Controller;
 	if (Controller)
 	{
@@ -1534,10 +2114,11 @@ void UCombatComponent::GrenadeButtonPressed()
 {
 	if (!Character || !Character->IsLocallyControlled()) return;
 	if (Gerandes <= 0) return;
-	if (CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr) return;
+	if (CombatState != ECombatState::ECS_Unoccupied) return;   // without a gun as well
 	if (bHoldingTheFlag || bLocallyReloading) return;
 	if (Character->IsElimed() || Character->getDisabledGameplay()) return;
 
+	if (UKnifeComponent* Knife = Character->GetKnife()) Knife->StowNow();
 	bIsAimingGrenade = true;
 	bIsAimingSmokeGrenade = false;
 	ShowGrenadeTrajectory(true);
@@ -1559,10 +2140,11 @@ void UCombatComponent::SmokeGrenadeButtonPressed()
 {
 	if (!Character || !Character->IsLocallyControlled()) return;
 	if (SmokeGerandes <= 0) return;
-	if (CombatState != ECombatState::ECS_Unoccupied || EquippedWeapon == nullptr) return;
+	if (CombatState != ECombatState::ECS_Unoccupied) return;   // without a gun as well
 	if (bHoldingTheFlag || bLocallyReloading) return;
 	if (Character->IsElimed() || Character->getDisabledGameplay()) return;
 
+	if (UKnifeComponent* Knife = Character->GetKnife()) Knife->StowNow();
 	bIsAimingSmokeGrenade = true;
 	bIsAimingGrenade = false;
 	ShowGrenadeTrajectory(true);
@@ -1584,6 +2166,8 @@ void UCombatComponent::StartGrenadeHoldTimer()
 	// On every machine: freeze the wind-up at GrenadeHoldPoseTime while the button is held. Left running, the clip starts its
 	// blend-out before the release frame, can no longer be paused, and its last notify ends the throw: the server then refused the release.
 	if (Character == nullptr) return;
+	GrenadePressedAt = GetWorld()->GetTimeSeconds();
+	Character->GetWorldTimerManager().ClearTimer(GrenadeTapTimer);
 	Character->GetWorldTimerManager().SetTimer(GrenadeHoldTimer, this, &UCombatComponent::GrenadeHoldTimerFinished, FMath::Max(GrenadeHoldPoseTime, 0.01f), false);
 }
 
@@ -1599,6 +2183,13 @@ void UCombatComponent::ReleaseGrenade()
 {
 	// Owning client (or listen-server host): play the throw; the grenade launches at the LunchGernade notify.
 	if (Character == nullptr || !bGrenadeHeld) return;
+	const float Early = MinGrenadeHoldTime - (GetWorld()->GetTimeSeconds() - GrenadePressedAt);
+	if (Early > 0.01f)
+	{
+		Character->GetWorldTimerManager().SetTimer(GrenadeTapTimer, this, &UCombatComponent::ReleaseGrenade, Early, false);
+		return;
+	}
+	Character->GetWorldTimerManager().ClearTimer(GrenadeTapTimer);
 	bGrenadeHeld = false;
 	Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
 
@@ -1626,8 +2217,8 @@ void UCombatComponent::LaunchGrenadeNow()
 	}
 	else
 	{
+		ServerReleaseGrenade(HitTarget);   // first: what the free hands do next must not get there before it
 		FinishGrenadeThrow(); // predict locally
-		ServerReleaseGrenade(HitTarget);
 	}
 }
 
@@ -1765,6 +2356,7 @@ void UCombatComponent::ClientCancelGrenade_Implementation()
 	if (Character)
 	{
 		Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
+		Character->GetWorldTimerManager().ClearTimer(GrenadeTapTimer);
 		Character->StopGrenadeMontage();
 	}
 	ShowAttachedGernade(false);
@@ -1781,6 +2373,7 @@ void UCombatComponent::CancelGrenade()
 	if (Character == nullptr) return;
 	const bool bWasHolding = (bGrenadeHeld || CombatState == ECombatState::ECS_ThrowingGernade) && !bGrenadeLaunched;
 	Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
+	Character->GetWorldTimerManager().ClearTimer(GrenadeTapTimer);
 	Character->GetWorldTimerManager().ClearTimer(GrenadeMaxHoldTimer);
 	Character->GetWorldTimerManager().ClearTimer(GrenadeLaunchTimer);
 	bIsAimingGrenade = false;
@@ -1798,6 +2391,7 @@ void UCombatComponent::CancelGrenade()
 				CombatState = ECombatState::ECS_Unoccupied;
 			}
 		}
+		else if (Character->IsLocallyControlled() && CombatState == ECombatState::ECS_ThrowingGernade) CombatState = ECombatState::ECS_Unoccupied;
 	}
 	bGrenadeHeld = false;
 	bGrenadeLaunched = false;
@@ -1810,6 +2404,7 @@ void UCombatComponent::FinishGrenadeThrow()
 	{
 		Character->GetWorldTimerManager().ClearTimer(GrenadeMaxHoldTimer);
 		Character->GetWorldTimerManager().ClearTimer(GrenadeHoldTimer);
+		Character->GetWorldTimerManager().ClearTimer(GrenadeTapTimer);
 		Character->GetWorldTimerManager().ClearTimer(GrenadeLaunchTimer);
 	}
 	ShowAttachedGernade(false);
@@ -1839,8 +2434,7 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 	FHitResult Landing;
 	const bool bHit = AProjectileGranade::PredictThrow(GetWorld(), GetSlotClass(bSmoke), StartLocation, LaunchDirection, { Character, EquippedWeapon }, PathPoints, Landing);
 
-	// A hairline in the UI's colours: amber for frag, cool white for smoke. Short dashes march toward the target,
-	// a thin ring on the surface shows how far the blast reaches. All as thick on screen near and far.
+	// One hairline that grows out of nothing at the hand, and a small ring where it lands. As thick on screen near and far.
 	// Uses the world line batcher because DrawDebug* is stripped from Shipping builds (ENABLE_DRAW_DEBUG=0).
 	UWorld* World = GetWorld();
 	ULineBatchComponent* LineBatcher = World ? World->GetLineBatcher(UWorld::ELineBatcherType::World) : nullptr;
@@ -1853,10 +2447,7 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 	const float Pixel = 2.f * FMath::Tan(FMath::DegreesToRadians((Eye ? Eye->GetFOVAngle() : 90.f) * 0.5f)) / 1920.f;
 	auto Thin = [&](const FVector& At, float Pixels) { return FVector::Dist(EyeAt, At) * Pixel * Pixels; };
 
-	const FLinearColor Bright = bSmoke ? FLinearColor(0.70f, 0.88f, 1.f, 1.f) : FLinearColor(1.f, 0.72f, 0.16f, 1.f);
-	const FLinearColor Dim(Bright.R * 0.55f, Bright.G * 0.55f, Bright.B * 0.55f, 1.f);
-	const FLinearColor Hot = bSmoke ? FLinearColor(1.f, 1.f, 1.f, 1.f) : FLinearColor(1.f, 0.85f, 0.45f, 1.f);
-	const float Now = World->GetTimeSeconds();
+	const FLinearColor White = bSmoke ? FLinearColor(0.80f, 0.92f, 1.f) : FLinearColor(1.f, 0.97f, 0.92f);
 
 	// Distance along the path for every point
 	TArray<float> Along;
@@ -1878,51 +2469,57 @@ void UCombatComponent::UpdateGrenadeTrajectory()
 		return FMath::Lerp(PathPoints[i - 1], PathPoints[i], (D - Along[i - 1]) / SegLen);
 	};
 
-	// Marching dashes
-	const float DashLen = 26.f;
-	const float GapLen = 18.f;
-	const float Period = DashLen + GapLen;
-	const float StartClear = 45.f;                                    // keep the hand / grenade clear
-	const float Scroll = FMath::Fmod(Now * 140.f, Period);
-	for (float S = StartClear - Period + Scroll; S < Total; S += Period)
+	const float StartClear = FMath::Min(45.f, Total * 0.2f);          // keep the hand clear
+	const float Step = FMath::Max((Total - StartClear) / 36.f, 12.f);   // shorter than a pixel far away, the pieces look like beads
+	for (float S = StartClear; S < Total - 1.f; S += Step)
 	{
-		const float D0 = FMath::Max(S, StartClear);
-		const float D1 = FMath::Min(S + DashLen, Total);
-		if (D1 <= D0) continue;
-		const float T = FMath::Clamp(D0 / Total, 0.f, 1.f);
-		const FLinearColor Color = FLinearColor::LerpUsingHSV(Dim, Bright, FMath::Clamp(T * 1.6f, 0.f, 1.f));
-		LineBatcher->DrawLine(PointAt(D0), PointAt(D1), Color, SDPG_World, Thin(PointAt(D0), ThrowLinePixels), 0.f);
+		const float Alpha = 0.75f * FMath::SmoothStep(0.f, 0.45f, (S - StartClear) / (Total - StartClear));
+		if (Alpha < 0.03f) continue;
+		LineBatcher->DrawLine(PointAt(S), PointAt(S + Step), White.CopyWithNewOpacity(Alpha), SDPG_World, Thin(PointAt(S), ThrowLinePixels), 0.f);
 	}
 
 	UE_LOG(LogTemp, VeryVerbose, TEXT("[Throw] lands at %s on %s"), *PathPoints.Last().ToCompactString(), *GetNameSafe(Landing.GetActor()));
 	if (!bHit) return;
 
-	// Landing marker, flat on the surface it hits
+	// Where it lands: a small ring lying on the surface, as big on screen near and far
 	const FVector Normal = Landing.ImpactNormal.GetSafeNormal(KINDA_SMALL_NUMBER, FVector::UpVector);
 	const FVector Center = Landing.ImpactPoint + Normal * 3.f;
-	LineBatcher->DrawPoint(Center, Hot, 5.f, SDPG_World, 0.f);
-	if (Normal.Z < 0.6f) return;   // off a wall or a soldier it falls on: the dot is enough, the circle would stand in the air
 	FVector AxisX, AxisY;
 	Normal.FindBestAxisVectors(AxisX, AxisY);
-
-	TSubclassOf<AProjectile> ThrownClass = GetSlotClass(bSmoke);
-	const AProjectile* ThrownCDO = ThrownClass ? ThrownClass->GetDefaultObject<AProjectile>() : nullptr;
-	const float BlastRadius = (ThrownCDO && ThrownCDO->GetDamageOuterRadius() > 0.f) ? ThrownCDO->GetDamageOuterRadius() : (bSmoke ? 350.f : 500.f);
-
-	// One faint circle for the blast
-	const FLinearColor Faint = FLinearColor::LerpUsingHSV(Dim, Bright, 0.45f);
-	constexpr int32 Sides = 64;
-	FVector Last = Center + AxisX * BlastRadius;
+	const float Radius = FMath::Clamp(Thin(Center, 13.f), 8.f, 60.f);
+	constexpr int32 Sides = 28;
+	FVector Last = Center + AxisX * Radius;
 	for (int32 k = 1; k <= Sides; ++k)
 	{
 		const float Angle = k * UE_TWO_PI / Sides;
-		const FVector Next = Center + (AxisX * FMath::Cos(Angle) + AxisY * FMath::Sin(Angle)) * BlastRadius;
-		LineBatcher->DrawLine(Last, Next, Faint, SDPG_World, Thin(Next, ThrowRingPixels), 0.f);
+		const FVector Next = Center + (AxisX * FMath::Cos(Angle) + AxisY * FMath::Sin(Angle)) * Radius;
+		LineBatcher->DrawLine(Last, Next, White.CopyWithNewOpacity(0.7f), SDPG_World, Thin(Next, ThrowRingPixels), 0.f);
 		Last = Next;
 	}
 }
 
+void UCombatComponent::RaiseSights(float DeltaTime)
+{
+	const float Before = GetAimedShare();
+	if (bAiming && AimPressedAt == 0.) AimPressedAt = GetWorld()->GetTimeSeconds() - DeltaTime;
+	if (!bAiming) AimPressedAt = 0.;
+	AimUp = FMath::FInterpTo(AimUp, bAiming ? 1.f : 0.f, DeltaTime, 16.f * (EquippedWeapon ? EquippedWeapon->GetAimSpeed() : 1.f));   // the arms' own pace, FirstPersonRigComponent
+	if (bAiming && Before < 1.f && GetAimedShare() >= 1.f) UE_LOG(LogTemp, Verbose, TEXT("[Aim] %s up after %.3f s"), *GetNameSafe(EquippedWeapon), GetWorld()->GetTimeSeconds() - AimPressedAt);
+}
+
+float UCombatComponent::GetAimedShare() const
+{
+	// Bots wait for their sights by themselves (BotBrainAiming)
+	return !bAiming ? 0.f : IsHumanControlled() ? FMath::Min(AimUp / 0.88f, 1.f) : 1.f;
+}
+
 float UCombatComponent::GetCurrentSpreadDeg() const
+{
+	const float Share = GetAimedShare();
+	return Share <= 0.f ? GetSpreadDeg(false) : Share >= 1.f ? GetSpreadDeg(true) : FMath::Lerp(GetSpreadDeg(false), GetSpreadDeg(true), Share);
+}
+
+float UCombatComponent::GetSpreadDeg(bool bAimed) const
 {
 	if (EquippedWeapon == nullptr || Character == nullptr) return 0.f;
 	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
@@ -1935,9 +2532,11 @@ float UCombatComponent::GetCurrentSpreadDeg() const
 		Penalty += EquippedWeapon->MoveSpreadDeg * MoveAlpha;
 		if (Move->IsFalling()) Penalty += EquippedWeapon->AirSpreadDeg;
 	}
-	if (bAiming) Penalty *= EquippedWeapon->AimedPenaltyScale;
-	float Spread = EquippedWeapon->GetBaseSpreadDeg(bAiming) + Penalty;
-	if (bAiming && !IsHumanControlled()) Spread += EquippedWeapon->BotAimedSpreadDeg;
+	if (bAimed) Penalty *= EquippedWeapon->AimedPenaltyScale;
+	float Spread = EquippedWeapon->GetBaseSpreadDeg(bAimed) + Penalty;
+	if (!bAimed && EquippedWeapon->bHasLaser && bLaserOn) Spread *= EquippedWeapon->LaserSpread;
+	Spread *= EquippedWeapon->GetAttachSpread(bAimed);
+	if (bAimed && !IsHumanControlled()) Spread += EquippedWeapon->BotAimedSpreadDeg;
 	const UCharacterMovementComponent* CrouchMove = Character->GetCharacterMovement();
 	if (Character->bIsCrouched && CrouchMove && CrouchMove->IsMovingOnGround() && !Character->IsSliding())
 	{

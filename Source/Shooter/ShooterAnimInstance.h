@@ -7,6 +7,7 @@
 #include "Animation/AnimInstanceProxy.h"
 #include "TurningInPlace.h"
 
+#include "Shooter/Knife/KnifeHands.h"
 #include "ShooterAnimInstance.generated.h"
 
 /** One climber, in the mesh's space: left hand, right hand, left foot, right foot */
@@ -30,6 +31,44 @@ struct FBombWork
 	float Tap = 0.f;                                                  // fingers of the right hand down, 0 to 1
 };
 
+/** The right hand on the sniper's bolt while the left one holds the gun */
+struct FBoltWork
+{
+	float Alpha = 0.f;                         // 1 = the hand is on the knob
+	float Pulled = 0.f;                        // 1 = the bolt is all the way back
+	FTransform GunOnHand = FTransform::Identity;   // the gun in the space of the hand that carries it
+	FVector Knob = FVector::ZeroVector;        // in the space of the gun
+};
+
+/** The gun being looked over: it is taken along with both hands on it */
+struct FInspectWork
+{
+	float Alpha = 0.f;
+	FVector Move = FVector::ZeroVector;        // cm forward, right, up
+	FVector Turn = FVector::ZeroVector;        // pitch, yaw, roll
+	FTransform GunOnHand = FTransform::Identity;
+};
+
+/** Something solid in front of the barrel: the gun comes in with both hands on it, in the mesh's space */
+struct FGunRoom
+{
+	bool bOn = false;
+	FQuat Turn = FQuat::Identity;
+	FVector Move = FVector::ZeroVector;
+	FTransform GunOnHand = FTransform::Identity;
+};
+
+/** The knife in the hand of the whole body: the same moves as in first person (KnifeMoves.inl), seen from the neck instead of the eyes */
+struct FKnifeWork
+{
+	float Alpha = 0.f;
+	FQuat View = FQuat::Identity;              // the look, in the mesh's space: X ahead, Y right, Z up
+	FVector At[2] = {};                        // the middle of each fist, in the look, from the neck: right, left
+	FVector Fingers[2] = {}, Thumb[2] = {};
+	float Twist = 0.f, Bend = 0.f;             // the back turns with the arm and goes into the stab, radians
+	float Pump = 0.f;                          // how much the arms go with the legs
+};
+
 /**
  * Runs the animation graph, then sets the toes itself. The clips come from characters with other toe bones: played as they are,
  * they turn the right toe backwards into the boot and push both toes into the ground.
@@ -41,6 +80,15 @@ struct FShooterAnimInstanceProxy : public FAnimInstanceProxy
 
 	FShooterAnimInstanceProxy() = default;
 	explicit FShooterAnimInstanceProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
+
+	/** The hand as it would carry the gun, in the space of the real right hand. Not the same while that one works the bolt */
+	FTransform Carrying = FTransform::Identity;
+
+	/** What the wall in front did to the gun, in the mesh's space */
+	FTransform RoomShift = FTransform::Identity;
+
+	/** The right fist with the knife, in the mesh's space: X along the fingers, Y to the thumb side, the wrist at 0 */
+	FTransform KnifeFist = FTransform::Identity;
 
 protected:
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
@@ -56,6 +104,12 @@ private:
 	/** The left fingers lie on the gun instead of hanging open under it */
 	void CloseFingers(FPoseContext& Output) const;
 	FVector4 FingerCurl = FVector4(0., 0., 0., 0.);   // degrees, see AWeapon::LeftFingerCurl
+	FVector ThumbWay = FVector::ZeroVector;   // where the thumb goes, in the space of the hand; how long it is says how far
+
+	/** The feet stay while somebody looks around: turned far, the left arm is too short for a hold far out. The gun comes in by what is missing */
+	void BringGunIn(FPoseContext& Output) const;
+	FVector LeftHold = FVector::ZeroVector;   // the left wrist, in the space of the right hand
+	float ReachShare = 0.f;
 	FVector LoadingFist = FVector::ZeroVector;
 	float LoadingShare = 0.f;
 
@@ -65,9 +119,23 @@ private:
 	/** Bends the back sideways, with everything above it: leaning round a corner */
 	void LeanSideways(FPoseContext& Output, const FVector& Axis, float Angle) const;
 
+	/** Right arm with the knife, left arm up as a guard */
+	void HoldKnife(FPoseContext& Output);
+	FKnifeWork Knife;
+
 	/** Bent over the bomb, open hands on it */
 	void WorkOnBomb(FPoseContext& Output) const;
 	FBombWork Work;
+
+	/** The right hand leaves the grip, works the bolt and comes back. The gun hangs on that hand: Carrying keeps it in place */
+	void WorkBolt(FPoseContext& Output);
+	FBoltWork Bolt;
+	void LookOver(FPoseContext& Output) const;
+	FInspectWork Look;
+
+	/** Turns and moves the gun with both hands on it. Gives what it did, in the mesh's space */
+	FTransform MoveGun(FPoseContext& Output, const FTransform& GunOnHand, const FQuat& Turn, const FVector& Move, bool bAboutHand = false) const;
+	FGunRoom Room;
 
 	/** On a ladder: the climbing clip turned to it, hands and feet on the rungs */
 	void Climb(FPoseContext& Output);
@@ -89,6 +157,7 @@ class SHOOTER_API UShooterAnimInstance : public UAnimInstance
 public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaTime) override;
+	virtual void NativePostEvaluateAnimation() override;
 	/** Steps and reload sounds placed in the clips: the player's own ones are centred, everybody else's keep their direction. */
 	virtual bool HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent) override;
 	/** Makes up for the distance to the camera that a centred sound no longer has. */
@@ -103,6 +172,8 @@ public:
 	FVector PistolAimOffset = FVector(17.f, -9.f, 7.f);
 	FVector GetHandsPush() const { return HandsPush; }
 	const FVector4& GetFingerCurl() const { return FingerCurl; }
+	FVector GetThumbWay() const { return ThumbWay; }
+	float GetReach(FVector& OutHold) const { OutHold = LeftHandTransform.GetLocation(); return ReachShare; }
 	/** Where the left fist goes while loading the launcher, in the mesh's space. Returns how far it follows, 0 to 1 */
 	float GetLoadingFist(FVector& Fist) const { Fist = LoadingFist; return LoadingShare; }
 
@@ -118,6 +189,16 @@ public:
 	float GetStrideScale() const { return StrideScale; }
 	const FClimb& GetClimb() const { return Rungs; }
 	const FBombWork& GetBombWork() const { return Work; }
+	const FKnifeWork& GetKnifeWork() const { return KnifeWork; }
+	/** The body falls: no knife floats where the hand was */
+	void DropKnife();
+	const FBoltWork& GetBoltWork() const { return Bolt; }
+	const FInspectWork& GetInspectWork() const { return Look; }
+	const FGunRoom& GetGunRoom() const { return Room; }
+	/** A point of the gun, where it would be without the wall in front of it: shots don't care that the barrel was taken aside */
+	FVector WithoutWall(const FVector& Point) const;
+	/** The hand that carries the gun, in the space of the real right hand (see FShooterAnimInstanceProxy) */
+	const FTransform& GetCarrying() const { return Carrying; }
 	UShooterAnimInstance();
 	FVector GetStrideDirection() const { return StrideDirection; }
 
@@ -158,9 +239,29 @@ private:
 	void UpdateStride(float DeltaTime, const FVector& Velocity);
 	void UpdateClimb(float DeltaTime);
 	void UpdateBombWork(float DeltaTime);
+	void UpdateKnife(float DeltaTime);
+	void UpdateBolt(float DeltaTime);
+	FBoltWork Bolt;
+	void UpdateInspect(float DeltaTime);
+	FInspectWork Look;
+	void UpdateGunRoom(float DeltaTime);
+	FGunRoom Room;
+	FTransform RoomShift = FTransform::Identity;
+	float RoomTilt = 0.f;   // degrees, up is plus
+	float RoomPull = 0.f;   // cm
+	bool bRoomDown = false;
+	float BoltAllowed = 0.f;
+	FTransform Carrying = FTransform::Identity;
 	FVector TypeAt = FVector::ZeroVector;
+	FKnifeWork KnifeWork;
+	FKnifeMoment KnifeNow;
+	FKnifeParts KnifeParts;
+	EKnifeMove KnifeShown = EKnifeMove::None;
+	float KnifeTime = 0.f;
 	FBombWork Work;
 	FClimb Rungs;
+	FVector StuckAt = FVector::ZeroVector;
+	float StuckFor = 0.f;        // seconds of going backwards against a wall without getting anywhere
 	float ClimbRest = 0.f;       // 1 = standing still on the rungs: whatever was in the air has landed
 	int32 ClimbStep = 0;
 	UPROPERTY()
@@ -174,8 +275,14 @@ private:
 	float LoadingShare = 0.f;
 	FVector4 FingerCurl = FVector4(0., 0., 0., 0.);
 	float FingerAlpha = 0.f;
+	FVector ThumbWay = FVector::ZeroVector;
+	float ReachShare = 0.f;
 	/** Where the gun points, relative to the view */
 	FVector AimInView = FVector::ForwardVector;
+	/** What somebody else aims at, bots included: along the line they aim, as far as the first thing in the way */
+	FVector GetSeenTarget(float DeltaTime);
+	float SeenRange = 5000.f;
+	float SeenRangeWait = 0.f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Movement", meta = (AllowPrivateAccess = "true"))
 		float AO_Yaw;

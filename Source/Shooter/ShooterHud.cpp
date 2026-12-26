@@ -2,9 +2,12 @@
 
 
 #include "ShooterHud.h"
+#include "Misc/App.h"
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Shooter/HUD/AssistNote.h"
 #include "Shooter/HUD/CharacterOverlay.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/HUD/ElimAnnouncement.h"
@@ -12,6 +15,7 @@
 #include "Components/HorizontalBox.h"
 #include "Kismet/GameplayStatics.h"
 #include "Shooter/HUD/Announcement.h"
+#include "UObject/UObjectIterator.h"
 void AShooterHud::BeginPlay()
 {
 	Super::BeginPlay();
@@ -69,12 +73,50 @@ void AShooterHud::AddFeedMessage(const FString& Message)
 	}
 }
 
-void AShooterHud::SetLastKill(const FString& Name, bool bHeadShot, bool bMate)
+void AShooterHud::AddHit(bool bHead)
 {
-	LastKillName = Name;
-	bLastKillHeadShot = bHeadShot;
-	bLastKillMate = bMate;
-	LastKillTime = FPlatformTime::Seconds();
+	// One shot with many pellets: a head among them counts
+	const double Now = FApp::GetCurrentTime();
+	Hit.bHead = bHead || (Hit.bHead && Now - Hit.Time < 0.03);
+	Hit.Time = Now;
+	HidePictureOf(TEXT("WBP_HitMarker"));
+}
+
+void AShooterHud::AddAssist(const FString& Name)
+{
+	// In the overlay with the rest of the HUD, so it is away whenever that is
+	UCanvasPanel* Panel = CharaterOverlay ? Cast<UCanvasPanel>(CharaterOverlay->GetRootWidget()) : nullptr;
+	if (AssistNote == nullptr && Panel)
+	{
+		AssistNote = CreateWidget<UAssistNote>(GetOwningPlayerController(), UAssistNote::StaticClass());
+		if (UCanvasPanelSlot* NoteSlot = AssistNote ? Panel->AddChildToCanvas(AssistNote) : nullptr)
+		{
+			NoteSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+			NoteSlot->SetOffsets(FMargin(0.f));
+		}
+	}
+	if (AssistNote) AssistNote->Add(Name);
+}
+
+void AShooterHud::HidePictureOf(const TCHAR* Widget) const
+{
+	// Unseen but not collapsed: what the blueprint does over time, its sound too, goes on
+	for (TObjectIterator<UUserWidget> It; It; ++It)
+	{
+		if (It->GetWorld() == GetWorld() && It->GetClass()->GetName().StartsWith(Widget)) It->SetRenderOpacity(0.f);
+	}
+}
+
+void AShooterHud::AddKill(const FString& Name, bool bHeadShot, bool bMate)
+{
+	FKill New;
+	New.Name = Name;
+	New.bHeadShot = bHeadShot;
+	New.bMate = bMate;
+	New.Time = FApp::GetCurrentTime();
+	if (Kills.Num() && !bMate && !Kills.Last().bMate && New.Time - Kills.Last().Time < ChainSeconds) New.Chain = Kills.Last().Chain + 1;
+	Kills.Add(New);
+	if (Kills.Num() > 4) Kills.RemoveAt(0);
 }
 
 void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, bool bLocalKill)
@@ -88,6 +130,8 @@ void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, 
 			ElimAnnouncementWidget->SetElimAnnouncementText(AttackerName, VictimName);
 			ElimAnnouncementWidget->SetHeadShot(NextElimHeadShot);
 			NextElimHeadShot = false;
+			ElimAnnouncementWidget->SetCause(NextElimCause);
+			NextElimCause = 255;
 			ElimAnnouncementWidget->SetSides(NextKillerSide, NextVictimSide);
 			NextKillerSide = NextVictimSide = EFeedSide::None;
 			ElimAnnouncementWidget->SetLifetime(ElimAnnouncementTime);
@@ -96,6 +140,8 @@ void AShooterHud::AddElimAnnouncement(FString AttackerName, FString VictimName, 
 			if (ShooterCharacter && bLocalKill)
 			{
 				ShooterCharacter->ShowKillMarker();
+				// Its sound stays, its old skull does not: the kill is drawn beside the crosshair now (UMatchHudWidget::PaintKill)
+				HidePictureOf(TEXT("WBP_Kill"));
 			}
 			for (UElimAnnouncement* msg : ElimMessages)
 			{

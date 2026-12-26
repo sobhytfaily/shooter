@@ -53,6 +53,9 @@ private:
 	int32 GetTargetBotCount() const;
 	bool SpawnBot();
 	void RemoveBot();
+	bool bEvenLater = false;   // the teams wait for the end of the round
+	/** The bot nobody misses: dead, or as far as possible from every player. From that team, if it has one */
+	AShooterAIController* FindLeastMissed(ETeam From) const;
 	FString PickBotName() const;
 	/** Mixed skill: the level this bot's side has least of, so that both teams get the same mix */
 	EBotDifficulty PickMixedSkill(const AShooterAIController* For) const;
@@ -60,5 +63,7 @@ private:
 public:
 	/** A player changed sides: one bot of the bigger team leaves, the next one comes to the other */
 	void EvenOut();
+	/** Players went over to the other team: bots go the other way until the green team is as large as it was before */
+	void SendAcross(int32 Green);
 private:
 };

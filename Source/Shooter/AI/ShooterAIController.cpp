@@ -18,6 +18,18 @@
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
+#include "Shooter/Weapon/SmokeCloud.h"
+
+namespace BotLooks
+{
+#if !UE_BUILD_SHIPPING
+	static TAutoConsoleVariable<int32> Smoke(TEXT("bot.SmokeEyes"), 1, TEXT("Test: 0 = smoke only counts when the senses get round to it, as before."));
+	static TAutoConsoleVariable<int32> Switch(TEXT("bot.CalmEyes"), 1, TEXT("Test: 0 = bots stare at whatever they last heard or saw, as they did before."));
+	bool IsCalm() { return Switch.GetValueOnGameThread() != 0; }
+#else
+	bool IsCalm() { return true; }
+#endif
+}
 
 AShooterAIController::AShooterAIController()
 {
@@ -225,10 +237,38 @@ void AShooterAIController::PruneMemory()
 	{
 		const FBotTargetMemory& Entry = It.Value();
 		const AShooterCharacter* Enemy = Cast<AShooterCharacter>(Entry.Actor.Get());
-		const bool bStillVisible = Entry.bCurrentlyVisible;
+		const bool bStillVisible = Entry.IsSeen();
 		if (Enemy == nullptr || Enemy->IsElimed() || (!bStillVisible && Now - Entry.LastPerceivedTime > MemoryTimeout))
 		{
 			It.RemoveCurrent();
+		}
+	}
+}
+
+void AShooterAIController::LookThroughSmoke()
+{
+	const UWorld* World = GetWorld();
+	const APawn* MyPawn = GetPawn();
+	bool bSmoke = MyPawn && ASmokeCloud::IsAnyIn(World);
+#if !UE_BUILD_SHIPPING
+	bSmoke &= BotLooks::Smoke.GetValueOnGameThread() != 0;
+#endif
+	for (TPair<TWeakObjectPtr<AActor>, FBotTargetMemory>& Pair : Memory)
+	{
+		FBotTargetMemory& Entry = Pair.Value;
+		const AShooterCharacter* Enemy = Cast<AShooterCharacter>(Entry.Actor.Get());
+		const bool bWas = Entry.bInSmoke;
+		Entry.bInSmoke = false;
+		if (!bSmoke || !Entry.bCurrentlyVisible || Enemy == nullptr) continue;
+		// Once lost, somebody has to come out properly before being seen again. Otherwise every wisp switches them on and off
+		FVector Spot;
+		const FVector Eye = MyPawn->GetPawnViewLocation();
+		if (ASmokeCloud::ClearView(World, Eye, Enemy->GetActorLocation()) > 0.98f) continue;
+		Entry.bInSmoke = !Enemy->GetVisibleSpot(Eye, MyPawn, Spot, false, ASmokeCloud::BotsNeed + (bWas ? 0.12f : 0.f));
+		if (Entry.bInSmoke && !bWas)
+		{
+			Entry.LastKnownLocation = Enemy->GetActorLocation();
+			Entry.LastPerceivedTime = World->GetTimeSeconds();
 		}
 	}
 }
@@ -237,6 +277,7 @@ TArray<FBotTargetMemory> AShooterAIController::GetTargetMemory() const
 {
 	TArray<FBotTargetMemory> Out;
 	Memory.GenerateValueArray(Out);
+	for (FBotTargetMemory& Each : Out) Each.bCurrentlyVisible = Each.IsSeen();
 	return Out;
 }
 
@@ -251,8 +292,10 @@ bool AShooterAIController::GetBestTarget(FBotTargetMemory& OutTarget) const
 		const FBotTargetMemory& Entry = Pair.Value;
 		if (!Entry.Actor.IsValid()) continue;
 		// Visible enemies first (nearest), then remembered ones (most recently perceived)
-		const float Score = Entry.bCurrentlyVisible
-			? FVector::DistSquared(MyLocation, Entry.Actor->GetActorLocation())
+		// ... somebody who cannot be hurt yet last of those
+		const AShooterCharacter* Fresh = Cast<AShooterCharacter>(Entry.Actor.Get());
+		const float Score = Entry.IsSeen()
+			? FVector::DistSquared(MyLocation, Entry.Actor->GetActorLocation()) + (Fresh && Fresh->GetSpawnProtectionLeft() > 0.f ? 1.e11f : 0.f)
 			: 1.e12f + (100000.f - Entry.LastPerceivedTime);
 		if (Score < BestScore)
 		{
@@ -262,6 +305,7 @@ bool AShooterAIController::GetBestTarget(FBotTargetMemory& OutTarget) const
 	}
 	if (Best == nullptr) return false;
 	OutTarget = *Best;
+	OutTarget.bCurrentlyVisible = Best->IsSeen();
 	if (IsDazzled()) OutTarget.bCurrentlyVisible = false;
 	return true;
 }
@@ -278,9 +322,10 @@ void AShooterAIController::Dazzle(float Power)
 	UE_LOG(LogTemp, Log, TEXT("[Flash] %s dazzled %.2f"), *GetNameSafe(GetPlayerState<APlayerState>()), Power);
 }
 
-void AShooterAIController::SetLookOverride(const FVector& Point)
+void AShooterAIController::SetLookOverride(const FVector& Point, bool bExact)
 {
 	bHasLookOverride = true;
+	bExactLook = bExact;
 	LookOverridePoint = Point;
 }
 
@@ -289,10 +334,12 @@ void AShooterAIController::ClearLookOverride()
 	bHasLookOverride = false;
 }
 
-bool AShooterAIController::ChooseFocusPoint(FVector& OutPoint) const
+bool AShooterAIController::ChooseFocusPoint(FVector& OutPoint, EBotLook& OutKind) const
 {
+	OutKind = EBotLook::Ahead;
 	if (bHasLookOverride)
 	{
+		OutKind = bExactLook ? EBotLook::Throw : EBotLook::Order;
 		OutPoint = LookOverridePoint;
 		return true;
 	}
@@ -302,6 +349,7 @@ bool AShooterAIController::ChooseFocusPoint(FVector& OutPoint) const
 	if (GetBestTarget(Target) && Target.Actor.IsValid() && Target.bCurrentlyVisible)
 	{
 		// Aim model point (chest / head plus error); exact chest if the model has not run yet
+		OutKind = EBotLook::Enemy;
 		OutPoint = (BotAim && BotAim->HasAimPoint()) ? BotAim->GetAimPoint() : Target.Actor->GetActorLocation() + FVector(0.f, 0.f, 40.f);
 		return true;
 	}
@@ -311,17 +359,55 @@ bool AShooterAIController::ChooseFocusPoint(FVector& OutPoint) const
 	const bool bDamageFresh = Now - LastDamageTime < StimulusFocusTime;
 	if (bNoiseFresh || bDamageFresh)
 	{
-		OutPoint = (bDamageFresh && (!bNoiseFresh || LastDamageTime >= LastNoiseTime)) ? LastDamageLocation : LastNoiseLocation;
+		OutKind = bDamageFresh && (!bNoiseFresh || LastDamageTime >= LastNoiseTime) ? EBotLook::Hit : EBotLook::Noise;
+		OutPoint = OutKind == EBotLook::Hit ? LastDamageLocation : LastNoiseLocation;
 		return true;
 	}
 
 	// Look where a remembered enemy was last seen
 	if (Target.Actor.IsValid())
 	{
+		OutKind = EBotLook::Memory;
 		OutPoint = Target.LastKnownLocation;
 		return true;
 	}
 	return false;
+}
+
+FRotator AShooterAIController::CalmLook(const FVector& Focus, const FRotator& AtFocus, float DeltaTime)
+{
+	const APawn* MyPawn = GetPawn();
+	const float Now = GetWorld()->GetTimeSeconds();
+	FRotator Look = AtFocus.GetNormalized();
+
+	// The feet are on their way somewhere else: look where one runs. Straight after a hit a glance back is allowed
+	const FVector Velocity = MyPawn->GetVelocity();
+	const bool bJustHit = LookKind == EBotLook::Hit && Now - LastDamageTime < 0.9f;
+	if (Velocity.SizeSquared2D() > FMath::Square(150.f) && !bJustHit)
+	{
+		const float Off = FMath::Abs(FMath::FindDeltaAngleDegrees(Velocity.Rotation().Yaw, Look.Yaw));
+		bLooksAhead = Off > (bLooksAhead ? 50.f : 75.f);
+		if (bLooksAhead) return FRotator(0.f, Velocity.Rotation().Yaw, 0.f);
+	}
+	else bLooksAhead = false;
+	if (LookKind == EBotLook::Enemy) return Look;
+
+	const FVector Eye = MyPawn->GetPawnViewLocation();
+	const float Flat = FVector::Dist2D(Eye, Focus);
+	if (Flat < 80.f) Look.Yaw = GetControlRotation().Yaw;   // right above or below: no spinning on the spot
+
+	// Up or down only as far as there is something to see there. A noise on the floor above is not a reason to stare at the ceiling
+	if (Now >= NextHiddenCheck || FVector::DistSquared(Focus, HiddenCheckedAt) > 100.f * 100.f)
+	{
+		NextHiddenCheck = Now + 0.25f;
+		HiddenCheckedAt = Focus;
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(BotCalmLook), false, MyPawn);
+		bFocusHidden = GetWorld()->LineTraceSingleByChannel(Hit, Eye, Focus, ECC_Visibility, Params) && FVector::DistSquared(Hit.ImpactPoint, Focus) > 250.f * 250.f;
+	}
+	const float Reach = bFocusHidden ? 0.f : 30.f * FMath::SmoothStep(150.f, 600.f, Flat);
+	Look.Pitch = FMath::Clamp(Look.Pitch, -Reach, Reach);
+	return Look;
 }
 
 void AShooterAIController::UpdateControlRotation(float DeltaTime, bool bUpdatePawn)
@@ -332,17 +418,24 @@ void AShooterAIController::UpdateControlRotation(float DeltaTime, bool bUpdatePa
 	const FRotator Current = GetControlRotation();
 	FRotator Desired = Current;
 	FVector Focus;
+	LookThroughSmoke();
 	if (BotAim)
 	{
 		FBotTargetMemory BestTarget;
 		const bool bVisible = GetBestTarget(BestTarget) && BestTarget.bCurrentlyVisible && BestTarget.Actor.IsValid();
 		BotAim->UpdateAim(DeltaTime, bVisible ? BestTarget.Actor.Get() : nullptr);
 	}
-	bHasFocus = ChooseFocusPoint(Focus);
+	bHasFocus = ChooseFocusPoint(Focus, LookKind);
 	if (bHasFocus)
 	{
+		// What is remembered is the middle of a body: look at the chest, not down at the belt
+		const bool bRemembered = LookKind == EBotLook::Noise || LookKind == EBotLook::Hit || LookKind == EBotLook::Memory;
+		if (bRemembered && BotLooks::IsCalm()) Focus.Z += 40.f;
 		CachedFocusPoint = Focus;
 		Desired = (Focus - MyPawn->GetPawnViewLocation()).Rotation();
+		// Somebody in view is aimed at, except on the run to cover, where nobody shoots: backwards one cannot even sprint
+		const bool bFlees = LookKind == EBotLook::Enemy && BotBrain && BotBrain->IsRunningToCover();
+		if (BotLooks::IsCalm() && LookKind != EBotLook::Throw && (LookKind != EBotLook::Enemy || bFlees)) Desired = CalmLook(Focus, Desired, DeltaTime);
 	}
 	else
 	{

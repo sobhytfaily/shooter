@@ -3,6 +3,7 @@
 
 #include "TeamsGameMode.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
+#include "Shooter/ShooterCharacter.h"
 #include "Shooter/GameState/ShooterGameState.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -12,16 +13,27 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
+EBotMatchMode ATeamsGameMode::GetMode() const { return EBotMatchMode::Teams; }
+
+#if !UE_BUILD_SHIPPING
+ETeam ATeamsGameMode::GetBaseOf(ETeam Team) const
+{
+	static const bool bSwap = FParse::Param(FCommandLine::Get(), TEXT("PlaytestSwapSides"));
+	return !bSwap ? Team : Team == ETeam::ET_GreenTeam ? ETeam::ET_GreyTeam : Team == ETeam::ET_GreyTeam ? ETeam::ET_GreenTeam : Team;
+}
+#endif
+
 ATeamsGameMode::ATeamsGameMode()
 {
 	bTeamMatch = true;
 }
 
-void ATeamsGameMode::PostLogin(APlayerController* newPlayer)
+void ATeamsGameMode::GenericPlayerInitialization(AController* Player)
 {
-	// First the team: the first spawn and the bot that makes room both depend on it
-	AssignTeam(newPlayer ? newPlayer->GetPlayerState<AShooterPlayerState>() : nullptr);
-	Super::PostLogin(newPlayer);
+	Super::GenericPlayerInitialization(Player);
+	// The team before anything else: the first spawn and the bot that makes room both depend on it. Not in PostLogin: whoever
+	// comes back gets the old player state only inside it, and players from the lobby never go through it. They ended up without a team
+	AssignTeam(Player ? Player->GetPlayerState<AShooterPlayerState>() : nullptr);
 }
 
 void ATeamsGameMode::AssignTeam(AShooterPlayerState* ShooterState)
@@ -56,6 +68,10 @@ void ATeamsGameMode::InitGame(const FString& MapName, const FString& Options, FS
 	// Test runs without the opening go straight in
 	if (FParse::Param(FCommandLine::Get(), TEXT("NoIntro"))) return;
 	bPicking = bSides = true;
+#if !UE_BUILD_SHIPPING
+	FParse::Value(FCommandLine::Get(), TEXT("-PlaytestPickTime="), PickSeconds);   // tests: a match that begins before everybody is there
+	if (PickSeconds < WarmUpTime) WarmUpTime = PickSeconds;
+#endif
 	WarmUpTime = FMath::Max(WarmUpTime, PickSeconds);
 }
 
@@ -146,6 +162,78 @@ bool ATeamsGameMode::HasRoom(const AGameStateBase* GS, const AShooterPlayerState
 	return bBots ? There < 6 : There <= Across;   // bots make up for friends on one side
 }
 
+ESideChange ATeamsGameMode::CanChangeSide(const AShooterGameState* GS, const AShooterPlayerState* Who, float ServerTime)
+{
+	if (GS == nullptr || Who == nullptr || Who->GetTeam() == ETeam::ET_NoTeam || GS->GetMatchState() != MatchState::InProgress || GS->Search.Phase == ESearchPhase::Done) return ESideChange::NotNow;
+	if (Who->bChangesSide) return ESideChange::NextRound;
+	if (ServerTime < Who->NextSideChange) return ESideChange::Soon;
+	// Whoever is on the way already counts for where they go
+	int32 There = 0, Here = 0, Bots = 0, BotsThere = 0, Coming = 0, Leaving = 0;
+	for (const APlayerState* Each : GS->PlayerArray)
+	{
+		const AShooterPlayerState* State = Cast<AShooterPlayerState>(Each);
+		if (State == nullptr || State == Who || State->IsInactive() || State->GetTeam() == ETeam::ET_NoTeam) continue;
+		if (State->IsABot())
+		{
+			++Bots;
+			if (State->GetTeam() != Who->GetTeam()) ++BotsThere;
+			continue;
+		}
+		if (State->bChangesSide) ++(State->GetTeam() == Who->GetTeam() ? Coming : Leaving);
+		++((State->GetTeam() == Who->GetTeam()) != State->bChangesSide ? Here : There);
+	}
+	// One for one with a bot, or with a player who wants the other way: that leaves both teams as large as they were
+	if (BotsThere + Leaving > Coming) return ESideChange::Yes;
+	if (BotsThere > 0) return ESideChange::Uneven;   // others asked for those places first
+	// Only players over there: never more than two ahead, and that only if a bot can make up for it
+	return There <= Here + (Bots > 0 ? 1 : 0) && There < 6 ? ESideChange::Yes : ESideChange::Uneven;
+}
+
+void ATeamsGameMode::ChangeSide(AShooterPlayerState* Who)
+{
+	const AShooterGameState* GS = GetGameState<AShooterGameState>();
+	if (GS == nullptr || Who == nullptr || Choosing.Contains(Who->GetPlayerController())) return;
+	const ESideChange Can = CanChangeSide(GS, Who, GetWorld()->GetTimeSeconds());
+	if (Can != ESideChange::Yes && Can != ESideChange::NextRound) return;
+	if (!GS->IsSearch()) { TakeSideChange({ Who }); return; }
+	Who->bChangesSide = !Who->bChangesSide;   // ASearchGameMode::StartRound
+	Who->AskedForSide = GetWorld()->GetTimeSeconds();
+	Who->ForceNetUpdate();
+}
+
+void ATeamsGameMode::TakeSideChange(const TArray<AShooterPlayerState*>& Who)
+{
+	const AShooterGameState* GS = GetGameState<AShooterGameState>();
+	if (GS == nullptr || Who.Num() == 0) return;
+	const int32 Green = GS->RedTeam.Num();   // RedTeam array = Green team
+	for (AShooterPlayerState* Each : Who)
+	{
+		Each->bPickedSide = true;
+		Each->NextSideChange = GetWorld()->GetTimeSeconds() + SideChangePause;
+		PutAcross(Each);
+		AShooterPlayerController* PC = Cast<AShooterPlayerController>(Each->GetPlayerController());
+		if (PC) PC->ClientSideChanged(Each->GetTeam());
+		BroadcastFeedMessage(FString::Printf(TEXT("%s changed teams"), *Each->GetPlayerName()), PC);
+	}
+	if (BotManager) BotManager->SendAcross(Green);
+}
+
+void ATeamsGameMode::PutAcross(AShooterPlayerState* Who)
+{
+	if (Who == nullptr || Who->GetTeam() == ETeam::ET_NoTeam || GameState == nullptr) return;
+	// Fallen first: the body keeps the clothes it was seen in
+	AShooterCharacter* Body = Who->GetPawn<AShooterCharacter>();
+	if (IsValid(Body) && !Body->IsElimed())
+	{
+		Who->SetDown(true);
+		Body->FallQuietly();
+	}
+	for (APlayerState* Each : GameState->PlayerArray) if (AShooterPlayerState* State = Cast<AShooterPlayerState>(Each)) State->ForgetHurt(Who);
+	MoveToTeam(Who, Who->GetTeam() == ETeam::ET_GreenTeam ? ETeam::ET_GreyTeam : ETeam::ET_GreenTeam);
+	Who->ForceNetUpdate();   // otherwise up to a second late
+	UE_LOG(LogTemp, Log, TEXT("[Side] %s is on team %d now"), *Who->GetPlayerName(), (int32)Who->GetTeam());
+}
+
 void ATeamsGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
 {
 	const AShooterPlayerState* State = NewPlayer ? NewPlayer->GetPlayerState<AShooterPlayerState>() : nullptr;
@@ -162,6 +250,7 @@ void ATeamsGameMode::HandleStartingNewPlayer_Implementation(APlayerController* N
 void ATeamsGameMode::LetIn(APlayerController* Player)
 {
 	if (!IsValid(Player) || Choosing.Remove(Player) == 0) return;
+	AssignTeam(Player->GetPlayerState<AShooterPlayerState>());   // nobody goes in without one
 	if (Player->GetPawn() == nullptr) Super::HandleStartingNewPlayer_Implementation(Player);
 }
 
@@ -224,18 +313,13 @@ float ATeamsGameMode::CalculateDamage(AController* Attacker, AController* Victim
 
 void ATeamsGameMode::HandleMatchHasStarted()
 {
-	EvenOutSides();   // before anybody gets a soldier
-	Super::HandleMatchHasStarted();
-
-	AShooterGameState* ShooterGameState = Cast<AShooterGameState>(UGameplayStatics::GetGameState(this));
-	if (ShooterGameState)
+	// Before anybody gets a soldier
+	EvenOutSides();
+	if (const AShooterGameState* ShooterGameState = GetGameState<AShooterGameState>())
 	{
-		for (auto pState : ShooterGameState->PlayerArray)
-		{
-			AssignTeam(Cast<AShooterPlayerState>(pState.Get()));
-		}
-		
+		for (APlayerState* Each : ShooterGameState->PlayerArray) AssignTeam(Cast<AShooterPlayerState>(Each));
 	}
+	Super::HandleMatchHasStarted();
 }
 void ATeamsGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, AController* VictemController, AController* AttackerController)
 {

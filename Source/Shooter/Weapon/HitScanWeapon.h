@@ -18,7 +18,10 @@ public:
 	virtual void Fire(const FVector& HitTarget) override;
 protected:
 
-	void WeaponTraceHit(const FVector& TraceStart, const FVector& HitTarget, FHitResult& OutHit);
+	/** OutHit is where the bullet ends. Through: the soldiers it went through before that, nearest first (only a gun that GoesThroughBodies) */
+	void WeaponTraceHit(const FVector& TraceStart, const FVector& HitTarget, FHitResult& OutHit, TArray<FHitResult>* Through = nullptr);
+	/** What a bullet in a soldier does: marker, blood, and damage here or a request to the server */
+	void HitSoldier(const FHitResult& Hit, const FVector& Start, const FVector& HitTarget);
 
 	UPROPERTY(EditAnywhere)
 		class UParticleSystem* ImpactParticle;
@@ -36,6 +39,6 @@ private:
 		UParticleSystem* MuzzleFlash;
 
 	UPROPERTY(EditAnywhere)
-		USoundCue* FireSound;
+		class USoundCue* FireSound;
 
 };

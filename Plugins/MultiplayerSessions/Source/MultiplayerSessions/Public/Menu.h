@@ -8,15 +8,21 @@
 #include "Menu.generated.h"
 
 class UMenu;
-// Fired when "Play vs Bots" is clicked. The game module (UBotMatchSubsystem) binds it to open its settings panel,
-// because this plugin can't depend on the game module.
-DECLARE_MULTICAST_DELEGATE_OneParam(FOnMenuPlayVsBots, UMenu*);
-// Fired when "Settings" is clicked; the game module opens its settings screen.
-DECLARE_MULTICAST_DELEGATE_OneParam(FOnMenuSettings, UMenu*);
 
-/**
- * 
- */
+/** What the player sees of the main menu. The game module draws it (UMainMenuWidget), because this plugin can't depend on the game */
+UCLASS(Abstract)
+class MULTIPLAYERSESSIONS_API UMenuScreen : public UUserWidget
+{
+	GENERATED_BODY()
+public:
+	TWeakObjectPtr<UMenu> Menu;
+	virtual void OpenHostPage() {}
+	virtual bool IsHostPageOpen() const { return false; }
+	/** While a match is made or joined, and what went wrong with it */
+	virtual void SetBusy(bool bBusy, const FString& Status) {}
+};
+
+/** The online part of the main menu: hosting, finding, joining, invites, moving to a new host */
 UCLASS()
 class MULTIPLAYERSESSIONS_API UMenu : public UUserWidget
 {
@@ -25,16 +31,14 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void MenuSetup(int32 NumberOfPublicConnections = 4, FString TypeOfMatch = FString(TEXT("FreeForAll")), FString LobbyPath = FString(TEXT("/Game/Maps/Lobby")));
 
-	static FOnMenuPlayVsBots OnPlayVsBotsRequested;
-	static FOnMenuSettings OnSettingsRequested;
+	static TSubclassOf<UMenuScreen> ScreenClass;   // set by the game module
 
-	// Locks the Play vs Bots button with a COMING SOON tag
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Menu")
-	bool bBotsComingSoon = false;
-
-	// Font of the Host button's label, so panels opened from the menu can match its look
+	// The letters of the menu, for the pages opened from it
 	FSlateFontInfo GetMenuFont() const;
 
+	void OpenServerList();
+	bool IsListOpen() const;
+	void FocusScreen();
 	// Called by the server list and the hosting page. Code: empty for a public match
 	void HostFromPanel(const FString& InMatchType, int32 InPlayers, const FString& Code);
 	void FindFromPanel();
@@ -43,10 +47,12 @@ public:
 	bool IsCreatePageOpen() const;
 	void OnCreatePageClosed();
 	void OnMultiplayerPanelClosed();
+#if !UE_BUILD_SHIPPING
+	void TestHostLeft() { OpenServerList(); PanelStatus(true, TEXT("HOST LEFT. REJOINING SOMEBODY...")); }
+#endif
 	
 protected:
 
-	virtual bool Initialize() override;
 	virtual void NativeDestruct() override;
 	//
 	// Callbacks for the custom delegates on the MultiplayerSessionsSubsystem
@@ -60,55 +66,24 @@ protected:
 	UFUNCTION()
 	void OnStartSession(bool bWasSuccessful);
 
-	// "Play vs Bots" (T-0020). The plugin can't see the game module, so the click is handed to the widget Blueprint,
-	// which opens the bot-match settings panel bound to UBotMatchSubsystem. No online session is involved.
-	UFUNCTION(BlueprintImplementableEvent, Category = "Menu")
-	void OnPlayVsBotsClicked();
-
 private:
 
-	UPROPERTY(meta = (BindWidget))
-	class UButton* HostButton;
-
-	UPROPERTY(meta = (BindWidget))
-	UButton* JoinButton;
-
-	// Optional so the existing menu Blueprint still compiles before the button is added
+	// Still in the widget Blueprint, hidden: the screen has its own
 	UPROPERTY(meta = (BindWidgetOptional))
-	UButton* PlayVsBotsButton;
-
-	UFUNCTION()
-	void HostButtonClicked();
-
-	UFUNCTION()
-	void JoinButtonClicked();
-
-	UFUNCTION()
-	void PlayVsBotsButtonClicked();
-
-	// Built in code under Host/Join
+	TObjectPtr<class UButton> HostButton;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> JoinButton;
 	UPROPERTY()
-	UButton* SettingsButton = nullptr;
-	// The Blueprint's EXIT button (found by its label)
-	UButton* FindExitButton() const;
-	// SETTINGS and EXIT as a matching pair under the play stack
-	void LayoutSecondaryButtons(const FVector2D& StackSize, float Gap);
-
-	UFUNCTION()
-	void SettingsButtonClicked();
+	TObjectPtr<UMenuScreen> Screen;
 
 	void MenuTearDown();
 
 	// Server list behind the MULTIPLAYER button
 	UPROPERTY()
 	TObjectPtr<class UServerListPanel> ServerList;
-	void OpenServerList();
 	class APlayerController* GetPlayer() const;
 	// A friend's match from Steam (Join Game, or an accepted invite)
 	void TakeInvite();
-	// Hosting page
-	UPROPERTY()
-	TObjectPtr<class UMultiplayerPanel> MultiplayerPanel;
 	void PanelStatus(bool bBusy, const FString& Message);
 	void PanelError(const FString& Message) { PanelStatus(false, Message); }
 
@@ -117,13 +92,6 @@ private:
 	void MigrationFindTick();
 	FTimerHandle MigrationTimer;
 	int32 MigrationAttempts = 0;
-	// Hides the legacy mode checkboxes, their labels and the player-count text box from the Blueprint layout
-	void HideLegacyMatchControls();
-	// Same size / edge for PLAY VS BOTS and MULTIPLAYER
-	void LayoutPlayButtons();
-	// Play vs Bots greyed out with a COMING SOON tag (see bBotsComingSoon)
-	void ApplyBotsComingSoon();
-
 	// The subsystem designed to handle all online session functionality
 	class UMultiplayerSessionsSubsystem* MultiplayerSessionsSubsystem;
 

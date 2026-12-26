@@ -4,6 +4,7 @@
 #include "ShooterGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Shooter/Search/Bomb.h"
+#include "Shooter/ShooterGameMode.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 
@@ -15,6 +16,15 @@ void AShooterGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(AShooterGameState, GreyTeamScore);
 	DOREPLIFETIME(AShooterGameState, Search);
 	DOREPLIFETIME(AShooterGameState, Bomb);
+	DOREPLIFETIME(AShooterGameState, RoundMvp);
+	DOREPLIFETIME(AShooterGameState, MatchMvp);
+}
+
+void AShooterGameState::ReceivedGameModeClass()
+{
+	Super::ReceivedGameModeClass();
+	if (HasAuthority()) return;
+	if (const AShooterGameMode* Rules = GameModeClass ? Cast<AShooterGameMode>(GameModeClass->GetDefaultObject()) : nullptr) AShooterGameMode::KeepOwnThings(GetWorld(), Rules->GetMode());
 }
 
 void AShooterGameState::SetSearch(const FSearchRound& New)

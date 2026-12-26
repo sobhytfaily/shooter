@@ -82,8 +82,8 @@ public:
 
 	/** A bullet flew from From to To (where it stopped). Only the server's word counts; the shooter's own screen does not wait for it */
 	static void Shot(const APawn* Shooter, const FVector& From, const FVector& To, float Power);
-	/** An explosion. Call it on every machine */
-	static void Blast(const UObject* Context, const FVector& Origin, float Radius);
+	/** An explosion. Call it on every machine. Nearest, Furthest: only those between, for a wave that takes its time */
+	static void Blast(const UObject* Context, const FVector& Origin, float Radius, float Nearest = 0.f, float Furthest = UE_BIG_NUMBER);
 	/** Server: everything stands again (a new round) */
 	void PutBack();
 	/** For the tests: how many whole, loose, broken, and pieces flying */

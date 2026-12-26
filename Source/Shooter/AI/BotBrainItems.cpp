@@ -3,6 +3,7 @@
 #include "BotBrainComponent.h"
 #include "Shooter/AI/ShooterAIController.h"
 #include "Shooter/AI/BotAimComponent.h"
+#include "Shooter/AI/BotGround.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/Weapon.h"
@@ -11,6 +12,7 @@
 #include "Shooter/PickUps/PickUp.h"
 #include "Shooter/PickUps/AmmoPickUp.h"
 #include "Shooter/PickUps/GrenadePickUp.h"
+#include "Shooter/Search/SearchShop.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -62,7 +64,7 @@ namespace
 
 	bool IsLooseWeapon(const AWeapon* W)
 	{
-		return W != nullptr && !W->IsActorBeingDestroyed() && W->GetOwner() == nullptr && !W->bDestroyWeapon && W->GetAttachParentActor() == nullptr;
+		return W != nullptr && !W->IsActorBeingDestroyed() && W->GetOwner() == nullptr && !W->bDestroyWeapon && W->GetIsReplicated() && W->GetAttachParentActor() == nullptr;
 	}
 
 	void RefreshItemCache(UWorld* World, double Now)
@@ -195,10 +197,19 @@ bool UBotBrainComponent::TryStartFetch(AShooterCharacter* Pawn, AShooterAIContro
 		return 1.f;
 	};
 	auto Falloff = [&](float Dist) { return FMath::Clamp(1.f - 0.6f * Dist / Radius, 0.f, 1.f); };
+	const bool bShop = SearchShop::IsHere(World);
 	auto WantWeapon = [&](EWeaponType T) -> float
 	{
 		if (T == EWeaponType::EWT_Flag || T == EWeaponType::EWT_MAX) return 0.f;
 		if (!bHasWeapon) return 12.f;
+		if (bShop)
+		{
+			// One pistol and one big gun: worth a walk only if it is better than the one it takes the place of
+			if (T == EWeaponType::EWT_Pistol) return 0.f;
+			const EWeaponType Big = Prim != EWeaponType::EWT_Pistol ? Prim : bHasSec ? Sec : EWeaponType::EWT_Pistol;
+			if (Big == EWeaponType::EWT_Pistol) return 8.f + WeaponBaseValue(T);
+			return WeaponBaseValue(T) > WeaponBaseValue(Big) + 1.f ? 5.f : 0.f;
+		}
 		if (T == Prim || (bHasSec && T == Sec)) return 0.f;
 		const float V = WeaponBaseValue(T);
 		const float CurBest = FMath::Max(WeaponBaseValue(Prim), bHasSec ? WeaponBaseValue(Sec) : 0.f);
@@ -299,13 +310,13 @@ bool UBotBrainComponent::TryStartFetch(AShooterCharacter* Pawn, AShooterAIContro
 			const float Dist = FVector::Dist(MyLocation, Rack.Location);
 			if (Dist > Radius) continue;
 			const float TimeUntil = (float)(Rack.VanishTime + Rack.RespawnDelay - Now);
-			if (TimeUntil > Dist / 450.f + 5.f || TimeUntil < -20.f) continue;
+			if (TimeUntil > Dist / 450.f + (BotSplit::IsOn() ? 1.5f : 5.f) || TimeUntil < -20.f) continue;
 			if (FMath::FRand() > Preset.RespawnAwareness) continue;
 			const float Score = WantWeapon(Rack.Type) * Falloff(Dist) * 0.8f * DangerFactor(Rack.Location);
 			if (Score > BestScore)
 			{
 				BestScore = Score; BestItem = nullptr; BestLocation = Rack.Location;
-				BestWaitUntil = Now + FMath::Max(TimeUntil, 0.f) + 12.f;
+				BestWaitUntil = Now + FMath::Max(TimeUntil, 0.f) + (BotSplit::IsOn() ? 4.f + Dist / 450.f : 12.f);   // no standing about at an empty rack
 			}
 		}
 	}
@@ -447,7 +458,7 @@ void UBotBrainComponent::UpdateFetch(AShooterCharacter* Pawn, AShooterAIControll
 		int32 SecRounds = 0, Frags = 0, Smokes = 0;
 		const bool bHasWeapon = Pawn->GetBotLoadout(Prim, bHasSec, Sec, SecRounds, Frags, Smokes);
 		// Both slots full: the gun in hand is the one replaced, so put the better gun on the back first
-		if (bHasWeapon && bHasSec && !bFetchPreSwapDone && WeaponBaseValue(Prim) > WeaponBaseValue(Sec))
+		if (bHasWeapon && bHasSec && !bFetchPreSwapDone && !SearchShop::IsHere(GetWorld()) && WeaponBaseValue(Prim) > WeaponBaseValue(Sec))
 		{
 			bFetchPreSwapDone = true;
 			Pawn->BotSwapWeapon();
@@ -534,7 +545,9 @@ bool UBotBrainComponent::PlanGrenade(AShooterCharacter* Pawn, AShooterAIControll
 	const float Speed = Flight ? Flight->InitialSpeed : 2000.f;
 	const float Gravity = -World->GetGravityZ();
 
-	for (int32 Arc = 0; Arc < 2; ++Arc)
+	// Only the flat throw. The other solution is a mortar shot at 70 degrees and more: they stood there staring at the sky to line it up
+	const int32 Arcs = BotLooks::IsCalm() ? 1 : 2;
+	for (int32 Arc = 0; Arc < Arcs; ++Arc)
 	{
 		FVector Dir;
 		if (!SolveLaunchDir(Start, TargetPoint, Speed, Gravity, Arc == 1, Dir)) continue;
@@ -575,6 +588,9 @@ bool UBotBrainComponent::PlanGrenade(AShooterCharacter* Pawn, AShooterAIControll
 		}
 		GrenadeAimDir = Dir;
 		GrenadeAimPoint = Start + Dir * 2000.f;
+#if !UE_BUILD_SHIPPING
+		UE_LOG(LogTemp, Log, TEXT("[BotItems] plans a throw %.0f degrees up"), FMath::RadiansToDegrees(FMath::Asin(Dir.Z)));
+#endif
 		return true;
 	}
 	return false;
@@ -602,7 +618,7 @@ void UBotBrainComponent::UpdateGrenades(AShooterCharacter* Pawn, AShooterAIContr
 			CancelGrenadeThrow(Pawn, AI, Now);
 			return;
 		}
-		AI->SetLookOverride(GrenadeAimPoint); // re-applied every tick: a state change clears it
+		AI->SetLookOverride(GrenadeAimPoint, true); // re-applied every tick: a state change clears it
 		switch (GrenadePhase)
 		{
 		case EGrenadePhase::Aiming:

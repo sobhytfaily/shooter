@@ -7,14 +7,18 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerInput.h"
 #include "Shooter/GameState/ShooterGameState.h"
+#include "Shooter/Input/ShooterBindings.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/Search/Bomb.h"
 #include "Shooter/Search/BombSite.h"
+#include "Shooter/Search/PlayerPurse.h"
 #include "Shooter/Search/SpectateCamera.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
+#include "Shooter/HUD/MatchBoardWidget.h"
 #include "Shooter/HUD/MatchIntro.h"
+#include "Shooter/HUD/MvpPaint.h"
 
 namespace SearchHud
 {
@@ -63,7 +67,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 	const bool bAlive = Me && !Me->IsElimed();
 	const AShooterCharacter* Watched = PC->GetWatched();
 	const ABomb* Bomb = ABomb::Get(this);
-	const float Left = PC->GetPhaseTimeLeft(), Since = float(FPlatformTime::Seconds() - PC->SearchPhaseSince);
+	const float Left = PC->GetPhaseTimeLeft(), Since = float(FApp::GetCurrentTime() - PC->SearchPhaseSince);
 	const bool bFighting = Round.Phase == ESearchPhase::Live || Round.Phase == ESearchPhase::Planted;
 
 	// ---- in the world: the sites and the bomb ----
@@ -96,7 +100,8 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 	};
 	auto Meters = [&](const FVector& To) { return FString::Printf(TEXT("%d m"), FMath::RoundToInt(FVector::Dist(Eye, To) / 100.0)); };
 	// Nothing in the way of a shot: marks fade near the aim point
-	auto Clear = [&](const FVector2f& At) { return FMath::Clamp((FVector2f::Distance(At, S * 0.5f) - 40.f) / 110.f, 0.22f, 1.f); };
+	const float Free = 1.f - UMatchBoardWidget::Presence();
+	auto Clear = [&](const FVector2f& At) { return Free * FMath::Clamp((FVector2f::Distance(At, S * 0.5f) - 40.f) / 110.f, 0.22f, 1.f); };
 	const bool bBombDown = Bomb && Bomb->IsPlanted();
 	if (Round.Phase != ESearchPhase::Done && !(IsValid(PC->Intro) && PC->Intro->GetHeightShare() > 0.1f))
 	{
@@ -112,19 +117,20 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 			SiteMark(P, Layer, At, bIn ? 19.f : 14.f, Tone, It->GetLetter(), Round.Phase == ESearchPhase::Prepare);
 			if (bIn) P.Text(Layer + 2, At + FVector2f(0.f, 31.f), Meters(It->GetActorLocation()), FHudPaint::Plain(9), White, 0.5f, 0.5f);
 		}
-		if (Bomb && (bBombDown || (bAttack && Bomb->GetState() == EBombState::Dropped)))
+		// A planted bomb has no mark for either side: it showed through smoke where somebody had to be kneeling. One has to look and listen for it
+		if (Bomb && bAttack && Bomb->GetState() == EBombState::Dropped)
 		{
 			const FVector World = Bomb->GetActorLocation() + FVector(0.f, 0.f, 75.f);
 			FVector2f At;
 			const bool bIn = OnScreen(World, At);
-			const float Rate = bBombDown ? FMath::Lerp(5.f, 1.2f, FMath::Clamp(Left / 45.f, 0.f, 1.f)) : 0.8f, Beat = FMath::Frac(float(Now) * Rate);
-			const FLinearColor C = bBombDown ? Alarm : Amber;
+			const float Beat = FMath::Frac(float(Now) * 0.8f);
+			const FLinearColor C = Amber;
 			P.Alpha = Clear(At);
 			P.Ring(Layer, At, 19.f + 15.f * Beat, C * FLinearColor(1.f, 1.f, 1.f, 1.f - Beat), 2.f);
 			P.Box(Layer, At - FVector2f(19.f), FVector2f(38.f), FLinearColor(0.f, 0.f, 0.f, 0.62f), FHudPaint::Disc());
 			P.Ring(Layer + 1, At, 19.f, C, 2.f);
 			BombIcon(P, Layer + 2, At + FVector2f(0.f, 2.f), 17.f, C);
-			if (bIn) P.Text(Layer + 2, At + FVector2f(0.f, 32.f), bBombDown ? (bAttack ? FString(TEXT("GUARD")) : FString(TEXT("DEFUSE"))) + TEXT("  ") + Meters(Bomb->GetActorLocation()) : FString(TEXT("GET THE BOMB  ")) + Meters(Bomb->GetActorLocation()), FHudPaint::Plain(9), White, 0.5f, 0.5f);
+			if (bIn) P.Text(Layer + 2, At + FVector2f(0.f, 32.f), FString(TEXT("GET THE BOMB  ")) + Meters(Bomb->GetActorLocation()), FHudPaint::Plain(9), White, 0.5f, 0.5f);
 		}
 	}
 	P.Alpha = 1.f;
@@ -134,7 +140,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 	{
 		for (int32 t = 0; t < 2; ++t)
 		{
-			const ETeam Team = t == 0 ? ETeam::ET_GreenTeam : ETeam::ET_GreyTeam;
+			const ETeam Team = (t == 0) != GS->ShowsGreyFirst(MyTeam) ? ETeam::ET_GreenTeam : ETeam::ET_GreyTeam;   // t 0 = left
 			int32 Size = 0;
 			for (const APlayerState* Each : GS->PlayerArray) { const AShooterPlayerState* Who = Cast<AShooterPlayerState>(Each); if (Who && Who->GetTeam() == Team) ++Size; }
 			const int32 Alive = Round.AliveOf(Team);
@@ -168,20 +174,15 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 			const FVector2f Card(330.f, 62.f), At((S.X - Card.X) * 0.5f, Low);
 			P.Box(Layer, At, Card, FLinearColor(Glass.R, Glass.G, Glass.B, 0.74f), FHudPaint::Round());
 			P.Box(Layer + 1, At, FVector2f(3.f, Card.Y), C);
-			FString Key = TEXT("F");
-			const bool bPad = Me && Me->IsUsingGamepadLook();
-			if (PC->PlayerInput)
-			{
-				for (const FInputActionKeyMapping& Map : PC->PlayerInput->GetKeysForAction(TEXT("Equip"))) if (Map.Key.IsGamepadKey() == bPad) { Key = bPad ? FString(TEXT("Y")) : Map.Key.GetDisplayName(false).ToString().ToUpper(); break; }
-			}
+			const FString Key = ShooterBindings::PromptFor(this, TEXT("Equip"));
 			if (bWorking)
 			{
 				const float Share = Bomb->GetUseShare();
 				P.Text(Layer + 2, At + FVector2f(20.f, 20.f), bDefuse ? TEXT("DEFUSING") : TEXT("PLANTING"), P.Font(14, false), White, 0.f, 0.5f);
-				P.Text(Layer + 2, At + FVector2f(Card.X - 18.f, 20.f), FString::Printf(TEXT("%.1f"), FMath::Max(0.f, (1.f - Share) * (bDefuse ? Bomb->DefuseSeconds : Bomb->PlantSeconds))), P.Font(14, false), C, 1.f, 0.5f);
+				P.Text(Layer + 2, At + FVector2f(Card.X - 18.f, 20.f), FString::Printf(TEXT("%.1f"), FMath::Max(0.f, (1.f - Share) * Bomb->GetUseLength())), P.Font(14, false), C, 1.f, 0.5f);
 				P.Box(Layer + 1, At + FVector2f(20.f, 38.f), FVector2f(Card.X - 38.f, 9.f), FLinearColor(1.f, 1.f, 1.f, 0.12f), FHudPaint::Round());
 				P.Box(Layer + 2, At + FVector2f(20.f, 38.f), FVector2f((Card.X - 38.f) * Share, 9.f), C, FHudPaint::Round());
-				if (bAlive) P.Text(Layer + 2, At + FVector2f(Card.X * 0.5f, Card.Y + 14.f), TEXT("Let go of ") + Key + TEXT(" to stop and fight"), FHudPaint::Plain(9, false), White * FLinearColor(1.f, 1.f, 1.f, 0.8f), 0.5f, 0.5f);
+				if (bAlive) P.Text(Layer + 2, At + FVector2f(Card.X * 0.5f, Card.Y + 14.f), TEXT("Release ") + Key + TEXT(" to cancel"), FHudPaint::Plain(9, false), White * FLinearColor(1.f, 1.f, 1.f, 0.8f), 0.5f, 0.5f);
 			}
 			else
 			{
@@ -192,7 +193,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 				P.Box(Layer + 2, Cap + FVector2f(0.f, Press), FVector2f(KeyW, 36.f), C, FHudPaint::Round());
 				P.Text(Layer + 3, Cap + FVector2f(KeyW * 0.5f, 18.f + Press), Key, P.Font(16, false), FLinearColor(0.05f, 0.04f, 0.03f), 0.5f, 0.5f);
 				P.Text(Layer + 2, At + FVector2f(17.f + KeyW + 16.f, 22.f), bDefuse ? TEXT("HOLD TO DEFUSE") : TEXT("HOLD TO PLANT"), P.Font(14, false), White, 0.f, 0.5f);
-				P.Text(Layer + 2, At + FVector2f(17.f + KeyW + 16.f, 42.f), bDefuse ? TEXT("Six seconds, hands off the gun") : TEXT("Four seconds, hands off the gun"), FHudPaint::Plain(9, false), Muted, 0.f, 0.5f);
+				P.Text(Layer + 2, At + FVector2f(17.f + KeyW + 16.f, 42.f), FString::SanitizeFloat(bDefuse ? (UPlayerPurse::Here(this) && UPlayerPurse::Here(this)->bKit ? Bomb->KitDefuseSeconds : Bomb->DefuseSeconds) : Bomb->PlantSeconds, 0) + TEXT(" seconds"), FHudPaint::Plain(9, false), Muted, 0.f, 0.5f);
 			}
 		}
 		// Somebody else is at it
@@ -208,7 +209,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 		P.Box(Layer + 1, At, FVector2f(3.f, 52.f), Amber);
 		BombIcon(P, Layer + 1, At + FVector2f(34.f, 28.f), 24.f, Amber * FLinearColor(1.f, 1.f, 1.f, 0.75f + 0.25f * Glow));
 		P.Text(Layer + 2, At + FVector2f(62.f, 18.f), TEXT("YOU HAVE THE BOMB"), FHudPaint::Plain(10), White, 0.f, 0.5f);
-		P.Text(Layer + 2, At + FVector2f(62.f, 35.f), TEXT("Plant it at A or B"), FHudPaint::Plain(9, false), Muted, 0.f, 0.5f);
+		P.Text(Layer + 2, At + FVector2f(62.f, 35.f), TEXT("Plant at A or B"), FHudPaint::Plain(9, false), Muted, 0.f, 0.5f);
 	}
 
 	// ---- out of the round ----
@@ -220,7 +221,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 			const FVector2f At(S.X * 0.5f, S.Y - 96.f);
 			P.Fade(Layer, FVector2f(At.X - 260.f, At.Y - 30.f), FVector2f(520.f, 66.f), FLinearColor::Black, { 0.f, 0.62f, 0.62f, 0.f });
 			P.Text(Layer + 1, At + FVector2f(0.f, -14.f), TEXT("NOBODY LEFT"), P.Font(17), Muted, 0.5f, 0.5f);
-			P.Text(Layer + 1, At + FVector2f(0.f, 15.f), TEXT("You are back next round"), FHudPaint::Plain(10, false), White, 0.5f, 0.5f);
+			P.Text(Layer + 1, At + FVector2f(0.f, 15.f), TEXT("Back next round"), FHudPaint::Plain(10, false), White, 0.5f, 0.5f);
 		}
 		else
 		{
@@ -241,7 +242,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 			P.Panel(Layer + 1, At + FVector2f(17.f, 48.f), FVector2f(Card.X - 34.f, 4.f), FLinearColor(1.f, 1.f, 1.f, 0.16f));
 			P.Panel(Layer + 2, At + FVector2f(17.f, 48.f), FVector2f((Card.X - 34.f) * Health, 4.f), Health < 0.35f ? Red : White);
 			P.Fade(Layer, FVector2f(S.X * 0.5f - 330.f, S.Y - 62.f), FVector2f(660.f, 24.f), FLinearColor::Black, { 0.f, 0.5f, 0.5f, 0.f });
-			P.Text(Layer + 1, FVector2f(S.X * 0.5f, S.Y - 50.f), TEXT("Fire: next teammate      Aim: the one before      You are back next round"), FHudPaint::Plain(10, false), White * FLinearColor(1.f, 1.f, 1.f, 0.7f), 0.5f, 0.5f);
+			P.Text(Layer + 1, FVector2f(S.X * 0.5f, S.Y - 50.f), TEXT("Fire  next      Aim  previous"), FHudPaint::Plain(10, false), White * FLinearColor(1.f, 1.f, 1.f, 0.7f), 0.5f, 0.5f);
 			// A thin frame round the middle
 			const FVector2f F(S.Y * 0.62f, S.Y * 0.36f), Mid = S * 0.5f;
 			for (const float X : { -1.f, 1.f }) for (const float Y : { -1.f, 1.f })
@@ -265,27 +266,13 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 		P.Text(Layer + 2, FVector2f(S.X * 0.5f, Y + 40.f), Line, FHudPaint::Plain(14), White, 0.5f, 0.5f);
 		P.Alpha = 1.f;
 	};
+	const int32 Ours = FMath::RoundToInt(MyTeam == ETeam::ET_GreenTeam ? GS->GreenTeamScore : GS->GreyTeamScore), Theirs = FMath::RoundToInt(MyTeam == ETeam::ET_GreenTeam ? GS->GreyTeamScore : GS->GreenTeamScore);
 	if (Round.Phase == ESearchPhase::Prepare && !(IsValid(PC->Intro)))
 	{
-		const FString Goal = bAttack ? TEXT("ATTACK    Plant the bomb at A or B") : TEXT("DEFEND    Keep the bomb away from A and B");
+		const FString Goal = bAttack ? TEXT("ATTACK    Plant the bomb at A or B") : TEXT("DEFEND    Hold A and B");
 		const FLinearColor C = bAttack ? Amber : Friend;
-		Banner(Round.bSwitched && Since < 3.2f ? FString(TEXT("SIDES SWITCHED")) : FString::Printf(TEXT("ROUND %d"), Round.Round), Goal, C, Ease(Since / 0.4f), 34);
-		if (bAlive && Me->GetCombat())
-		{
-			const bool bFlash = Me->GetCombat()->HasFlash();
-			FString Key = TEXT("X");
-			const bool bPad = Me->IsUsingGamepadLook();
-			if (PC->PlayerInput) for (const FInputActionKeyMapping& Map : PC->PlayerInput->GetKeysForAction(bPad ? TEXT("ChangeFOV") : TEXT("SwapTactical"))) if (Map.Key.IsGamepadKey() == bPad) { Key = bPad ? FString(TEXT("D-PAD DOWN")) : Map.Key.GetDisplayName(false).ToString().ToUpper(); break; }
-			const FVector2f Chip(128.f, 30.f), From(S.X * 0.5f - Chip.X - 3.f, Y + 82.f);
-			for (int32 i = 0; i < 2; ++i)
-			{
-				const bool bOn = (i == 1) == bFlash;
-				const FVector2f At = From + FVector2f(i * (Chip.X + 6.f), 0.f);
-				P.Panel(Layer + 1, At, Chip, bOn ? FLinearColor(Amber.R, Amber.G, Amber.B, 0.92f) : FLinearColor(0.f, 0.f, 0.f, 0.5f));
-				P.Text(Layer + 2, At + Chip * 0.5f, i == 0 ? TEXT("SMOKE") : TEXT("FLASHBANG"), P.Font(13, false), bOn ? FLinearColor(0.04f, 0.03f, 0.02f) : White * FLinearColor(1.f, 1.f, 1.f, 0.6f), 0.5f, 0.5f);
-			}
-			P.Text(Layer + 2, FVector2f(S.X * 0.5f, From.Y + Chip.Y + 15.f), Key + TEXT(" to change"), FHudPaint::Plain(9, false), Muted, 0.5f, 0.5f);
-		}
+		const bool bSwap = Round.bSwitched && Since < 3.6f;
+		Banner(bSwap ? FString(TEXT("SIDES SWITCHED")) : Ours == Theirs && Ours == Round.RoundsToWin - 1 ? FString(TEXT("LAST ROUND")) : FString::Printf(TEXT("ROUND %d"), Round.Round), bSwap ? FString::Printf(TEXT("You %s now     %d - %d"), bAttack ? TEXT("attack") : TEXT("defend"), Ours, Theirs) : Goal, C, Ease(Since / 0.4f), 34);
 		// The last seconds count in the middle
 		const int32 Whole = FMath::CeilToInt(Left);
 		if (Whole > 0 && Whole <= 5)
@@ -294,7 +281,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 			P.Text(Layer + 2, FVector2f(S.X * 0.5f, S.Y * 0.42f), FString::FromInt(Whole), P.Font(54 + FMath::RoundToInt(20.f * Kick)), Whole <= 3 ? C : White, 0.5f, 0.5f);
 		}
 	}
-	else if (Round.Phase == ESearchPhase::Live && Since > 2.f && bAlive && Round.AliveOf(bAttack ? AShooterGameState::Defenders : AShooterGameState::Attackers) == 0) Banner(TEXT("WAITING FOR PLAYERS"), TEXT("The round starts again when somebody joins the other side"), bAttack ? Amber : Friend, Ease((Since - 2.f) / 0.4f), 28);
+	else if (Round.Phase == ESearchPhase::Live && Since > 2.f && bAlive && Round.AliveOf(bAttack ? AShooterGameState::Defenders : AShooterGameState::Attackers) == 0) Banner(TEXT("WAITING FOR PLAYERS"), TEXT("The round restarts when an enemy joins"), bAttack ? Amber : Friend, Ease((Since - 2.f) / 0.4f), 28);
 	else if (Round.Phase == ESearchPhase::Live && Since < 2.f)
 	{
 		P.Alpha = 1.f - Ease((Since - 1.2f) / 0.8f);
@@ -304,7 +291,7 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 	else if (Round.Phase == ESearchPhase::Planted && Since < 3.4f)
 	{
 		const ABombSite* Site = Bomb ? Bomb->GetSite() : nullptr;
-		Banner(FString::Printf(TEXT("BOMB PLANTED AT %s"), Site ? Site->GetLetter() : TEXT("?")), bAttack ? TEXT("Guard it until it goes off") : TEXT("Find it and defuse it"), Alarm, Ease(Since / 0.3f) * (1.f - Ease((Since - 2.8f) / 0.6f)), 32);
+		Banner(FString::Printf(TEXT("BOMB PLANTED AT %s"), Site ? Site->GetLetter() : TEXT("?")), bAttack ? TEXT("Protect the bomb") : TEXT("Defuse the bomb"), Alarm, Ease(Since / 0.3f) * (1.f - Ease((Since - 2.8f) / 0.6f)), 32);
 	}
 	else if (Round.Phase == ESearchPhase::RoundOver)
 	{
@@ -312,13 +299,13 @@ void UMatchHudWidget::PaintSearch(const FGeometry& Geometry, FSlateWindowElement
 		FString Why;
 		switch (Round.How)
 		{
-		case ERoundEnd::Exploded: Why = TEXT("The bomb went off"); break;
-		case ERoundEnd::Defused: Why = TEXT("The bomb was defused"); break;
-		case ERoundEnd::TimeUp: Why = TEXT("The time ran out"); break;
-		default: Why = bWon ? TEXT("The other team is out") : TEXT("Your team is out"); break;
+		case ERoundEnd::Exploded: Why = TEXT("Bomb exploded"); break;
+		case ERoundEnd::Defused: Why = TEXT("Bomb defused"); break;
+		case ERoundEnd::TimeUp: Why = TEXT("Time ran out"); break;
+		default: Why = bWon ? TEXT("Enemy team eliminated") : TEXT("Your team was eliminated"); break;
 		}
-		const int32 Ours = FMath::RoundToInt(MyTeam == ETeam::ET_GreenTeam ? GS->GreenTeamScore : GS->GreyTeamScore), Theirs = FMath::RoundToInt(MyTeam == ETeam::ET_GreenTeam ? GS->GreyTeamScore : GS->GreenTeamScore);
 		Banner(bWon ? TEXT("ROUND WON") : TEXT("ROUND LOST"), FString::Printf(TEXT("%s     %d - %d"), *Why, Ours, Theirs), bWon ? Amber : Alarm, Ease(Since / 0.35f), 38);
+		MvpPaint::Card(P, Layer, FVector2f(S.X * 0.5f, Y + 128.f), GS->RoundMvp, FaceOf(Round.Winner), Mine && GS->RoundMvp.Who == Mine, false, 0.78f, Since - 0.45f, Free);   // down to Y + 189
 	}
 }
 
@@ -329,20 +316,20 @@ void UMatchHudWidget::PaintSearchMap(const FHudPaint& P, int32 Layer, TFunctionR
 	if (GS == nullptr || !GS->IsSearch() || Mine == nullptr) return;
 	using namespace HudColor;
 	const bool bAttack = Mine->GetTeam() == AShooterGameState::Attackers;
-	const FLinearColor Tone = bAttack ? Amber : Friend;
+	const ABomb* Bomb = ABomb::Get(this);
 	for (TActorIterator<ABombSite> It(GetWorld()); It; ++It)
 	{
 		const FVector2f At = ToMap(It->GetActorLocation());
+		// Red: the bomb ticks somewhere at this one
+		const FLinearColor Tone = Bomb && Bomb->IsPlanted() && Bomb->GetSite() == *It ? SearchHud::Alarm : bAttack ? Amber : Friend;
 		P.Spun(Layer, At, FVector2f(15.f * Mark), UE_PI * 0.25f, FLinearColor(0.02f, 0.02f, 0.03f, 0.85f), FHudPaint::Round());
 		P.Line(Layer + 1, { At + FVector2f(0.f, -10.f) * Mark, At + FVector2f(10.f, 0.f) * Mark, At + FVector2f(0.f, 10.f) * Mark, At + FVector2f(-10.f, 0.f) * Mark, At + FVector2f(0.f, -10.f) * Mark }, Tone, 1.6f);
 		P.Text(Layer + 2, At, It->GetLetter(), FHudPaint::Plain(FMath::RoundToInt(8.f * Mark)), Tone, 0.5f, 0.5f);
 	}
-	const ABomb* Bomb = ABomb::Get(this);
-	if (Bomb == nullptr || Bomb->IsHidden()) return;
-	// Defenders only learn where it is once it ticks
-	if (!bAttack && !Bomb->IsPlanted()) return;
+	// Where it lies is only for the side that lost it; once planted, the site is all anybody is told
+	if (Bomb == nullptr || Bomb->IsHidden() || !bAttack || Bomb->IsPlanted()) return;
 	const FVector2f At = ToMap(Bomb->GetActorLocation());
-	const FLinearColor C = Bomb->IsPlanted() ? SearchHud::Alarm : Amber;
+	const FLinearColor C = Amber;
 	const float Beat = FMath::Frac(float(Now) * 1.4f);
 	if (Bomb->GetCarrier() == nullptr) P.Ring(Layer + 3, At, 7.f + 9.f * Beat, C * FLinearColor(1.f, 1.f, 1.f, 1.f - Beat), 2.f);
 	P.Box(Layer + 3, At - FVector2f(8.f), FVector2f(16.f), FLinearColor(0.f, 0.f, 0.f, 0.8f), FHudPaint::Disc());

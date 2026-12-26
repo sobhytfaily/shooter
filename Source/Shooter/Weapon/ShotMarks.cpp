@@ -12,6 +12,7 @@
 #include "Particles/ParticleSystem.h"
 #include "Particles/ParticleSystemComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 
@@ -41,6 +42,7 @@ AShotMarks::AShotMarks()
 	};
 	Dust = Make(TEXT("Dust"), TEXT("/Engine/BasicShapes/Plane"), TEXT("/Game/BluePrints/Weapon/Marks/M_Dust"));
 	Chips = Make(TEXT("Chips"), TEXT("/Engine/BasicShapes/Cube"), TEXT("/Game/BluePrints/Weapon/Marks/M_Chip"));
+	Lines = Make(TEXT("Lines"), TEXT("/Engine/BasicShapes/Plane"), TEXT("/Game/BluePrints/Weapon/Marks/M_Streak"));
 	DustBits.SetNum(NumBits);
 	ChipBits.SetNum(NumBits);
 	PrimaryActorTick.bCanEverTick = true;
@@ -151,18 +153,22 @@ void AShotMarks::DeathBlood(const AShooterCharacter* Victim)
 	UE_LOG(LogTemp, Log, TEXT("[Blood] %s died at %.0f m, size %.2f"), *GetNameSafe(Victim), Away / 100.f, Far);
 }
 
-void AShotMarks::Blood(const UObject* Context, const FHitResult& Hit, const FVector& Way, float Size, bool bFull)
+void AShotMarks::Blood(const UObject* Context, const FHitResult& Hit, const FVector& Way, float Size, bool bFull, bool bSound)
 {
 	UWorld* World = Context ? Context->GetWorld() : nullptr;
 	if (World == nullptr || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer || !Hit.bBlockingHit) return;
+	const AShooterCharacter* Victim = Cast<AShooterCharacter>(Hit.GetActor());
+	if (Victim && Victim->GetSpawnProtectionLeft() > 0.f) return;   // only just spawned: nothing can hurt them yet
 	// Never in a player's own face: their own body in first person shows nothing
-	if (const AShooterCharacter* Victim = Cast<AShooterCharacter>(Hit.GetActor()); Victim && Victim->IsLocallyControlled() && Victim->FirstPersonRig && Victim->FirstPersonRig->IsOwnView()) return;
+	if (Victim && Victim->IsLocallyControlled() && Victim->FirstPersonRig && Victim->FirstPersonRig->IsOwnView()) return;
 	const APlayerController* Viewer = World->GetFirstPlayerController();
 	const float Away = Viewer && Viewer->PlayerCameraManager ? FVector::Dist(Viewer->PlayerCameraManager->GetCameraLocation(), Hit.ImpactPoint) : 0.f;
 	if (Away > 6000.f) return;
 	TActorIterator<AShotMarks> It(World);
 	AShotMarks* Me = It ? *It : World->SpawnActor<AShotMarks>();
 	if (Me == nullptr) return;
+	// Every bullet that lands in somebody is heard, the pellets of one shell as one
+	if (UShooterAudioSubsystem* Audio = bFull && bSound ? UShooterAudioSubsystem::Get(World) : nullptr) Audio->PlayWorld(TEXT("Hit_Flesh"), Hit.ImpactPoint, 0.8f, ECarry::Impact);
 	// A little bigger far away, or nobody sees it; through a scope everything is close already
 	const float Zoom = Viewer && Viewer->PlayerCameraManager ? FMath::Min(1.f, FMath::Tan(FMath::DegreesToRadians(Viewer->PlayerCameraManager->GetFOVAngle() * 0.5f))) : 1.f;
 	const float Far = FMath::Clamp(Size, 0.7f, 1.3f) * FMath::GetMappedRangeValueClamped(FVector2f(300.f, 3000.f), FVector2f(1.f, 1.8f), Away * Zoom);
@@ -183,7 +189,51 @@ void AShotMarks::Tick(float DeltaTime)
 	bool bAny = false;
 	Draw(Dust, DustBits, true, Eye, DeltaTime, bAny);
 	Draw(Chips, ChipBits, false, Eye, DeltaTime, bAny);
+	int32 Wide = 0, High = 0;
+	if (Viewer) Viewer->GetViewportSize(Wide, High);
+	DrawStreaks(Eye, Viewer && Viewer->PlayerCameraManager ? 2.f * FMath::Tan(FMath::DegreesToRadians(Viewer->PlayerCameraManager->GetFOVAngle() * 0.5f)) / FMath::Max(Wide, 640) : 0.001f, DeltaTime, bAny);
 	if (!bAny) SetActorTickEnabled(false);
+}
+
+void AShotMarks::Streak(const UObject* Context, const FVector& From, const FVector& To, float Dark)
+{
+	UWorld* World = Context ? Context->GetWorld() : nullptr;
+	if (World == nullptr || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer) return;
+	FStreak New;
+	New.Way = To - From;
+	New.Length = New.Way.Size();
+	if (New.Length < Dark + 150.f) return;
+	New.Way /= New.Length;
+	New.From = From;
+	New.Dark = Dark;
+	TActorIterator<AShotMarks> It(World);
+	AShotMarks* Me = It ? *It : World->SpawnActor<AShotMarks>();
+	if (Me == nullptr) return;
+	if (Me->Streaks.Num() >= 48) Me->Streaks.RemoveAt(0);
+	Me->Streaks.Add(New);
+	Me->SetActorTickEnabled(true);
+}
+
+void AShotMarks::DrawStreaks(const FVector& Eye, float Pixel, float DeltaTime, bool& bAny)
+{
+	static const FLinearColor Glow(1.f, 0.75f, 0.42f);
+	TArray<FTransform> Shown;
+	TArray<float> Data;
+	for (int32 i = Streaks.Num() - 1; i >= 0; --i)
+	{
+		FStreak& Each = Streaks[i];
+		Each.Flown += StreakSpeed * DeltaTime;
+		const float Head = FMath::Min(Each.Flown, Each.Length), Tail = FMath::Max(Each.Flown - StreakLength, Each.Dark);
+		if (Tail >= Each.Length) { Streaks.RemoveAtSwap(i); continue; }
+		if (Head - Tail < 30.f) continue;
+		const FVector Middle = Each.From + Each.Way * ((Head + Tail) * 0.5f);
+		// Never thinner than two pixels, or it breaks up into dots far away
+		const float Width = FMath::Max(StreakWidth, 2.f * Pixel * (float)FVector::Dist(Eye, Middle));
+		Shown.Add(FTransform(FRotationMatrix::MakeFromXZ(Each.Way, Eye - Middle).ToQuat(), Middle, FVector((Head - Tail) / 100.f, Width / 100.f, 1.f)));
+		Data.Append({ StreakStrength, Glow.R, Glow.G, Glow.B });
+	}
+	bAny |= Streaks.Num() > 0;
+	Show(Lines, Shown, Data);
 }
 
 void AShotMarks::Draw(UInstancedStaticMeshComponent* Mesh, TArray<FBit>& Bits, bool bDust, const FVector& Eye, float DeltaTime, bool& bAny)
@@ -216,6 +266,11 @@ void AShotMarks::Draw(UInstancedStaticMeshComponent* Mesh, TArray<FBit>& Bits, b
 		Shown.Add(At);
 	}
 	bAny |= Shown.Num() > 0;
+	Show(Mesh, Shown, Data);
+}
+
+void AShotMarks::Show(UInstancedStaticMeshComponent* Mesh, const TArray<FTransform>& Shown, const TArray<float>& Data)
+{
 	while (Mesh->GetInstanceCount() > Shown.Num()) Mesh->RemoveInstance(Mesh->GetInstanceCount() - 1);
 	if (Shown.Num() == 0) return;
 	const int32 Have = Mesh->GetInstanceCount();
@@ -231,7 +286,7 @@ AShotMarks::ESurface AShotMarks::SurfaceOf(const UPrimitiveComponent* Part)
 	FString Name = Part->GetClass()->GetName();
 	if (const UStaticMeshComponent* Static = Cast<UStaticMeshComponent>(Part)) Name += TEXT(" ") + GetNameSafe(Static->GetStaticMesh());
 	auto Has = [&Name](std::initializer_list<const TCHAR*> Words) { for (const TCHAR* Word : Words) if (Name.Contains(Word)) return true; return false; };
-	if (Has({ TEXT("Landscape"), TEXT("Sand"), TEXT("Dirt"), TEXT("Ground"), TEXT("Terrain"), TEXT("Grass"), TEXT("Dune"), TEXT("Plant"), TEXT("Bush"), TEXT("Flower"), TEXT("Rug"), TEXT("Sack"), TEXT("Bag"), TEXT("Cloth"), TEXT("Tarp"), TEXT("Canopy"), TEXT("Pillow"), TEXT("Bed_"), TEXT("Leaves"), TEXT("Tire"), TEXT("Rubbish"), TEXT("Cardboard"), TEXT("Paper"), TEXT("Poster"), TEXT("Book"), TEXT("Couch"), TEXT("CamoNet"), TEXT("Tent_"), TEXT("Shoes") })) return Soft;
+	if (Has({ TEXT("Landscape"), TEXT("Sand"), TEXT("Dirt"), TEXT("Ground"), TEXT("Terrain"), TEXT("Grass"), TEXT("FloatingIsland"), TEXT("Dune"), TEXT("Plant"), TEXT("Bush"), TEXT("Flower"), TEXT("Rug"), TEXT("Sack"), TEXT("Bag"), TEXT("Cloth"), TEXT("Tarp"), TEXT("Canopy"), TEXT("Pillow"), TEXT("Bed_"), TEXT("Leaves"), TEXT("Tire"), TEXT("Rubbish"), TEXT("Cardboard"), TEXT("Paper"), TEXT("Poster"), TEXT("Book"), TEXT("Couch"), TEXT("CamoNet"), TEXT("Tent_"), TEXT("Shoes") })) return Soft;
 	if (Has({ TEXT("Glass"), TEXT("Window"), TEXT("_Tv_"), TEXT("_TV_"), TEXT("Monitor") })) return Glass;
 	if (Has({ TEXT("Garage"), TEXT("Locker"), TEXT("Fridge"), TEXT("Washer"), TEXT("Veh_"), TEXT("Metal") })) return Metal;   // some of these have "Door" or "Table" in the name too
 	if (Has({ TEXT("Wood"), TEXT("Crate"), TEXT("Pallet"), TEXT("Plank"), TEXT("Door"), TEXT("Table"), TEXT("Chair"), TEXT("Stool"), TEXT("Shelf"), TEXT("Tree"), TEXT("Palm"), TEXT("Powerline"), TEXT("Powerpole"), TEXT("Cabinet"), TEXT("Basket"), TEXT("Shack"), TEXT("Stall"), TEXT("Shelves"), TEXT("Desk"), TEXT("Wardrobe"), TEXT("Briefing") })) return Wood;
@@ -239,7 +294,24 @@ AShotMarks::ESurface AShotMarks::SurfaceOf(const UPrimitiveComponent* Part)
 	return Stone;
 }
 
-void AShotMarks::Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull)
+const TCHAR* AShotMarks::SoundOf(const UPrimitiveComponent* Part)
+{
+	if (Part == nullptr) return TEXT("Stone");
+	const UStaticMeshComponent* Static = Cast<UStaticMeshComponent>(Part);
+	const FString Name = Part->GetClass()->GetName() + TEXT(" ") + (Static ? GetNameSafe(Static->GetStaticMesh()) : FString());
+	auto Has = [&Name](std::initializer_list<const TCHAR*> Words) { for (const TCHAR* Word : Words) if (Name.Contains(Word)) return true; return false; };
+	switch (SurfaceOf(Part))
+	{
+	case Metal: return Has({ TEXT("Veh_"), TEXT("Vehicle"), TEXT("Tank"), TEXT("Container"), TEXT("Steel"), TEXT("Generator"), TEXT("Missle") }) ? TEXT("Steel") : TEXT("Metal");   // thick or thin
+	case Wood: return TEXT("Wood");
+	case Glass: return TEXT("Glass");
+	case Soft: return Has({ TEXT("Grass"), TEXT("FloatingIsland"), TEXT("Plant"), TEXT("Bush"), TEXT("Flower"), TEXT("Leaves") }) ? TEXT("Grass")
+		: Has({ TEXT("Landscape"), TEXT("Sand"), TEXT("Dirt"), TEXT("Ground"), TEXT("Terrain"), TEXT("Dune") }) ? TEXT("Dirt") : TEXT("Cloth");
+	default: return Has({ TEXT("Rock"), TEXT("Cliff"), TEXT("Boulder"), TEXT("Rubble"), TEXT("Stone_") }) ? TEXT("Rock") : TEXT("Stone");
+	}
+}
+
+void AShotMarks::Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull, bool bSound)
 {
 	UWorld* World = Context ? Context->GetWorld() : nullptr;
 	const UPrimitiveComponent* Part = Hit.GetComponent();
@@ -260,6 +332,13 @@ void AShotMarks::Hit(const UObject* Context, const FHitResult& Hit, float Size, 
 		const float Far = FMath::Clamp(Size, 0.7f, 1.4f) * FMath::GetMappedRangeValueClamped(FVector2f(300.f, 3000.f), FVector2f(1.f, Me->FarSize), Away * Zoom) * FMath::Clamp(FMath::Sqrt(Zoom), 0.4f, 1.f);
 		Me->Burst(Hit.ImpactPoint, Out, Surface, Far, bFull);
 		if (Surface == Metal && bFull && Me->Sparks) UGameplayStatics::SpawnEmitterAtLocation(World, Me->Sparks, Hit.ImpactPoint + Out, Out.Rotation(), FVector(Me->SparkSize * Far), true, EPSCPoolMethod::AutoRelease);
+	}
+	if (UShooterAudioSubsystem* Audio = bFull && bSound ? UShooterAudioSubsystem::Get(World) : nullptr)
+	{
+		const FString Kind = SoundOf(Part);
+		// Cloth and cardboard swallow it. A pellet is smaller and higher than a rifle's bullet, a sniper's bigger
+		const bool bCloth = Kind == TEXT("Cloth");
+		Audio->PlayWorld(bCloth ? FName(TEXT("Hit_Dirt")) : FName(*(TEXT("Hit_") + Kind)), Hit.ImpactPoint + Out * 5.f, (bCloth ? 0.45f : 0.8f) * FMath::Clamp(Size, 0.7f, 1.25f), ECarry::Impact, FMath::GetMappedRangeValueClamped(FVector2D(0.6f, 1.6f), FVector2D(1.12f, 0.92f), Size) * (bCloth ? 0.85f : 1.f));
 	}
 	// Sand closes again, cloth shows nothing; and what moves or has just been shot to pieces keeps no hole (the parked cars are set to movable, but they are scenery)
 	const AActor* Struck = Hit.GetActor();

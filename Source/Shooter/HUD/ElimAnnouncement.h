@@ -20,6 +20,8 @@ public:
 
 	void SetElimAnnouncementText(FString AttackerName, FString VictimName);
 	void SetHeadShot(bool bIn) { bHeadShot = bIn; }
+	/** What did it (AShooterCharacter::LastDamageCause): a knife gets its own mark */
+	void SetCause(uint8 Cause);
 	/** Team modes: friends are written in blue, enemies in red */
 	void SetSides(EFeedSide InKiller, EFeedSide InVictim) { KillerSide = InKiller; VictimSide = InVictim; }
 	void SetMessageText(const FString& Message);   // free text (join / leave messages)
@@ -46,6 +48,9 @@ private:
 	FString FreeText;
 	bool bIsKill = false;
 	bool bHeadShot = false;
+	bool bKnife = false;
+	UPROPERTY(Transient)
+	TObjectPtr<class UTexture2D> KnifePicture;
 	EFeedSide KillerSide = EFeedSide::None;
 	EFeedSide VictimSide = EFeedSide::None;
 	bool bLocalKiller = false;

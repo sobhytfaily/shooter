@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "Shooter/Team.h"
+#include "Shooter/PlayerController/TeamPing.h"
 #include "ShooterPlayerController.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FHighPingDelegate, bool, bPingTooHigh);	
@@ -18,7 +19,7 @@ class SHOOTER_API AShooterPlayerController : public APlayerController
 	GENERATED_BODY()
 	
 public:
-
+	AShooterPlayerController();
 
 	void SetHudHealth(float Health, float MaxHealth);
 	void SetHudDamageOverlay(float Health, float MaxHealth);  // New function for damage overlay only
@@ -45,22 +46,58 @@ public:
 	virtual float GetServerTime(); // Synced with server world Clock
 	FHighPingDelegate HighPingDelegate;
 
-	void BroadcastElim(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause);
+	void BroadcastElim(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause, uint16 How);
 	void SetHudDamageIndicator(float Angle);
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
 
-	/** The war beyond the map: now and then one faint shot or boom, with long silences between. Plain stereo, not placed in the level. */
+	/** The war beyond the map, for this player's ears only: a long quiet bed of wind and rumble, and over it scenes far away.
+	 *  They come in waves: mostly single hits with long silences, then a while in which the front is busy.
+	 *  Every wave has its own side of the sky; all of it steps back while this player fights and in the last seconds.
+	 *  The files are made by SourceAudio/WarBed/mix.py and set by docs/sound/make_warfare.py. */
 	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
-	TArray<TObjectPtr<class USoundBase>> FarWarSounds;
+	TObjectPtr<class USoundBase> FarWarBed;
 	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
-	float FarWarVolume = 0.16f;
+	TArray<TObjectPtr<class USoundBase>> FarWarSounds;   // single hits: the quiet times
 	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
-	FVector2D FarWarSilence = FVector2D(22.f, 60.f);   // seconds
-	float FarWarWait = 12.f;
-	int32 LastFarWar = INDEX_NONE;
+	TArray<TObjectPtr<class USoundBase>> FarWarScenes;   // salvoes and firefights: the busy times
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	TArray<TObjectPtr<class USoundBase>> FarWarRare;     // a helicopter, a siren: minutes apart
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	float FarWarBedVolume = 0.3f;
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	float FarWarVolume = 0.2f;
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	FVector2D FarWarSilence = FVector2D(22.f, 55.f);     // seconds between two of them in quiet times
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	FVector2D FarWarBusySilence = FVector2D(8.f, 20.f);
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	FVector2D FarWarQuietTime = FVector2D(70.f, 150.f);  // how long each lasts
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	FVector2D FarWarBusyTime = FVector2D(50.f, 100.f);
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	FVector2D FarWarRareSilence = FVector2D(130.f, 300.f);
+	/** What is left of it while this player fights */
+	UPROPERTY(EditDefaultsOnly, Category = "Sound|Far War")
+	float FarWarInFight = 0.4f;
+	UPROPERTY(Transient)
+	TObjectPtr<class UAudioComponent> FarWarBedPlaying;
+	UPROPERTY(Transient)
+	TObjectPtr<class USoundAttenuation> FarWarAir;
+	struct FFarWarScene { TWeakObjectPtr<class UAudioComponent> Sound; float Volume = 1.f; };
+	TArray<FFarWarScene> FarWarPlaying;
+	TWeakObjectPtr<class USoundBase> LastFarWar;
+	float FarWarWait = 9.f;
+	float FarWarTurn = 45.f;       // until the wave changes
+	float FarWarRareWait = 100.f;
+	float FarWarFront = -1.f;      // compass direction of the fighting, degrees; below 0: not chosen yet
+	float FarWarLevel = 1.f;       // 1, less in a fight
+	float FarWarHealth = 0.f;
+	float FarWarFoughtAt = -100.f;
+	bool bFarWarBusy = false;
 	void UpdateFarWar(float DeltaTime);
+	void PlayFarWar(const TArray<TObjectPtr<class USoundBase>>& From, float Spread);
 	virtual void SetupInputComponent() override;
 	void SetHudTime();
 	void PollInit();
@@ -94,7 +131,7 @@ protected:
 	void ShowReturnToMainMenu();
 
 	UFUNCTION(Client, Reliable)
-		void ClientElimAnnoucement(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause);
+		void ClientElimAnnoucement(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause, uint8 Gun, uint8 Worth, uint16 How, uint8 Streak);
 public:
 	// "X joined / left the match" line in the kill feed
 	UFUNCTION(Client, Reliable)
@@ -121,10 +158,7 @@ public:
 	void OnSearchChanged(const struct FSearchRound& Old, const struct FSearchRound& New);
 	/** When the running phase was first seen here, for the banners */
 	double SearchPhaseSince = -100.0;
-	void FeelBlast(const FVector& At);
-	float GetBlastShake() const { return BlastShake; }
 	virtual void PlayerTick(float DeltaTime) override;
-	float BlastShake = 0.f;
 	/** Clients stay on black until the opening has the picture, instead of seeing an empty corner of the map */
 	void FadeFromBlack();
 	/** Before a team match: which side */
@@ -132,12 +166,45 @@ public:
 	void ServerPickSide(ETeam Side);
 	UFUNCTION(Client, Reliable)
 	void ClientWarmUpChanged(float WarmUp);
+	/** From the pause menu: over to the other team (ATeamsGameMode::ChangeSide) */
+	UFUNCTION(Server, Reliable)
+	void ServerChangeSide();
+	UFUNCTION(Client, Reliable)
+	void ClientSideChanged(ETeam Side);
+	/** Just now: the view from above says so instead of naming a killer */
+	bool HasJustChangedSide() const { return GetWorld() && GetWorld()->GetTimeSeconds() - SideChangedAt < 9.f; }
+	float SideChangedAt = -100.f;
+
+	// ---- Away from the keys: IdleWatch.cpp ----
+	/** Why the last match was left without the player asking for it, for the main menu. Said once */
+	static FString TakeLeaveReason();
+	/** A quiet line on the upper left: a change of teams, or that nobody seems to be there */
+	class UQuietNote* GetNote();
+
 	UPROPERTY()
 	TObjectPtr<class UTeamSelectWidget> SideChoice;
 	bool bSideChoiceDone = false;
 	bool bOnBlack = false;
 	FTimerHandle BlackTimer;
 	bool IsTeamMatch() const { return bShowTeamScores; }
+	/** The leaderboard is on the screen, held open or with the result */
+	bool IsBoardOpen() const;
+
+	// ---- Pings: TeamPing.cpp ----
+	/** On this player's screen now, at most one of each player */
+	UPROPERTY(Transient)
+	TArray<FTeamPing> Pings;
+	/** Alive and free to act; also while held in place before a round */
+	bool CanPing() const;
+	void PingPressed();
+	void ShowPing(const FTeamPing& Ping);
+	UFUNCTION(Server, Reliable)
+	void ServerPing(const FTeamPing& Ping);
+	UFUNCTION(Client, Reliable)
+	void ClientPing(const FTeamPing& Ping);
+	TArray<float> PingsSent;    // when, for the limit
+	TArray<float> PingsTaken;   // the same on the server
+	uint8 PingCount = 0;
 protected:
 
 	UFUNCTION(Client, Reliable)
@@ -153,11 +220,27 @@ protected:
 	uint8 GetResult(const class AShooterGameState* State, bool bTeams, FString& OutWinner) const;
 
 private:
-
-
-	//Return To MainMenu
-	UPROPERTY(EditAnywhere, Category = HUD)
-	TSubclassOf<class UUserWidget> ReturnToMainMenuWidget;
+	// The server counts how long a player has done nothing. Clients only say, rarely, that there was input
+	void WatchIdle();                  // server, once a second
+	bool CountsAsIdle() const;         // server: nothing to hold them up, and still no move
+	void UpdateIdle();                 // own machine
+	void LeaveIdle();
+	UFUNCTION(Server, Reliable)
+	void ServerStillHere();
+	/** Seconds until the player is taken out; 0 = never mind */
+	UFUNCTION(Client, Reliable)
+	void ClientIdleWarning(float SecondsLeft);
+	UFUNCTION(Client, Reliable)
+	void ClientIdleLeave();
+	FTimerHandle IdleTimer;
+	float IdleFor = 0.f;
+	bool bIdleWarned = false;
+	bool bIdleOut = false;
+	double LastInputAt = 0.0;
+	double ToldInputAt = 0.0;
+	bool bIdleWarning = false;
+	UPROPERTY()
+	TObjectPtr<UQuietNote> QuietNote;
 
 	UPROPERTY()
 	class UReturnToMainMenu* ReturnToMainMenu;
@@ -170,6 +253,14 @@ private:
 	FString LastKiller;
 	bool bLastHeadShot = false;
 	virtual void AutoManageActiveCameraTarget(AActor* SuggestedTarget) override;
+public:
+	/** A page with its own stage takes the view: whatever the match wants to show meanwhile waits until the view is let go */
+	void HoldView(AActor* At);
+	void LetViewGo();
+	bool IsViewHeld() const { return HeldView.IsValid(); }
+	virtual void SetViewTarget(AActor* NewViewTarget, FViewTargetTransitionParams Transition = FViewTargetTransitionParams()) override;
+private:
+	TWeakObjectPtr<AActor> HeldView, WaitingView;
 
 	void ShowScoreboard();
 	void HideScoreboard();

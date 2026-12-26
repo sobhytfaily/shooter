@@ -3,6 +3,7 @@
 #include "BotBrainComponent.h"
 #include "Shooter/AI/ShooterAIController.h"
 #include "Shooter/AI/BotHintPoint.h"
+#include "Shooter/AI/BotGround.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/Flag.h"
 #include "Shooter/PlayerStart/TeamPlayerStart.h"
@@ -147,6 +148,7 @@ bool UBotBrainComponent::UpdateTeamObjective(AShooterCharacter* Pawn, AShooterAI
 	{
 		NextTeamEvalTime = Now + (bSearchMatch ? 0.5f : 1.2f);
 		bHasTeamGoal = false;
+		bLongWay = false;
 		bool bGoal = (bCtfMatch && EvaluateCtf(Pawn, AI, Now)) || (bSearchMatch && (AI->GetBotDifficulty() == EBotDifficulty::Recruit || IsSimpleSide(Pawn->GetTeam()) ? EvaluateSearch(Pawn, AI, Now) : EvaluateSearchTeam(Pawn, AI, Now)));
 		if (!bGoal)
 		{
@@ -167,7 +169,7 @@ bool UBotBrainComponent::UpdateTeamObjective(AShooterCharacter* Pawn, AShooterAI
 							&& FVector::Dist(Pawn->GetActorLocation(), Theirs.LastKnownLocation) < 3500.f)
 						{
 							NextCalloutTime = Now + 6.f;
-							EnterChase(Theirs.LastKnownLocation, Now);
+							EnterChase(Theirs.LastKnownLocation, Now, !IsWorthGoing(Pawn, Theirs.LastKnownLocation, 2));
 							return true;
 						}
 					}
@@ -208,6 +210,17 @@ bool UBotBrainComponent::EvaluateFollowHuman(AShooterCharacter* Pawn, AShooterAI
 	BotIds.Sort();
 	const int32 Rank = BotIds.IndexOfByKey(Pawn->GetUniqueID());
 	if (Rank == INDEX_NONE || (Rank % 2) != 0) return false;
+	if (BotSplit::IsOn())
+	{
+		// One of them keeps near and moves about him, the others have their own ways: half a team stood where the player stood
+		if (Rank != 0) return false;
+		if (!(FVector::Dist2D(Human->GetActorLocation(), FollowSpot) < 1100.f && FVector::Dist2D(Pawn->GetActorLocation(), FollowSpot) > 150.f)
+			&& !(RandomNavPoint(Human->GetActorLocation(), 1000.f, FollowSpot))) return false;
+		TeamGoal = FollowSpot;
+		bHasTeamGoal = true;
+		bTeamDwelling = false;
+		return true;
+	}
 
 	// Stay within ~700 uu: only move when drifted out, then pick a spot spread around the human by rank
 	if (FVector::Dist2D(Human->GetActorLocation(), Pawn->GetActorLocation()) < 700.f)
@@ -297,6 +310,8 @@ bool UBotBrainComponent::EvaluateCtf(AShooterCharacter* Pawn, AShooterAIControll
 	}
 	else if (EnemyCarrier && EnemyCarrier != Pawn && !bDefender)
 	{
+		// Three at his side are enough, the others keep the enemy busy elsewhere
+		if (BotSplit::IsOn() && Rank >= NumDefenders + 3) return false;
 		// Escort: trail the carrier, spread around it by rank
 		const float Angle = FMath::DegreesToRadians(Rank * 120.f);
 		Goal = EnemyCarrier->GetActorLocation() + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.f) * 300.f;
@@ -307,6 +322,7 @@ bool UBotBrainComponent::EvaluateCtf(AShooterCharacter* Pawn, AShooterAIControll
 		Goal = EnemyFlag->GetActorLocation();
 		CtfGrabFlag = EnemyFlag;
 		bGoal = true;
+		bLongWay = true;   // each round its own side, not all of them through the middle
 	}
 	else
 	{
@@ -375,6 +391,7 @@ bool UBotBrainComponent::EvaluateSearch(AShooterCharacter* Pawn, AShooterAIContr
 
 	// Busy with the bomb: go on
 	if (Pawn->IsUsingBomb()) { TeamGoal = MyLocation; bHasTeamGoal = true; return true; }
+	bLongWay = !bPlanted && Bomb->GetState() != EBombState::Dropped;
 
 	// Place among the living bots of the team, and how many of them are nearer to a spot
 	TArray<const AShooterCharacter*> Mates;
@@ -459,7 +476,7 @@ bool UBotBrainComponent::EvaluateSearch(AShooterCharacter* Pawn, AShooterAIContr
 		const float Left = GS->Search.PhaseEnd - Now;
 		// Too late to save it: get away
 		const bool bMeDefusing = Bomb->GetUser() == Pawn;
-		if (!bMeDefusing && Left < Mode->DefuseSeconds - 0.3f && FVector::Dist2D(MyLocation, At) < ABomb::KillReach + 300.f)
+		if (!bMeDefusing && Left < Mode->DefuseSecondsOf(Pawn) - 0.3f && FVector::Dist2D(MyLocation, At) < ABomb::KillReach + 300.f)
 		{
 			const FVector Away = MyLocation + (MyLocation - At).GetSafeNormal2D() * 2600.f;
 			bTeamDwelling = false;
@@ -471,7 +488,7 @@ bool UBotBrainComponent::EvaluateSearch(AShooterCharacter* Pawn, AShooterAIContr
 			FBotTargetMemory Seen;
 			const bool bThreat = AI->GetBestTarget(Seen) && Seen.bCurrentlyVisible;
 			// With the last chance to make it, under fire as well
-			if ((!bThreat || Left < Mode->DefuseSeconds + 5.f) && FVector::Dist2D(MyLocation, At) < ABomb::DefuseReach * 0.7f && Bomb->WhatCanDo(Pawn) == EBombUse::Defuse)
+			if ((!bThreat || Left < Mode->DefuseSecondsOf(Pawn) + 5.f) && FVector::Dist2D(MyLocation, At) < ABomb::DefuseReach * 0.7f && Bomb->WhatCanDo(Pawn) == EBombUse::Defuse)
 			{
 				StopMoving(AI);
 				StopFiring(Pawn);
@@ -566,6 +583,9 @@ bool UBotBrainComponent::PursueTeamGoal(AShooterCharacter* Pawn, AShooterAIContr
 		if (bSearchMatch) AI->ClearLookOverride();
 	}
 
+	// The watch can also end in the evaluation, when the plan changes: without this they ran on with the eyes on the old place
+	if (BotLooks::IsCalm() && GrenadePhase == EGrenadePhase::None) AI->ClearLookOverride();
+
 	if (Dist2D < 130.f)
 	{
 		Pawn->SetBotSprint(false);
@@ -580,9 +600,10 @@ bool UBotBrainComponent::PursueTeamGoal(AShooterCharacter* Pawn, AShooterAIContr
 		return true;
 	}
 
-	if (!bHasMoveGoal || FVector::DistSquared(MoveGoal, TeamGoal) > 250.f * 250.f)
+	const FVector Next = NextOnWay(Pawn, TeamGoal);
+	if (!bHasMoveGoal || FVector::DistSquared(MoveGoal, Next) > 250.f * 250.f)
 	{
-		if (!MoveTo(AI, TeamGoal, 60.f))
+		if (!MoveTo(AI, Next, 60.f))
 		{
 			bHasTeamGoal = false;
 			return false;

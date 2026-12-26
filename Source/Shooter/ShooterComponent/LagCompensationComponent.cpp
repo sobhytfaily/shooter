@@ -5,6 +5,7 @@
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Shooter/Weapon.h"
 #include "Shooter/Weapon/shotgun.h"
 #include "Shooter/Weapon/Projectile.h"
@@ -73,6 +74,12 @@ void ULagCompensationComponent::SaveFramePackage(FFramePackage& Package)
 	{
 		Package.Time = GetWorld()->GetTimeSeconds();
 		Package.Character = Character;
+		if (const UCapsuleComponent* Capsule = Character->GetCapsuleComponent())
+		{
+			Package.Middle = Capsule->GetComponentLocation();
+			Package.Seen = SeenMiddle(*Character);
+			Package.Hull = FVector2D(Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight());
+		}
 		// On the host, the body of a remote player trails behind where that player really is (smoothing). Other clients
 		// are told the real place and aim there, so the history must hold that one.
 		FVector Trail = FVector::ZeroVector;
@@ -115,10 +122,10 @@ FServerSideRewindResult ULagCompensationComponent::ServerSideRewind(AShooterChar
 	FFramePackage FrameToCheck = GetFrameToCheck(HitCharacter, HitTime);
 	return ConfirmHit(FrameToCheck, HitCharacter, TraceStart, HitLocation, bHeadShotClaim);
 }
-FServerSideRewindResult ULagCompensationComponent::ProjectileServerSideRewind(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize100& IntialVelocity, float HitTime)
+FServerSideRewindResult ULagCompensationComponent::ProjectileServerSideRewind(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize100& IntialVelocity, float HitTime, bool bHeadShotClaim)
 {
 	FFramePackage FrameToCheck = GetFrameToCheck(HitCharacter, HitTime);
-	return ProjectileConfirmHit(FrameToCheck, HitCharacter, TraceStart, IntialVelocity, HitTime);
+	return ProjectileConfirmHit(FrameToCheck, HitCharacter, TraceStart, IntialVelocity, HitTime, bHeadShotClaim);
 }
 
 bool ULagCompensationComponent::IsValidHitCharacter(const AShooterCharacter* HitCharacter) const
@@ -149,6 +156,7 @@ bool ULagCompensationComponent::ValidateScoreRequest(const FVector& TraceStart, 
 	// Hitscan / shotgun: same gates as ServerFire (the honest client sends this RPC before ServerFire)
 	UCombatComponent* Combat = Character->GetCombatComponent();
 	AWeapon* Weapon = Character->GetEqiuppedWeapon();
+	if (Combat && !bShotgun) Combat->SettleReload(true);
 	if (Combat == nullptr || Weapon == nullptr || !Combat->CanServerAcceptShot(bShotgun)) return false;
 	// With SSR off the server's own trace already applies damage; a score request would double-dip
 	if (!Weapon->UsesServerSideRewind()) return false;
@@ -167,13 +175,47 @@ bool ULagCompensationComponent::ValidateScoreRequest(const FVector& TraceStart, 
 
 	// Leaky-bucket rate limit with a burst allowance so honest jittered/bunched requests still pass
 	const float Cost = Weapon->FireDelay * MinRequestIntervalScale;
-	const float Elapsed = static_cast<float>(FMath::Max(Now - LastScoreRequestTime, 0.0));
-	const float NewDebt = FMath::Max(ScoreRequestDebt - Elapsed, 0.f) + Cost;
-	if (NewDebt > Cost + FMath::Max(RequestJitterTolerance, BurstShots * Cost)) return false;
-	ScoreRequestDebt = NewDebt;
-	LastScoreRequestTime = Now;
+	if (!Weapon->ClaimPace.Take(Now, Cost, FMath::Max(RequestJitterTolerance, BurstShots * Cost))) return false;
 	UnmatchedRequestTimes.Add(Now);
 	return true;
+}
+
+FVector ULagCompensationComponent::SeenMiddle(const AShooterCharacter& Who)
+{
+	const FVector Hull = Who.GetActorLocation();
+	if (Who.GetMesh() == nullptr) return Hull;
+	const FVector Hips = Who.GetMesh()->GetSocketLocation(TEXT("pelvis"));
+	return Hull + FVector(Hips.X - Hull.X, Hips.Y - Hull.Y, 0.).GetClampedToMaxSize(90.);
+}
+
+bool ULagCompensationComponent::ConfirmKnife(AShooterCharacter* HitCharacter, const FVector& Eye, float Reach, float HitTime, float EyeSpare)
+{
+	Character = Character == nullptr ? Cast<AShooterCharacter>(GetOwner()) : Character;
+	if (Character == nullptr || GetWorld() == nullptr || !IsValidHitCharacter(HitCharacter)) return false;
+	const double Now = GetWorld()->GetTimeSeconds();
+	const APlayerState* State = Character->GetPlayerState();
+	const float RoundTrip = State ? State->GetPingInMilliseconds() * 0.001f : 0.f;
+	const float Oldest = RoundTrip > 0.f ? FMath::Min(MaxRecordTime, RoundTrip + HitTimePingMargin) : MaxRecordTime;
+	if (HitTime < Now - Oldest || HitTime > Now + MaxHitTimeFuture) return false;
+	// From where they are, and not from the far side of a wall
+	const FVector Mine = Character->GetPawnViewLocation();
+	if (FVector::DistSquared(Eye, Mine) > FMath::Square(EyeSpare) || IsOccludedByWorld(Mine, Eye, Character)) return false;
+	const FFramePackage Then = GetFrameToCheck(HitCharacter, HitTime);
+	if (Then.Character == nullptr || Then.Hull.X <= 0.f) return false;
+	const float Half = FMath::Max(Then.Hull.Y - Then.Hull.X, 0.);
+	const FVector Body = FMath::ClosestPointOnSegment(Eye, Then.Seen - FVector(0.f, 0.f, Half), Then.Seen + FVector(0.f, 0.f, Half));
+	const float Far = FVector::Dist(Eye, Body) - Then.Hull.X;
+	if (Far > Reach + NearHitSlack(HitCharacter, Then.Time)) return false;
+	return !IsOccludedByWorld(Eye, Body, HitCharacter) || !IsOccludedByWorld(Eye, Then.Seen, HitCharacter) || !IsOccludedByWorld(Eye, Then.Seen + FVector(0.f, 0.f, Half), HitCharacter);
+}
+
+bool ULagCompensationComponent::IsSameShot(const AShooterCharacter* HitCharacter, const FVector& Start, const FVector& At, float HitTime) const
+{
+	const AWeapon* Gun = Character ? Character->GetEqiuppedWeapon() : nullptr;
+	if (Gun == nullptr || !Gun->GoesThroughBodies() || LastThrough.Hit.Num() == 0 || LastThrough.Hit.Num() >= AWeapon::MostBodies) return false;
+	if (HitTime != LastThrough.Time || !Start.Equals(LastThrough.Start, 0.1) || LastThrough.Hit.Contains(HitCharacter)) return false;
+	// The points are sent in whole centimetres: a near one bends the line a little
+	return FVector::DotProduct((At - Start).GetSafeNormal(), LastThrough.Way) > 0.9995;
 }
 
 void ULagCompensationComponent::NoteServerShot()
@@ -194,7 +236,7 @@ void ULagCompensationComponent::NoteServerShot()
 	}
 }
 
-void ULagCompensationComponent::GrantProjectileCredit(const FVector& InTraceStart, const FVector& InInitialVelocity, AWeapon* InWeapon)
+void ULagCompensationComponent::GrantProjectileCredit(const FVector& InTraceStart, const FVector& InInitialVelocity, AWeapon* InWeapon, const FVector& InTarget)
 {
 	if (GetWorld() == nullptr) return;
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -206,6 +248,7 @@ void ULagCompensationComponent::GrantProjectileCredit(const FVector& InTraceStar
 	Credit.Time = Now;
 	Credit.TraceStart = InTraceStart;
 	Credit.InitialVelocity = InInitialVelocity;
+	Credit.Target = InTarget;
 	Credit.Weapon = InWeapon;
 	ProjectileCredits.Add(Credit);
 }
@@ -221,6 +264,8 @@ bool ULagCompensationComponent::ConsumeProjectileCredit(const FVector& ClaimedTr
 
 	// Closest stored shot within tolerance (not the oldest: in a spray every credit is within tolerance, and taking
 	// the oldest would rewind later hits along an earlier bullet's path)
+	const FVector ClaimedWay = ClaimedVelocity.GetSafeNormal();
+	if (ClaimedWay.IsNearlyZero()) return false;
 	int32 BestIndex = INDEX_NONE;
 	float BestError = TNumericLimits<float>::Max();
 	for (int32 Index = 0; Index < ProjectileCredits.Num(); ++Index)
@@ -229,10 +274,16 @@ bool ULagCompensationComponent::ConsumeProjectileCredit(const FVector& ClaimedTr
 		if (!Credit.Weapon.IsValid()) continue;
 		const float StartError = FVector::Dist(Credit.TraceStart, ClaimedTraceStart);
 		if (StartError > ProjectileCreditStartTolerance) continue;
-		const float MaxVelocityError = FMath::Max(Credit.InitialVelocity.Size() * ProjectileCreditVelocityTolerance, KINDA_SMALL_NUMBER);
-		const float VelocityError = (Credit.InitialVelocity - ClaimedVelocity).Size();
-		if (VelocityError > MaxVelocityError) continue;
-		const float Error = StartError / FMath::Max(ProjectileCreditStartTolerance, 1.f) + VelocityError / MaxVelocityError;
+		const float Speed = Credit.InitialVelocity.Size();
+		if (FMath::Abs(ClaimedVelocity.Size() - Speed) > FMath::Max(Speed * ProjectileCreditVelocityTolerance, 1.f)) continue;
+		// Both bullets fly to the same point, from muzzles that are never in quite the same place. Up close that is a wide angle between
+		// them: comparing directions threw out honest hits on somebody a few steps away
+		const FVector ToTarget = Credit.Target - ClaimedTraceStart;
+		if (FVector::DotProduct(ToTarget, ClaimedWay) < -ProjectileCreditAimTolerance) continue;
+		const float MaxAimError = ProjectileCreditAimTolerance + ProjectileCreditAimSlope * ToTarget.Size();
+		const float AimError = FVector::CrossProduct(ToTarget, ClaimedWay).Size();
+		if (AimError > MaxAimError) continue;
+		const float Error = StartError / FMath::Max(ProjectileCreditStartTolerance, 1.f) + AimError / FMath::Max(MaxAimError, 0.1f);
 		if (Error < BestError)
 		{
 			BestError = Error;
@@ -257,27 +308,67 @@ bool ULagCompensationComponent::IsOccludedByWorld(const FVector& Start, const FV
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LagCompOcclusion), true);
 	Params.AddIgnoredActor(GetOwner());
 	Params.AddIgnoredActor(HitCharacter);
-	// Pawns (their hit boxes / capsules) and projectiles (their collision boxes block Visibility) never count as
-	// world occluders: skip them and keep tracing
+	// Pawns (their hit boxes / capsules), projectiles (their collision boxes block Visibility) and guns (carried, or
+	// falling from somebody who has just died) never count as world occluders: skip them and keep tracing
 	for (int32 Attempt = 0; Attempt < 8; ++Attempt)
 	{
 		FHitResult Hit;
 		if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)) return false;
 		AActor* HitActor = Hit.GetActor();
 		if (HitActor == nullptr) return true;
-		if (Cast<APawn>(HitActor) == nullptr && Cast<AProjectile>(HitActor) == nullptr) return true;
+		if (Cast<APawn>(HitActor) == nullptr && Cast<AProjectile>(HitActor) == nullptr && Cast<AWeapon>(HitActor) == nullptr) return true;
 		Params.AddIgnoredActor(HitActor);
 	}
 	return false;
 }
 
-void ULagCompensationComponent::ProjectileServerScoreRequest_Implementation(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize100& IntialVelocity, float HitTime)
+float ULagCompensationComponent::NearHitSlack(const AShooterCharacter* Who, float Time) const
 {
-	if (!IsValidHitCharacter(HitCharacter) || !ValidateScoreRequest(TraceStart, HitTime, MaxProjectileTraceStartDistance, true, false)) return;
+	const ULagCompensationComponent* Theirs = Who ? Who->GetLagCompansationComponent() : nullptr;
+	if (Theirs == nullptr) return NearHitTolerance;
+	// The way they really went in the moment before, there and back again counted both
+	constexpr float Before = 0.15f;
+	double Way = 0.0;
+	const FFramePackage* Later = nullptr;
+	for (const auto* Node = Theirs->FrameHistory.GetHead(); Node; Node = Node->GetNextNode())
+	{
+		const FFramePackage& Frame = Node->GetValue();
+		if (Frame.Time > Time + 0.02f) continue;
+		if (Later) Way += FVector::Dist(Frame.Middle, Later->Middle);
+		Later = &Frame;
+		if (Frame.Time < Time - Before) break;
+	}
+	return NearHitTolerance + FMath::Min((float)Way / Before * NearHitSeconds, 40.f);
+}
+
+bool ULagCompensationComponent::PassesThroughHull(const FFramePackage& Package, const AShooterCharacter* HitCharacter, const FVector& Start, const FVector& Way, FVector& OutAt) const
+{
+	if (HitCharacter == nullptr || Way.IsNearlyZero() || Package.Hull.X <= 0.) return false;
+	const FVector Half(0., 0., FMath::Max(Package.Hull.Y - Package.Hull.X, 1.));
+	FVector OnAxis;
+	FMath::SegmentDistToSegmentSafe(Start, Start + Way.GetSafeNormal() * 100000.0, Package.Middle - Half, Package.Middle + Half, OutAt, OnAxis);
+	const double Beside = FVector::Dist(OutAt, OnAxis) - Package.Hull.X;
+	if (Beside <= 0.) return true;
+	const float Slack = NearHitSlack(HitCharacter, Package.Time);
+	UE_LOG(LogTemp, Verbose, TEXT("[Claim] %.0f cm beside the hull of %s, %.0f allowed"), Beside, *GetNameSafe(HitCharacter), Slack);
+	return Beside <= Slack;
+}
+
+void ULagCompensationComponent::ProjectileServerScoreRequest_Implementation(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize100& IntialVelocity, float HitTime, bool bHeadShotClaim)
+{
+	if (!IsValidHitCharacter(HitCharacter) || !ValidateScoreRequest(TraceStart, HitTime, MaxProjectileTraceStartDistance, true, false))
+	{
+		UE_LOG(LogTemp, Verbose, TEXT("[Claim] refused: checks, age %.3f"), GetWorld()->GetTimeSeconds() - HitTime);
+		return;
+	}
 
 	// Spend a credit matching the claim; rewind with the values the server actually fired, not the client's
 	FProjectileCredit Credit;
-	if (!ConsumeProjectileCredit(TraceStart, IntialVelocity, Credit)) return;
+	if (!ConsumeProjectileCredit(TraceStart, IntialVelocity, Credit))
+	{
+		UE_LOG(LogTemp, Verbose, TEXT("[Claim] refused: no such shot, %d left"), ProjectileCredits.Num());
+		return;
+	}
 	AWeapon* FiringWeapon = Credit.Weapon.Get();
 	if (FiringWeapon == nullptr) return;
 
@@ -290,12 +381,15 @@ void ULagCompensationComponent::ProjectileServerScoreRequest_Implementation(ASho
 		HitCharacter,
 		FVector_NetQuantize(bUseClaimedPath ? FVector(TraceStart) : Credit.TraceStart),
 		FVector_NetQuantize100(bUseClaimedPath ? FVector(IntialVelocity) : Credit.InitialVelocity),
-		HitTime);
+		HitTime,
+		bHeadShotClaim);
+	UE_LOG(LogTemp, Verbose, TEXT("[Claim] %s, age %.3f, at %.0f, own path %d"), !Confirm.bHitConfirmed ? TEXT("refused: beside") : Confirm.bHeadShot ? TEXT("head") : TEXT("body"), GetWorld()->GetTimeSeconds() - HitTime, Confirm.HitDistance, bUseClaimedPath);
 
 	if (Character && HitCharacter && Confirm.bHitConfirmed)
 	{
 		const float BaseDamage = Confirm.bHeadShot ? FiringWeapon->GetHeadShotDamage() : FiringWeapon->GetDamage();
 		const float DamageToApply = FiringWeapon->CalculateDamageWithFalloff(Confirm.HitDistance, BaseDamage);
+		UE_LOG(LogTemp, Verbose, TEXT("[Claim] pays %.1f"), DamageToApply);
 
 		UGameplayStatics::ApplyDamage(
 			HitCharacter,
@@ -308,7 +402,7 @@ void ULagCompensationComponent::ProjectileServerScoreRequest_Implementation(ASho
 }
 
 
-FShotgunServerSideRewindResult ULagCompensationComponent::ShotgunServerSideRewind(const TArray<AShooterCharacter*>& HitCharacters, const FVector_NetQuantize& TraceStart, const TArray<FVector_NetQuantize>& HitLocations, float HitTime)
+FShotgunServerSideRewindResult ULagCompensationComponent::ShotgunServerSideRewind(const TArray<AShooterCharacter*>& HitCharacters, const FVector_NetQuantize& TraceStart, const TArray<FVector_NetQuantize>& HitLocations, float HitTime, uint32 HeadPellets)
 {
 	TArray<FFramePackage> FramesToCheck;
 
@@ -317,7 +411,7 @@ FShotgunServerSideRewindResult ULagCompensationComponent::ShotgunServerSideRewin
 		FramesToCheck.Add(GetFrameToCheck(HitCharacter, HitTime));
 	}
 
-	return ShotgunConfirmHit(FramesToCheck, TraceStart, HitLocations);
+	return ShotgunConfirmHit(FramesToCheck, TraceStart, HitLocations, HeadPellets);
 }
 
 
@@ -381,13 +475,22 @@ FFramePackage ULagCompensationComponent::GetFrameToCheck(AShooterCharacter* HitC
 
 void ULagCompensationComponent::ServerScoreRequest_Implementation(AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize& HitLocation, float HitTime, bool bHeadShotClaim)
 {
-	if (!IsValidHitCharacter(HitCharacter) || !ValidateScoreRequest(TraceStart, HitTime, MaxTraceStartDistance, false, false)) return;
+	const bool bSameShot = IsSameShot(HitCharacter, TraceStart, HitLocation, HitTime);
+	if (!IsValidHitCharacter(HitCharacter) || (!bSameShot && !ValidateScoreRequest(TraceStart, HitTime, MaxTraceStartDistance, false, false)))
+	{
+		UE_LOG(LogTemp, Verbose, TEXT("[Claim] refused: checks, age %.3f"), GetWorld()->GetTimeSeconds() - HitTime);
+		return;
+	}
+	if (!bSameShot) LastThrough = { TraceStart, (HitLocation - TraceStart).GetSafeNormal(), HitTime, {} };
+	LastThrough.Hit.Add(HitCharacter);
 	FServerSideRewindResult Confirm = ServerSideRewind(HitCharacter, TraceStart, HitLocation, HitTime, bHeadShotClaim);
+	UE_LOG(LogTemp, Verbose, TEXT("[Claim] %s, age %.3f, at %.0f"), !Confirm.bHitConfirmed ? TEXT("refused: beside") : Confirm.bHeadShot ? TEXT("head") : TEXT("body"), GetWorld()->GetTimeSeconds() - HitTime, Confirm.HitDistance);
 
 	if (Character && HitCharacter && Character->GetEqiuppedWeapon() && Confirm.bHitConfirmed)
 	{
 		const float BaseDamage = Confirm.bHeadShot ? Character->GetEqiuppedWeapon()->GetHeadShotDamage() : Character->GetEqiuppedWeapon()->GetDamage();
 		const float DamageToApply = Character->GetEqiuppedWeapon()->CalculateDamageWithFalloff(Confirm.HitDistance, BaseDamage);
+		UE_LOG(LogTemp, Verbose, TEXT("[Claim] pays %.1f"), DamageToApply);
 
 		UGameplayStatics::ApplyDamage(
 			HitCharacter,
@@ -398,7 +501,7 @@ void ULagCompensationComponent::ServerScoreRequest_Implementation(AShooterCharac
 		);
 	}
 }
-void ULagCompensationComponent::ShotgunServerScoreRequest_Implementation(const TArray<AShooterCharacter*>& HitCharacters, const FVector_NetQuantize& TraceStart, const TArray<FVector_NetQuantize>& HitLocations, float HitTime)
+void ULagCompensationComponent::ShotgunServerScoreRequest_Implementation(const TArray<AShooterCharacter*>& HitCharacters, const FVector_NetQuantize& TraceStart, const TArray<FVector_NetQuantize>& HitLocations, float HitTime, uint32 HeadPellets)
 {
 	AWeapon* ShooterWeapon = Character ? Character->GetEqiuppedWeapon() : nullptr;
 	if (Character == nullptr || ShooterWeapon == nullptr) return;
@@ -411,7 +514,11 @@ void ULagCompensationComponent::ShotgunServerScoreRequest_Implementation(const T
 		if (IsValidHitCharacter(HitCharacter)) ValidHitCharacters.AddUnique(HitCharacter);
 	}
 	if (ValidHitCharacters.Num() == 0) return;
-	if (!ValidateScoreRequest(TraceStart, HitTime, MaxTraceStartDistance, false, true)) return;
+	if (!ValidateScoreRequest(TraceStart, HitTime, MaxTraceStartDistance, false, true))
+	{
+		UE_LOG(LogTemp, Verbose, TEXT("[Claim] refused: checks, age %.3f"), GetWorld()->GetTimeSeconds() - HitTime);
+		return;
+	}
 
 	// Never trace more pellets than the shooter's shotgun fires (NET-008)
 	TArray<FVector_NetQuantize> PelletLocations = HitLocations;
@@ -424,7 +531,7 @@ void ULagCompensationComponent::ShotgunServerScoreRequest_Implementation(const T
 		}
 	}
 
-	FShotgunServerSideRewindResult Confirm = ShotgunServerSideRewind(ValidHitCharacters, TraceStart, PelletLocations, HitTime);
+	FShotgunServerSideRewindResult Confirm = ShotgunServerSideRewind(ValidHitCharacters, TraceStart, PelletLocations, HitTime, HeadPellets);
 
 	for (auto& HitCharacter : ValidHitCharacters)
 	{
@@ -461,6 +568,7 @@ void ULagCompensationComponent::ShotgunServerScoreRequest_Implementation(const T
 			float DamagePerPellet = ShooterWeapon->CalculateDamageWithFalloff(AverageDistance, BaseDamagePerPellet);
 			TotalDamage += Confirm.BodyShots[HitCharacter] * DamagePerPellet;
 		}
+		UE_LOG(LogTemp, Verbose, TEXT("[Claim] %s, %d pellets, damage %.0f"), TotalDamage > 0.f ? TEXT("shell") : TEXT("refused: beside"), HitCount, TotalDamage);
 		if (TotalDamage <= 0.f) continue;
 		UGameplayStatics::ApplyDamage(
 			HitCharacter,
@@ -478,6 +586,9 @@ FFramePackage ULagCompensationComponent::InterpBetweenFrames(const FFramePackage
 
 	FFramePackage InterpFramePackage;
 	InterpFramePackage.Time = HitTime;
+	InterpFramePackage.Middle = FMath::Lerp(OlderFrame.Middle, YoungerFrame.Middle, (double)InterpFraction);
+	InterpFramePackage.Seen = FMath::Lerp(OlderFrame.Seen, YoungerFrame.Seen, (double)InterpFraction);
+	InterpFramePackage.Hull = YoungerFrame.Hull;
 
 	for (auto& YoungerPair : YoungerFrame.HitBoxInfo)
 	{
@@ -510,7 +621,7 @@ void ULagCompensationComponent::MoveBoxes(AShooterCharacter* HitCharacter, const
 			if (BoxInfo == nullptr) continue;
 			HitBoxPair.Value->SetWorldLocation(BoxInfo->Location);
 			HitBoxPair.Value->SetWorldRotation(BoxInfo->Rotation);
-			HitBoxPair.Value->SetBoxExtent(BoxInfo->BoxExtent);
+			// Never the size: the package holds it with the scale of the body in it, and setting that shrank every box a little more with each hit
 		}
 	}
 }
@@ -527,7 +638,6 @@ void ULagCompensationComponent::ResetHitBoxes(AShooterCharacter* HitCharacter, c
 			{
 				HitBoxPair.Value->SetWorldLocation(BoxInfo->Location);
 				HitBoxPair.Value->SetWorldRotation(BoxInfo->Rotation);
-				HitBoxPair.Value->SetBoxExtent(BoxInfo->BoxExtent);
 			}
 			HitBoxPair.Value->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		}
@@ -590,7 +700,8 @@ FServerSideRewindResult ULagCompensationComponent::ConfirmHit(const FFramePackag
 		);
 		UE_LOG(LogTemp, Verbose, TEXT("got in function"));
 
-		if (ConfirmHitResult.bBlockingHit && !IsOccludedByWorld(TraceStart, ConfirmHitResult.ImpactPoint, HitCharacter))//Head hit return early
+		// The box is a good deal wider than the head: what the shooter saw decides whether it was one
+		if (bHeadShotClaim && ConfirmHitResult.bBlockingHit && ConfirmHitResult.GetComponent() == HeadBox && !IsOccludedByWorld(TraceStart, ConfirmHitResult.ImpactPoint, HitCharacter))//Head hit return early
 		{
 			const float HitDistance = (ConfirmHitResult.ImpactPoint - TraceStart).Size();
 			/*if (ConfirmHitResult.Component.IsValid())
@@ -623,6 +734,8 @@ FServerSideRewindResult ULagCompensationComponent::ConfirmHit(const FFramePackag
 				TraceEnd,
 				ECC_HitBox
 			);
+			// A finger's width beside the boxes: the shooter hit the body itself, which is not made of boxes
+			if (!ConfirmHitResult.bBlockingHit) World->SweepSingleByChannel(ConfirmHitResult, TraceStart, TraceEnd, FQuat::Identity, ECC_HitBox, FCollisionShape::MakeSphere(NearHitSlack(HitCharacter, Package.Time)));
 			if (ConfirmHitResult.bBlockingHit && !IsOccludedByWorld(TraceStart, ConfirmHitResult.ImpactPoint, HitCharacter))
 			{
 				const float HitDistance = (ConfirmHitResult.ImpactPoint - TraceStart).Size();
@@ -653,7 +766,7 @@ FServerSideRewindResult ULagCompensationComponent::ConfirmHit(const FFramePackag
 	EnableCharacterMeshCollision(HitCharacter, ECollisionEnabled::QueryAndPhysics);
 	return FServerSideRewindResult{ false, false, 0.f };
 }
-FServerSideRewindResult ULagCompensationComponent::ProjectileConfirmHit(const FFramePackage& Package, AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize100& IntialVelocity, float HitTime)
+FServerSideRewindResult ULagCompensationComponent::ProjectileConfirmHit(const FFramePackage& Package, AShooterCharacter* HitCharacter, const FVector_NetQuantize& TraceStart, const FVector_NetQuantize100& IntialVelocity, float HitTime, bool bHeadShotClaim)
 {
 	// Empty / too-old frames (or a character without its hit boxes) are misses, never crashes
 	if (HitCharacter == nullptr || Package.Character == nullptr || Package.HitBoxInfo.Num() == 0) return FServerSideRewindResult{ false, false, 0.f };
@@ -672,7 +785,7 @@ FServerSideRewindResult ULagCompensationComponent::ProjectileConfirmHit(const FF
 	HeadBox->SetCollisionResponseToChannel(ECC_HitBox, ECollisionResponse::ECR_Block);
 	FPredictProjectilePathParams PathParams;
 	PathParams.bTraceWithCollision = true;
-	PathParams.MaxSimTime = MaxRecordTime;
+	PathParams.MaxSimTime = FMath::Min(MaxRecordTime, 100000.f / FMath::Max((float)FVector(IntialVelocity).Size(), 1.f));   // a kilometre is enough
 	PathParams.LaunchVelocity = IntialVelocity;
 	PathParams.StartLocation = TraceStart;
 	PathParams.SimFrequency = 15.f;
@@ -684,7 +797,7 @@ FServerSideRewindResult ULagCompensationComponent::ProjectileConfirmHit(const FF
 	FPredictProjectilePathResult PathResult;
 	UGameplayStatics::PredictProjectilePath(this, PathParams, PathResult);
 
-	if (PathResult.HitResult.bBlockingHit && !IsOccludedByWorld(TraceStart, PathResult.HitResult.ImpactPoint, HitCharacter)) // we hit head return early
+	if (bHeadShotClaim && PathResult.HitResult.bBlockingHit && PathResult.HitResult.GetComponent() == HeadBox && !IsOccludedByWorld(TraceStart, PathResult.HitResult.ImpactPoint, HitCharacter)) // we hit head return early
 	{
 		const float HitDistance = (PathResult.HitResult.ImpactPoint - TraceStart).Size();
 		/*if (PathResult.HitResult.Component.IsValid())
@@ -709,6 +822,7 @@ FServerSideRewindResult ULagCompensationComponent::ProjectileConfirmHit(const FF
 				HitBoxPair.Value->SetCollisionResponseToChannel(ECC_HitBox, ECollisionResponse::ECR_Block);
 			}
 		}
+		PathParams.ProjectileRadius = NearHitSlack(HitCharacter, Package.Time);   // an elbow is never quite where the shooter saw it
 		UGameplayStatics::PredictProjectilePath(this, PathParams, PathResult);
 			if (PathResult.HitResult.bBlockingHit && !IsOccludedByWorld(TraceStart, PathResult.HitResult.ImpactPoint, HitCharacter))
 			{
@@ -726,12 +840,21 @@ FServerSideRewindResult ULagCompensationComponent::ProjectileConfirmHit(const FF
 				EnableCharacterMeshCollision(HitCharacter, ECollisionEnabled::QueryAndPhysics);
 				return FServerSideRewindResult{ true, false, HitDistance };
 			}
+			// A bullet stops at the round hull of a soldier, on the shooter's screen and for the host's own shots alike. Hits between
+			// that and the boxes were shown to the shooter and then refused here
+			FVector At;
+			if (PassesThroughHull(Package, HitCharacter, TraceStart, IntialVelocity, At) && !IsOccludedByWorld(TraceStart, At, HitCharacter))
+			{
+				ResetHitBoxes(HitCharacter, CurrentFrame);
+				EnableCharacterMeshCollision(HitCharacter, ECollisionEnabled::QueryAndPhysics);
+				return FServerSideRewindResult{ true, false, (float)(At - TraceStart).Size() };
+			}
 	}
 	ResetHitBoxes(HitCharacter, CurrentFrame);
 	EnableCharacterMeshCollision(HitCharacter, ECollisionEnabled::QueryAndPhysics);
 	return FServerSideRewindResult{ false, false, 0.f };
 }
-FShotgunServerSideRewindResult ULagCompensationComponent::ShotgunConfirmHit(const TArray<FFramePackage>& FramePackages, const FVector_NetQuantize& TraceStart, const TArray<FVector_NetQuantize>& HitLocations)
+FShotgunServerSideRewindResult ULagCompensationComponent::ShotgunConfirmHit(const TArray<FFramePackage>& FramePackages, const FVector_NetQuantize& TraceStart, const TArray<FVector_NetQuantize>& HitLocations, uint32 HeadPellets)
 {
 	for (auto& Frame : FramePackages)
 	{
@@ -767,6 +890,7 @@ FShotgunServerSideRewindResult ULagCompensationComponent::ShotgunConfirmHit(cons
 	//check for head shots
 	for (int32 PelletIndex = 0; PelletIndex < HitLocations.Num(); ++PelletIndex)
 	{
+		if (PelletIndex >= 32 || (HeadPellets & (1u << PelletIndex)) == 0) continue;   // not a head on the shooter's screen
 		const FVector_NetQuantize& HitLocation = HitLocations[PelletIndex];
 		FHitResult ConfirmHitResult;
 		const FVector TraceEnd = TraceStart + (HitLocation - TraceStart) * 1.25f;
@@ -806,7 +930,7 @@ FShotgunServerSideRewindResult ULagCompensationComponent::ShotgunConfirmHit(cons
 
 		}
 	}
-	//enabling Collision for all boxies but the head
+	//enabling Collision for all boxies, the head's as well: a pellet beside the head hit the body
 	for (auto& Frame : FramePackages)
 	{
 		for (auto& HitBoxPair : Frame.Character->HitCollisionBoxies)
@@ -817,8 +941,6 @@ FShotgunServerSideRewindResult ULagCompensationComponent::ShotgunConfirmHit(cons
 				HitBoxPair.Value->SetCollisionResponseToChannel(ECC_HitBox, ECollisionResponse::ECR_Block);
 			}
 		}
-		UBoxComponent* HeadBox = Frame.Character->HitCollisionBoxies.FindRef(FName("head"));
-		if (HeadBox) HeadBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 	// checking for body shots
 	for (int32 PelletIndex = 0; PelletIndex < HitLocations.Num(); ++PelletIndex)

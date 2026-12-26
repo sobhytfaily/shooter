@@ -15,11 +15,19 @@ public:
 	AShotMarks();
 	virtual void Tick(float DeltaTime) override;
 	/** Size 1 is a rifle's hole. bFull false: one of many, like the pellets of a shotgun; less dust for each */
-	static void Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull = true);
+	static void Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull = true, bool bSound = true);
 	/** A bullet in a soldier: a faint red mist and a few drops, gone in a moment. Way is where the bullet was going */
-	static void Blood(const UObject* Context, const FHitResult& Hit, const FVector& Way, float Size = 1.f, bool bFull = true);
+	static void Blood(const UObject* Context, const FHitResult& Hit, const FVector& Way, float Size = 1.f, bool bFull = true, bool bSound = true);
 	/** The killing hit: a bigger splash, where the last bullet went in (the chest if none just did) */
 	static void DeathBlood(const class AShooterCharacter* Victim);
+	/** What a thing is made of, as the sound sets are called: Stone, Rock, Metal, Steel, Wood, Glass, Dirt, Grass or Cloth */
+	static const TCHAR* SoundOf(const class UPrimitiveComponent* Part);
+	/** The light behind a rifle bullet, from the barrel to where it lands. The bullet itself is there before anybody could see it. Dark: how far out it starts */
+	static void Streak(const UObject* Context, const FVector& From, const FVector& To, float Dark);
+	UPROPERTY(EditAnywhere) float StreakSpeed = 60000.f;     // cm/s
+	UPROPERTY(EditAnywhere) float StreakLength = 900.f;
+	UPROPERTY(EditAnywhere) float StreakWidth = 3.f;
+	UPROPERTY(EditAnywhere) float StreakStrength = 0.85f;
 	/** How much bigger the death splash is than a hit */
 	UPROPERTY(EditAnywhere) float DeathBloodScale = 1.8f;
 
@@ -55,6 +63,11 @@ private:
 	enum { NumBits = 120 };
 	UPROPERTY() TObjectPtr<class UInstancedStaticMeshComponent> Dust;
 	UPROPERTY() TObjectPtr<class UInstancedStaticMeshComponent> Chips;
+	UPROPERTY() TObjectPtr<class UInstancedStaticMeshComponent> Lines;
+	struct FStreak { FVector From = FVector::ZeroVector, Way = FVector::ForwardVector; float Length = 0.f, Dark = 0.f, Flown = 0.f; };
+	TArray<FStreak> Streaks;
+	void DrawStreaks(const FVector& Eye, float Pixel, float DeltaTime, bool& bAny);
+	void Show(class UInstancedStaticMeshComponent* Mesh, const TArray<FTransform>& Shown, const TArray<float>& Data);
 	TArray<FBit> DustBits, ChipBits;
 	int32 NextDust = 0, NextChip = 0;
 	void Burst(const FVector& At, const FVector& Out, ESurface Surface, float Scale, bool bFull);

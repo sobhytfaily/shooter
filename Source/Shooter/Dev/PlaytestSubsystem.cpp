@@ -1,4 +1,7 @@
 #include "PlaytestSubsystem.h"
+#include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "TextureResource.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -7,13 +10,29 @@
 #include "Engine/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "Shooter/Loadout/PlayerGuns.h"
+#include "Shooter/Levels/LevelSubsystem.h"
 #include "Shooter/Weapon/SmokeCloud.h"
+#include "Shooter/HUD/MatchHudWidget.h"
+#include "Shooter/HUD/MatchIntro.h"
+#include "Shooter/Weapon/HeadshotDamage.h"
 #include "Shooter/GameState/ShooterGameState.h"
+#include "Shooter/Flag.h"
+#include "Shooter/Spawn/FallenBody.h"
 #include "Shooter/Spawn/SpawnDrone.h"
 #include "Kismet/GameplayStatics.h"
+#include "AudioMixerBlueprintLibrary.h"
+#include "AudioMixerDevice.h"
+#include "AudioDevice.h"
+#include "ActiveSound.h"
+#include "AudioThread.h"
 #include "GameFramework/GameStateBase.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/PickUps/AmmoPickUp.h"
+#include "Shooter/Loadout/WeaponsPage.h"
+#include "Menu.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
+#include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/Weapon.h"
 #include "Shooter/AI/ShooterAIController.h"
 #include "Shooter/AI/BotBrainComponent.h"
@@ -21,6 +40,7 @@
 #include "NavigationSystem.h"
 #include "Shooter/Search/Bomb.h"
 #include "EngineUtils.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "NavigationPath.h"
 #include "Engine/PointLight.h"
 #include "Components/PointLightComponent.h"
@@ -55,11 +75,42 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
+#include "Async/Async.h"
+#include "Engine/GameViewportClient.h"
+#include "HAL/FileManager.h"
+#include "ImageUtils.h"
+#include "Modules/ModuleManager.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWindow.h"
+#include "Shooter/Loadout/GunStage.h"
+#include "Shooter/Loadout/GunPaint.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPlaytest, Log, All);
+
+/** Pictures of a film written by other threads, so the game does not wait for each of them */
+namespace FastFrames
+{
+	static std::atomic<int32> Open{ 0 };
+	static void Take(int32 W, int32 H, const TArray<FColor>& Pixels)
+	{
+		const FString To = FPaths::ChangeExtension(FScreenshotRequest::GetFilename(), TEXT("jpg"));
+		while (Open > 40) FPlatformProcess::Sleep(0.002f);   // no more of them than fit into memory
+		++Open;
+		Async(EAsyncExecution::ThreadPool, [To, W, H, Copy = TArray<FColor>(Pixels)]()
+		{
+			IFileManager::Get().MakeDirectory(*FPaths::GetPath(To), true);
+			if (!FImageUtils::SaveImageByExtension(*To, FImageView(Copy.GetData(), W, H), 98)) UE_LOG(LogPlaytest, Warning, TEXT("[PT] picture not written: %s"), *To);
+			--Open;
+		});
+	}
+	static void Begin()
+	{
+		FModuleManager::Get().LoadModuleChecked(TEXT("ImageWrapper"));
+		if (!UGameViewportClient::OnScreenshotCaptured().IsBound()) UGameViewportClient::OnScreenshotCaptured().AddStatic(&Take);
+	}
+	static void Finish() { while (Open > 0) FPlatformProcess::Sleep(0.01f); }
+}
 
 static const UStaticMesh* H_Mesh(const FHitResult& H) { const UStaticMeshComponent* C = Cast<UStaticMeshComponent>(H.GetComponent()); return C ? C->GetStaticMesh() : nullptr; }
 
@@ -77,6 +128,38 @@ bool UPlaytestSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 TStatId UPlaytestSubsystem::GetStatId() const
 {
 	RETURN_QUICK_DECLARE_CYCLE_STAT(UPlaytestSubsystem, STATGROUP_Tickables);
+}
+
+#if !UE_BUILD_SHIPPING
+// -DeterministicAudio renders one step of sound a frame and asks only once, before the first frame, how long a step is
+static struct FSilentRecorder
+{
+	FSilentRecorder()
+	{
+		if (!FCommandLine::IsInitialized()) return;   // a packaged test build runs this before main
+		float Fps = 0.f;
+		if (FParse::Param(FCommandLine::Get(), TEXT("DeterministicAudio")) && FParse::Value(FCommandLine::Get(), TEXT("fps="), Fps) && Fps > 1.f) FApp::SetDeltaTime(1.0 / Fps);
+	}
+} SilentRecorder;
+#endif
+
+// It also tells the mixer it has eight speakers but writes only two: every sound with a place in the world went to the missing six.
+// An explicit template instantiation may name private members, which is the only way to them without a changed engine
+template <typename Tag, typename Tag::Type Member> struct TReach { friend typename Tag::Type Reach(Tag) { return Member; } };
+struct FSpeakers { using Type = Audio::FAudioPlatformDeviceInfo Audio::FMixerDevice::*; friend Type Reach(FSpeakers); };
+struct FAngles { using Type = TArray<Audio::FChannelPositionInfo> Audio::FMixerDevice::*; friend Type Reach(FAngles); };
+template struct TReach<FSpeakers, &Audio::FMixerDevice::PlatformInfo>;
+template struct TReach<FAngles, &Audio::FMixerDevice::DeviceChannelAzimuthPositions>;
+
+static void TwoSpeakers(UWorld* World)
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("DeterministicAudio"))) return;
+	FAudioThreadSuspendContext Hold;
+	Audio::FMixerDevice* Mixer = static_cast<Audio::FMixerDevice*>(World->GetAudioDeviceRaw());
+	if (Mixer == nullptr) return;
+	const auto IsMissing = [](EAudioMixerChannel::Type Channel) { return Channel != EAudioMixerChannel::FrontLeft && Channel != EAudioMixerChannel::FrontRight; };
+	(Mixer->*Reach(FSpeakers())).OutputChannelArray.RemoveAll(IsMissing);
+	(Mixer->*Reach(FAngles())).RemoveAll([&IsMissing](const Audio::FChannelPositionInfo& Speaker) { return IsMissing(Speaker.Channel); });
 }
 
 void UPlaytestSubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -113,6 +196,66 @@ void UPlaytestSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	UE_LOG(LogPlaytest, Display, TEXT("[PT] %s: %d steps in %s"), *Tag, Steps.Num(), *InWorld.GetMapName());
 }
 
+void UPlaytestSubsystem::SetSquad(const TArray<FString>& A)
+{
+	if (A.Num() > 0 && A[0] == TEXT("run"))
+	{
+		SquadFrom = Clock;
+		for (const FSquadMan& Man : Squad) if (Man.Who.IsValid()) Man.Who->SprintButtonPressed();
+		return;
+	}
+	if (A.Num() < 7) return;
+	auto Num = [&A](int32 i) { return A.IsValidIndex(i) ? FCString::Atof(*A[i]) : 0.f; };
+	// squad 0|1 x y yaw gap depth perrow [gun gun ...]: the bots of a team stand in rows, the first row at x y, and have no mind of their own
+	const FRotator Yaw(0.f, Num(3), 0.f);
+	SquadWay = Yaw.Vector(); SquadFrom = -1.f; Squad.Reset();
+	const FVector Side = FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y);
+	const int32 PerRow = FMath::Max(1, (int32)Num(6));
+	TArray<AShooterCharacter*> Men;
+	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (!It->IsPlayerControlled() && !It->IsElimed() && (int32)It->GetTeam() == (int32)Num(0)) Men.Add(*It);
+	Men.Sort([](const AShooterCharacter& X, const AShooterCharacter& Y) { return X.GetUniqueID() < Y.GetUniqueID(); });
+	for (int32 k = 0; k < Men.Num(); ++k)
+	{
+		AShooterCharacter* Man = Men[k];
+		const int32 Row = k / PerRow, InRow = FMath::Min(PerRow, Men.Num() - Row * PerRow);
+		const FVector Slot = FVector(Num(1), Num(2), Man->GetActorLocation().Z + 5.f) - SquadWay * Row * Num(5) + Side * ((k % PerRow) - (InRow - 1) * 0.5f + (Row % 2 ? 0.12f : -0.12f)) * Num(4);
+		if (AShooterAIController* Mind = Cast<AShooterAIController>(Man->GetController()))
+		{
+			Mind->StopMovement();
+			Mind->SetActorTickEnabled(false);
+			for (UActorComponent* Part : Mind->GetComponents()) if (Part) Part->SetComponentTickEnabled(false);
+			Mind->SetControlRotation(Yaw);
+		}
+		Man->TeleportTo(Slot, Yaw, false, true);
+		Squad.Add({ Man, Slot, 0.05f * Row + 0.035f * ((k * 3) % 4) });
+		if (A.Num() > 7)
+		{
+			const FString& Name = A[7 + k % (A.Num() - 7)];
+			UClass* Class = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), *Name, *Name));
+			AWeapon* Gun = Class ? GetWorld()->SpawnActor<AWeapon>(Class, Man->GetActorTransform()) : nullptr;
+			if (Man->GetCombat() && Gun) Man->GetCombat()->EquipWeapon(Gun);
+		}
+	}
+}
+
+void UPlaytestSubsystem::RunSquad()
+{
+	// Everybody keeps the own lane and the own place in the row: whoever is ahead of the others takes it a little slower
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, SquadWay);
+	float Mean = 0.f; int32 Num = 0;
+	for (const FSquadMan& Man : Squad) if (Man.Who.IsValid()) { Mean += (Man.Who->GetActorLocation() - Man.Slot) | SquadWay; ++Num; }
+	Mean /= FMath::Max(1, Num);
+	for (const FSquadMan& Man : Squad)
+	{
+		AShooterCharacter* Who = Man.Who.Get();
+		if (Who == nullptr || Clock < SquadFrom + Man.Wait) continue;
+		const FVector Way = Who->GetActorLocation() - Man.Slot;
+		const float Aside = Way | Side, Ahead = (Way | SquadWay) - Mean;
+		Who->AddMovementInput((SquadWay - Side * FMath::Clamp(Aside * 0.01f, -0.3f, 0.3f)).GetSafeNormal(), FMath::Clamp(1.f - Ahead / 400.f, 0.85f, 1.f));
+		if (Who->GetController()) Who->GetController()->SetControlRotation(SquadWay.Rotation());
+	}
+}
+
 void UPlaytestSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -128,7 +271,18 @@ void UPlaytestSubsystem::Tick(float DeltaTime)
 		Clock = 0.f;
 		if (Me) LogState(TEXT("first pawn"), PC, Me);
 	}
-	Clock += DeltaTime;
+	if (bWaitOther)
+	{
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (*It != Me && It->IsPlayerControlled() && It->GetEqiuppedWeapon()) bWaitOther = false;
+		if (bWaitOther) return;
+	}
+	if (bSync)
+	{
+		const FVector Here = Me ? Me->GetActorLocation() : SyncFrom;
+		bSync = FVector::Dist(Here, SyncFrom) < 300.f;
+		SyncFrom = Here;
+	}
+	if (!bSync) Clock += DeltaTime;
 	if (Me && Cam.IsValid())
 	{
 		// From outside, always looking at the chest
@@ -137,7 +291,7 @@ void UPlaytestSubsystem::Tick(float DeltaTime)
 		const FVector At = Target + Yaw.RotateVector(CamOffset);
 		Cam->SetActorLocationAndRotation(At, (Target + Yaw.RotateVector(CamLook) - At).Rotation());
 	}
-	while (Next < Steps.Num() && Steps[Next].Time <= Clock) Run(Steps[Next++], PC, Me);
+	while (!bSync && Next < Steps.Num() && Steps[Next].Time <= Clock) Run(Steps[Next++], PC, Me);
 	for (const TPair<FKey, float>& Stick : Sticks) PC->InputKey(FInputKeyEventArgs::CreateSimulated(Stick.Key, IE_Axis, Stick.Value, 1));
 	if (Dummy.IsValid() && Clock < LockUntil) PC->SetControlRotation((Dummy->GetMesh()->GetBoneLocation(LockBone) - PC->PlayerCameraManager->GetCameraLocation()).Rotation());
 	if (Me && Dummy.IsValid() && Thumb > 0.f)
@@ -153,7 +307,57 @@ void UPlaytestSubsystem::Tick(float DeltaTime)
 		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Gamepad_RightX, IE_Axis, Real(Push.X), 1));
 		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Gamepad_RightY, IE_Axis, Real(Push.Y), 1));
 	}
+	if (bWatchBodies)
+	{
+		int32 Dead = 0, Lying = 0;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) Dead += It->IsElimed();
+		for (TActorIterator<AFallenBody> It(GetWorld()); It; ++It) ++Lying;
+		if (Dead != BodiesDead || Lying != BodiesLying) UE_LOG(LogPlaytest, Display, TEXT("[LIE] at %.1f: %d just died, %d lying"), Clock, Dead, Lying);
+		BodiesDead = Dead; BodiesLying = Lying;
+		// Every fallen body, 1.4 s after its death: where it went, whether it lies still, on the ground and in one piece
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			USkeletalMeshComponent* Body = It->GetMesh();
+			if (!It->IsElimed() || !Body) continue;
+			FBodyWatch& W = Watched.FindOrAdd(*It);
+			const FVector Hips = Body->GetBoneLocation(TEXT("pelvis"));
+			if (W.Since < 0.f) { W.Since = Clock; W.From = Hips; }
+			const float Speed = Body->GetPhysicsLinearVelocity(TEXT("pelvis")).Size();
+			W.Fastest = FMath::Max(W.Fastest, Speed);
+			for (const TCHAR* Part : { TEXT("hand_l"), TEXT("hand_r"), TEXT("foot_l"), TEXT("foot_r"), TEXT("head") }) W.Longest = FMath::Max(W.Longest, (float)FVector::Dist(Hips, Body->GetBoneLocation(Part)));
+			if (W.bTold || Clock - W.Since < 1.4f) continue;
+			W.bTold = true;
+			FHitResult Ground;
+			const FCollisionQueryParams Params(NAME_None, true, *It);
+			const bool bGround = GetWorld()->LineTraceSingleByChannel(Ground, Hips + FVector(0.f, 0.f, 15.f), Hips - FVector(0.f, 0.f, 3000.f), ECC_Visibility, Params);
+			UE_LOG(LogPlaytest, Display, TEXT("[BODY] %s sim=%d moved %.0f down %.0f over ground %.0f fastest %.0f now %.0f reach %.0f turn %.0f"), *It->GetName(), Body->IsSimulatingPhysics(), FVector::Dist2D(W.From, Hips), W.From.Z - Hips.Z,
+				bGround ? Hips.Z - Ground.ImpactPoint.Z : -1.f, W.Fastest, Speed, W.Longest, Body->GetPhysicsAngularVelocityInDegrees(TEXT("pelvis")).Size());
+		}
+	}
+	if (bWatchGuns)
+	{
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			AWeapon* Gun = It->GetEqiuppedWeapon();
+			if (It->IsElimed() || !Gun || !Gun->GetWeaponMesh() || !It->GetMesh()) continue;
+			// Which way the chest points and which way the barrel does (gun meshes: +Y)
+			const FVector Across = It->GetMesh()->GetBoneLocation(TEXT("upperarm_r")) - It->GetMesh()->GetBoneLocation(TEXT("upperarm_l"));
+			const float Off = FMath::FindDeltaAngleDegrees(Across.Rotation().Yaw - 90.f, Gun->GetWeaponMesh()->GetRightVector().Rotation().Yaw);
+			FGunWatch& W = GunsWatched.FindOrAdd(*It);
+			++W.Frames;
+			if (FMath::Abs(Off) > FMath::Abs(W.Worst)) W.Worst = Off;
+			if (FMath::Abs(Off) > 100.f)
+			{
+				++W.Through;
+				if (W.Since < 0.f) UE_LOG(LogPlaytest, Display, TEXT("[GUN] at %.2f %s off %.0f ao %.0f speed %.0f mode %d gun %s"), Clock, *It->GetName(), Off, It->GetAO_Yaw(), It->GetVelocity().Size(), (int32)It->GetCharacterMovement()->MovementMode, *Gun->GetName());
+				if (W.Since < 0.f) W.Since = Clock;
+				W.Longest = FMath::Max(W.Longest, Clock - W.Since);
+			}
+			else W.Since = -1.f;
+		}
+	}
 	if (Dummy.IsValid() && DummyWalk != 0.f) Dummy->AddMovementInput(FVector(0.f, FMath::Sin(Clock * 2.4f) > 0.f ? 1.f : -1.f, 0.f), DummyWalk);
+	if (SquadFrom >= 0.f) RunSquad();
 	if (Me && Clock < FaceUntil)
 	{
 		// Which way the picture, the controls and the hips point
@@ -171,6 +375,39 @@ void UPlaytestSubsystem::Tick(float DeltaTime)
 			Me->GetAimAssist().GetWeight(), Me->GetAimAssist().GetSlowdown(), Me->IsAiming(), Me->GetDistanceTo(Dummy.Get()));
 	}
 	if (Me && Clock < TrackUntil) LogState(TEXT("track"), PC, Me);
+	if (Clock < StepsUntil) for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)   // how the bodies go over stairs: where they are, where they are seen
+	{
+		const UCharacterMovementComponent* Legs = It->GetCharacterMovement();
+		if (*It == Me || It->GetVelocity().SizeSquared2D() > 100.) UE_LOG(LogPlaytest, Display, TEXT("[STEP] %.4f %s mode %d feet %.2f mesh %.2f pelvis %.2f cam %.2f speed %.0f"), GetWorld()->GetTimeSeconds(), *It->GetName(), (int32)Legs->MovementMode,
+			It->GetActorLocation().Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(), It->GetMesh()->GetComponentLocation().Z, It->GetMesh()->GetBoneLocation(TEXT("pelvis")).Z, *It == Me ? PC->PlayerCameraManager->GetCameraLocation().Z : 0., It->GetVelocity().Size2D());
+	}
+	if (Me && Clock < WallUntil && !WallOut.IsZero())
+	{
+		float Deepest = 1000.f;
+		FName Which;
+		for (int32 i = 1; i < Me->GetMesh()->GetNumBones(); ++i)
+		{
+			const FName Bone = Me->GetMesh()->GetBoneName(i);
+			const FString Name = Bone.ToString();
+			if (Name.StartsWith(TEXT("ik_")) || Name.Contains(TEXT("weapon")) || Name.Contains(TEXT("interaction")) || Name.Contains(TEXT("center_of_mass"))) continue;
+			const float Off = FVector::DotProduct(Me->GetMesh()->GetBoneLocation(Bone) - LastSmash, WallOut);
+			if (Off < Deepest) { Deepest = Off; Which = Bone; }
+		}
+		auto Off = [&](const TCHAR* Bone) { return FVector::DotProduct(Me->GetMesh()->GetBoneLocation(Bone) - LastSmash, WallOut); };
+		UE_LOG(LogPlaytest, Display, TEXT("[WALL] %.3f middle %.1f eye %.1f boom %.1f deepest %.1f %s | head %.1f chest %.1f pelvis %.1f feet %.1f %.1f | view %.0f body %.0f speed %.0f first %d crouch %d"), Clock,
+			FVector::DotProduct(Me->GetActorLocation() - LastSmash, WallOut), FVector::DotProduct(PC->PlayerCameraManager->GetCameraLocation() - LastSmash, WallOut), FVector::DotProduct(Me->FindComponentByClass<USpringArmComponent>()->GetComponentLocation() - LastSmash, WallOut),
+			Deepest, *Which.ToString(), Off(TEXT("head")), Off(TEXT("spine_03")), Off(TEXT("pelvis")), Off(TEXT("foot_l")), Off(TEXT("foot_r")),
+			PC->GetControlRotation().Yaw, Me->GetActorRotation().Yaw, Me->GetVelocity().Size2D(), Me->IsInFirstPersonView(), Me->bIsCrouched);
+	}
+	if (Clock < LegsUntil) for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+	{
+		const UCharacterMovementComponent* Move = It->GetCharacterMovement();
+		if (!It->IsPlayerControlled() || Move == nullptr) continue;
+		const FVector L = It->GetActorLocation();
+		UE_LOG(LogPlaytest, Display, TEXT("[LEGS] %.3f %s %.0f %.0f feet %.1f v %.0f %.0f mode %d.%d crouch %d ladder %d climbs %d over %d first %d aim %d shield %.2f hp %.0f out %d shift %.1f"), Clock, *It == Me ? TEXT("me") : TEXT("other"), L.X, L.Y,
+			L.Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(), It->GetVelocity().Size2D(), It->GetVelocity().Z, (int32)Move->MovementMode.GetValue(), (int32)Move->CustomMovementMode, It->bIsCrouched, It->IsOnLadderState(), It->IsClimbing(),
+			It->IsClimbingOver(), It->IsInFirstPersonView(), It->IsAimingConst(), It->GetSpawnProtectionLeft(), It->getHealth(), It->IsElimed(), It->GetWallShift());
+	}
 	Film(PC, Me);
 }
 
@@ -491,6 +728,51 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	};
 	UE_LOG(LogPlaytest, Display, TEXT("[PT] %s %.2f %s %s"), *Tag, Clock, *Cmd, *Step.Args);
 
+	// hostleft : the main menu as after the host went away. menustate : what is open there
+	if (Cmd == TEXT("hostleft") || Cmd == TEXT("menustate"))
+	{
+		for (TObjectIterator<UMenu> It; It; ++It)
+		{
+			if (It->GetWorld() != GetWorld() || !It->IsInViewport()) continue;
+#if !UE_BUILD_SHIPPING
+			if (Cmd == TEXT("hostleft")) It->TestHostLeft();
+#endif
+			bool bWeapons = false;
+			for (TObjectIterator<UWeaponsPage> Page; Page; ++Page) bWeapons |= Page->GetWorld() == GetWorld() && Page->IsInViewport();
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] list open %d, weapons open %d"), It->IsListOpen(), bWeapons);
+		}
+		return;
+	}
+	// hitwith <damage> : the dummy takes that much from the gun in the own hands
+	if (Cmd == TEXT("hitwith") && Dummy.IsValid() && Me && Me->GetCombat()) UGameplayStatics::ApplyDamage(Dummy.Get(), Num(0), Me->GetController(), Me->GetCombat()->GetHudEquippedWeapon(), UDamageType::StaticClass());
+	// hostammo : the host puts every other player in the open and a box for the gun in hand four metres away. faceammo : looks at the nearest box. ammo : what is carried
+	if (Cmd == TEXT("hostammo") || Cmd == TEXT("faceammo") || Cmd == TEXT("ammo"))
+	{
+		auto Nearest = [&](const AShooterCharacter& Of)
+		{
+			AAmmoPickUp* Best = nullptr;
+			const UCombatComponent* Combat = Of.GetCombat();
+			const AWeapon* Gun = Combat ? Combat->GetHudEquippedWeapon() : nullptr;
+			for (TActorIterator<AAmmoPickUp> It(GetWorld()); It; ++It) if (!It->IsHidden() && Gun && It->GetAmmoWeaponType() == Gun->GetWeaponTypeConst() && (Best == nullptr || It->GetDistanceTo(&Of) < Best->GetDistanceTo(&Of))) Best = *It;
+			return Best;
+		};
+		if (Cmd == TEXT("hostammo")) for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			AAmmoPickUp* Box = *It == Me ? nullptr : Nearest(**It);
+			if (Box == nullptr) continue;
+			It->TeleportTo(FVector(-9000., 7900., 100.), It->GetActorRotation());
+			AAmmoPickUp* New = GetWorld()->SpawnActor<AAmmoPickUp>(Box->GetClass(), It->GetActorLocation() + FVector(400., 0., -80.), FRotator::ZeroRotator);
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] %s for %s"), *GetNameSafe(New), *It->GetName());
+		}
+		else if (Me && Cmd == TEXT("faceammo"))
+		{
+			AAmmoPickUp* Box = Nearest(*Me);
+			if (Box && Me->GetController()) Me->GetController()->SetControlRotation(FRotator(0., (Box->GetActorLocation() - Me->GetActorLocation()).Rotation().Yaw, 0.));
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] faceammo %s %.0f away"), *GetNameSafe(Box), Box ? Box->GetDistanceTo(Me) : 0.f);
+		}
+		else if (Me && Me->GetCombat()) UE_LOG(LogPlaytest, Display, TEXT("[PT] carried %d"), Me->GetCombat()->GetHudCarriedAmmo());
+		return;
+	}
 	if (Cmd == TEXT("press")) Key(IE_Pressed);
 	else if (Cmd == TEXT("release")) Key(IE_Released);
 	else if (Cmd == TEXT("tap"))
@@ -502,7 +784,15 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		Steps.Insert(Up, At);
 	}
 	else if (Cmd == TEXT("look")) PC->SetControlRotation(FRotator(Num(0), Num(1), 0.f));
-	else if (Cmd == TEXT("turn")) PC->SetControlRotation(PC->GetControlRotation() + FRotator(0.f, Num(0), 0.f));
+	else if (Cmd == TEXT("turn")) PC->SetControlRotation(PC->GetControlRotation() + FRotator(Num(1), Num(0), 0.f));   // turn yaw [pitch]
+	else if (Cmd == TEXT("wear") && Me && Me->HasAuthority() && Me->GetPlayerState<AShooterPlayerState>())
+	{
+		// wear side look: a new life on that side (0 = none) with its nth look
+		AShooterPlayerState* Mine = Me->GetPlayerState<AShooterPlayerState>();
+		Mine->SetPlayerId(256 + (int32)Num(1));
+		if (Num(0) > 0.f) Mine->SetTeam(Num(0) > 1.f ? ETeam::ET_GreyTeam : ETeam::ET_GreenTeam);
+		Me->ServerSelfRespawn();
+	}
 	else if (Cmd == TEXT("tp") && Me) Me->TeleportTo(FVector(Num(0), Num(1), Num(2)), Me->GetActorRotation());
 	else if (Cmd == TEXT("smashcount"))   // what fell or broke, as this machine sees it
 	{
@@ -557,6 +847,7 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 				if (!GetWorld()->LineTraceSingleByChannel(Floor, Spot + FVector(0.f, 0.f, 40.f), Spot - FVector(0.f, 0.f, 320.f), ECC_Visibility, Params) || Floor.bStartPenetrating) continue;
 				if (!Me->TeleportTo(Floor.ImpactPoint + FVector(0.f, 0.f, 92.f), Me->GetActorRotation())) continue;
 				LastSmash = Wall.ImpactPoint;
+				WallOut = Flat;
 				bDone = true;
 			}
 		}
@@ -579,10 +870,11 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	}
 	else if (Cmd == TEXT("top"))
 	{
-		// top x y z width: straight down without perspective, north (+X) up
+		// top x y z width [part of a mesh name ...]: straight down without perspective, north (+X) up; meshes with such names are left out, to look into rooms
 		ACameraActor* New = GetWorld()->SpawnActor<ACameraActor>(FVector(Num(0), Num(1), Num(2)), FRotator(-90.f, 0.f, 0.f));
 		New->GetCameraComponent()->SetProjectionMode(ECameraProjectionMode::Orthographic);
 		New->GetCameraComponent()->SetOrthoWidth(Num(3));
+		for (int32 i = 4; i < A.Num(); ++i) for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It) if (GetNameSafe(It->GetStaticMeshComponent()->GetStaticMesh()).Contains(A[i])) It->SetActorHiddenInGame(true);
 		New->GetCameraComponent()->SetAspectRatio(1.f);
 		New->GetCameraComponent()->bConstrainAspectRatio = false;
 		PC->SetViewTarget(New);
@@ -619,6 +911,55 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		AWeapon* Gun = Class ? GetWorld()->SpawnActor<AWeapon>(Class, Me->GetActorTransform()) : nullptr;
 		if (Me->GetCombat() && Gun) Me->GetCombat()->EquipWeapon(Gun);
 	}
+	// camo <name|none>: on the gun in hand, or on the one the weapons page shows. dummycamo: of everybody else
+	else if (Cmd == TEXT("camo") || Cmd == TEXT("dummycamo"))
+	{
+		const FName Camo = A.Num() == 0 || A[0] == TEXT("none") ? NAME_None : FName(*A[0]);   // hot: in the middle of a fight
+		if (Cmd == TEXT("camo")) for (TActorIterator<AGunStage> It(GetWorld()); It; ++It) { It->Paint(Camo); It->Reset(); if (A.Contains(TEXT("hot"))) for (TActorIterator<AWeapon> Gun(GetWorld()); Gun; ++Gun) if (Gun->Paint && Gun->Paint->bShowOff) Gun->Paint->Restart(true); }
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+			if ((*It == Me) == (Cmd == TEXT("camo")) && It->HasAuthority() && It->GetCombat() && It->GetCombat()->GetHudEquippedWeapon()) It->GetCombat()->GetHudEquippedWeapon()->SetCamo(Camo);
+	}
+	// attach <name> / dummyattach / otherattach (every other player's gun): puts it on the gun in hand. detach <slot number>, attachlist
+	else if ((Cmd == TEXT("attach") || Cmd == TEXT("dummyattach") || Cmd == TEXT("otherattach")) && Me && Me->HasAuthority())
+	{
+		UWeaponAttachment* What = LoadObject<UWeaponAttachment>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/Attachments/%s.%s"), *Step.Args, *Step.Args));
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			if (Cmd == TEXT("attach") ? *It != Me : Cmd == TEXT("dummyattach") ? *It != Dummy.Get() : *It == Me) continue;
+			AWeapon* Gun = It->GetEqiuppedWeapon();
+			UE_LOG(LogPlaytest, Display, TEXT("[Attach] %s on %s: %s"), *Step.Args, *GetNameSafe(Gun), What == nullptr ? TEXT("NO SUCH THING") : Gun && Gun->Attach(What) ? TEXT("ok") : Gun && Gun->CanAttach(What) ? TEXT("is on") : TEXT("DOES NOT FIT"));
+		}
+	}
+	else if (Cmd == TEXT("dummydetach") && Dummy.IsValid() && Dummy->GetEqiuppedWeapon())
+	{
+		for (int32 i = 0; i <= (int32)EAttachSlot::Charm; ++i) Dummy->GetEqiuppedWeapon()->Detach((EAttachSlot)i);
+	}
+	else if (Cmd == TEXT("detach") && Me && Me->GetEqiuppedWeapon())
+	{
+		if (A.Num() > 0) Me->GetEqiuppedWeapon()->Detach((EAttachSlot)(int32)Num(0));
+		else for (int32 i = 0; i <= (int32)EAttachSlot::Charm; ++i) Me->GetEqiuppedWeapon()->Detach((EAttachSlot)i);
+	}
+	else if (Cmd == TEXT("attachlist"))
+	{
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			const AWeapon* Gun = It->GetEqiuppedWeapon();
+			if (Gun == nullptr) continue;
+			FString On;
+			for (const UWeaponAttachment* What : Gun->GetAttachedAll()) On += TEXT(" ") + GetNameSafe(What);
+			TArray<UMeshComponent*> Parts;
+			Gun->GetAttachmentMeshes(Parts);
+			UE_LOG(LogPlaytest, Display, TEXT("[Attach] %s %s has%s | %d parts, laser %d light %d silent %d hold %s sight %s camo %s"), *It->GetName(), *Gun->GetClass()->GetName(), *On, Parts.Num(), Gun->bHasLaser, Gun->bHasLight, Gun->IsSilenced(), *Gun->HoldKind.ToString(), *Gun->FirstPersonSight.ToCompactString(), *Gun->GetCamo().ToString());
+		}
+	}
+	else if (Cmd == TEXT("dummygun") && Dummy.IsValid() && Dummy->HasAuthority())
+	{
+		UClass* Class = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), *Step.Args, *Step.Args));
+		AWeapon* Gun = Class ? GetWorld()->SpawnActor<AWeapon>(Class, Dummy->GetActorTransform()) : nullptr;
+		if (Dummy->GetCombat() && Gun) Dummy->GetCombat()->EquipWeapon(Gun);
+	}
+	// dummyfire 1 / 0: holds the trigger or lets it go
+	else if (Cmd == TEXT("dummyfire") && Dummy.IsValid() && Dummy->GetCombat()) Dummy->GetCombat()->FireButtonPressed(Num(0) > 0.f);
 	else if (Cmd == TEXT("give") && Me && Me->HasAuthority())
 	{
 		// Every player and bot gets one, so clients can be tested too
@@ -670,7 +1011,11 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		if (Cmd == TEXT("click"))
 		{
 			// Somebody may be working in another window: clicks are dropped while the game is not the active one
-			if (!Slate.IsActive()) Slate.ProcessApplicationActivationEvent(true);
+			if (A.Contains(TEXT("asleep"))) Slate.ProcessApplicationActivationEvent(false);   // as if the game did not know that it is in front
+			else if (!Slate.IsActive()) Slate.ProcessApplicationActivationEvent(true);
+			FWidgetPath Path;
+			const TSharedPtr<SViewport> Behind = GEngine->GameViewport->GetGameViewportWidget();
+			if (A.Contains(TEXT("held")) && Behind.IsValid() && Slate.FindPathToWidget(Behind.ToSharedRef(), Path)) Slate.GetCursorUser()->SetCursorCaptor(Behind.ToSharedRef(), Path);   // as if the view had kept the mouse
 			Slate.ProcessMouseButtonDownEvent(Window->GetNativeWindow(), FPointerEvent(0, 0, At, At, Left, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
 			Slate.ProcessMouseButtonUpEvent(FPointerEvent(0, 0, At, At, None, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
 		}
@@ -680,6 +1025,21 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		const FKeyEvent Press(FKey(*Step.Args), FModifierKeysState(), 0, false, 0, 0);
 		FSlateApplication::Get().ProcessKeyDownEvent(Press);
 		FSlateApplication::Get().ProcessKeyUpEvent(Press);
+	}
+	else if (Cmd == TEXT("uidown") || Cmd == TEXT("uiup"))   // held down until uiup
+	{
+		const FKeyEvent Press(FKey(*Step.Args), FModifierKeysState(), 0, false, 0, 0);
+		if (Cmd == TEXT("uidown")) FSlateApplication::Get().ProcessKeyDownEvent(Press); else FSlateApplication::Get().ProcessKeyUpEvent(Press);
+	}
+	else if (Cmd == TEXT("setgun"))   // setgun ar leopard Reddot_01 Laser_02: as if it had been changed on the weapons page
+	{
+		TArray<FString> Parts;
+		Step.Args.ParseIntoArrayWS(Parts);
+		FThings Things;
+		for (int32 i = 2; i < Parts.Num(); ++i) if (UWeaponAttachment* What = GunSetup::Find(Parts[i])) Things.Add(What);
+		UGunSetups* Setups = UGunSetups::Get(PC);
+		if (Setups && Parts.Num() > 1) { Setups->Put(Parts[0], Things); Setups->PutCamo(Parts[0], FName(*Parts[1])); }
+		if (UPlayerGuns* Guns = PC->FindComponentByClass<UPlayerGuns>()) Guns->Tell();
 	}
 	else if (Cmd == TEXT("con")) PC->ConsoleCommand(Step.Args);
 	else if (Cmd == TEXT("type"))
@@ -698,9 +1058,83 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		}
 		UGameplayStatics::ApplyDamage(PC->GetPawn(), 1000.f, Killer, Killer ? Killer->GetPawn() : nullptr, nullptr);
 	}
+	else if (Cmd == TEXT("drag") && A.Num() == 4 && GEngine && GEngine->GameViewport && GEngine->GameViewport->GetWindow())
+	{
+		// drag x y right down: pressed there, moved, let go
+		FSlateApplication& Slate = FSlateApplication::Get();
+		const FVector2D From = FVector2D(GEngine->GameViewport->GetGameViewportWidget()->GetCachedGeometry().GetAbsolutePosition()) + FVector2D(Num(0), Num(1)), Way(Num(2) / 12., Num(3) / 12.);
+		const TSet<FKey> None, Left = { EKeys::LeftMouseButton };
+		Slate.ProcessMouseMoveEvent(FPointerEvent(0, 0, From, From - FVector2D(2., 0.), None, FKey(), 0.f, FModifierKeysState()));
+		Slate.ProcessMouseButtonDownEvent(GEngine->GameViewport->GetWindow()->GetNativeWindow(), FPointerEvent(0, 0, From, From, Left, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+		for (int32 i = 1; i <= 12; ++i) Slate.ProcessMouseMoveEvent(FPointerEvent(0, 0, From + Way * i, From + Way * (i - 1), Left, FKey(), 0.f, FModifierKeysState()));
+		Slate.ProcessMouseButtonUpEvent(FPointerEvent(0, 0, From + Way * 12., From + Way * 12., None, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+	}
 	else if (Cmd == TEXT("stick") && A.Num() == 2) Sticks.Add(FKey(*A[0]), Num(1));
 	else if (Cmd == TEXT("thumb")) { Thumb = Num(0); Seen.Reset(); }
 	else if (Cmd == TEXT("facedummy") && Dummy.IsValid()) PC->SetControlRotation((Dummy->GetActorLocation() + FVector(0.f, 0.f, 25.f) - PC->PlayerCameraManager->GetCameraLocation()).Rotation());
+	else if (Cmd == TEXT("rackpick") && Me && Me->HasAuthority() && Me->GetCombat())
+	{
+		// rackpick BP_AK: takes that gun from its place in the map, which has a new one two seconds later. Again: the new one
+		for (TActorIterator<AWeapon> It(GetWorld()); It; ++It)
+		{
+			if (!It->GetClass()->GetName().StartsWith(Step.Args) || It->GetOwner() || It->GetAttachParentActor() || (RackOf == Step.Args && FVector::Dist(It->GetActorLocation(), RackAt) > 60.f)) continue;
+			RackOf = Step.Args; RackAt = It->GetActorLocation();
+			if (const FFloatProperty* Delay = FindFProperty<FFloatProperty>(AWeapon::StaticClass(), TEXT("RespawnDelay"))) Delay->SetPropertyValue_InContainer(*It, 2.f);
+			UE_LOG(LogPlaytest, Display, TEXT("[RACK] %s of scale %.3f taken at %s"), *It->GetName(), It->GetWeaponMesh()->GetComponentScale().X, *RackAt.ToCompactString());
+			Me->GetCombat()->EquipWeapon(*It);
+			break;
+		}
+	}
+	else if (Cmd == TEXT("groundpick") && Me && Me->HasAuthority() && Me->GetCombat())
+	{
+		// groundpick BP_AK: takes such a gun that somebody dropped
+		for (TActorIterator<AWeapon> It(GetWorld()); It; ++It)
+		{
+			if (!It->GetClass()->GetName().StartsWith(Step.Args) || It->GetWeaponState() != EWeaponState::EWS_Dropped) continue;
+			UE_LOG(LogPlaytest, Display, TEXT("[GROUND] %s taken"), *It->GetName());
+			Me->GetCombat()->EquipWeapon(*It);
+			break;
+		}
+	}
+	else if (Cmd == TEXT("dummybehind") && Me && Dummy.IsValid())
+	{
+		// dummybehind cm: after gowall and dummy, that far behind the wall, and the player aims at its chest through it
+		const FVector In = (LastSmash - Me->GetActorLocation()).GetSafeNormal2D();
+		Dummy->SetActorEnableCollision(false);
+		Dummy->GetCharacterMovement()->DisableMovement();
+		Dummy->SetActorLocation(FVector(LastSmash.X, LastSmash.Y, Me->GetActorLocation().Z) + In * Num(0));
+		Dummy->SetActorEnableCollision(true);
+		PC->SetControlRotation((LastSmash - PC->PlayerCameraManager->GetCameraLocation()).Rotation());
+	}
+	else if (Cmd == TEXT("waitother")) bWaitOther = true;
+	else if (Cmd == TEXT("ammo"))
+	{
+		// ammo n: so many rounds more for every gun in every player's hands
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) for (AWeapon* Gun : { It->GetEqiuppedWeapon(), It->GetCombat() ? It->GetCombat()->SecondaryWeapon : nullptr }) if (Gun && It->HasAuthority()) It->GetCombat()->PickUpAmmo(Gun->GetWeaponType(), FMath::RoundToInt(Num(0)));
+	}
+	else if (Cmd == TEXT("seedummy") && Me)
+	{
+		// A joined player's machine: the bot nearest to them is the one to aim at
+		Dummy = nullptr;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (*It != Me && !It->IsPlayerControlled() && !It->IsElimed() && (!Dummy.IsValid() || Me->GetDistanceTo(*It) < Me->GetDistanceTo(Dummy.Get()))) Dummy = *It;
+	}
+	else if (Cmd == TEXT("dummyhp") && Dummy.IsValid())
+	{
+		// So many points that a long test of shooting does not kill it
+		for (const TCHAR* Name : { TEXT("MaxHealth"), TEXT("Health") }) if (const FFloatProperty* Value = FindFProperty<FFloatProperty>(AShooterCharacter::StaticClass(), Name)) Value->SetPropertyValue_InContainer(Dummy.Get(), Num(0));
+	}
+#if !UE_BUILD_SHIPPING
+	else if (Cmd == TEXT("gunpictures")) { for (TActorIterator<AGunStage> It(GetWorld()); It; ++It) It->TakePictures(FPaths::ProjectSavedDir() / TEXT("GunPictures/side")); }
+#endif
+	else if (Cmd == TEXT("sizes"))
+	{
+		// Every gun on this machine: how big it is, and where. Also how far away the server is
+		UE_LOG(LogPlaytest, Display, TEXT("[LINK] ping %.0f"), PC->PlayerState ? PC->PlayerState->GetPingInMilliseconds() : -1.f);
+		for (TActorIterator<AWeapon> It(GetWorld()); It; ++It)
+		{
+			UE_LOG(LogPlaytest, Display, TEXT("[SIZE] %s scale %.3f %s rewind %d at %s"), *It->GetClass()->GetName(), It->GetWeaponMesh() ? It->GetWeaponMesh()->GetComponentScale().X : 0.f, It->GetAttachParentActor() ? TEXT("carried") : It->GetOwner() ? TEXT("dropped") : TEXT("lying"), It->UsesServerSideRewind(), *It->GetActorLocation().ToCompactString());
+		}
+	}
 	else if (Cmd == TEXT("lock")) { LockUntil = Clock + Num(0); if (A.Num() > 1) LockBone = FName(*A[1]); }
 	else if (Cmd == TEXT("dummylog"))
 	{
@@ -712,6 +1146,11 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	}
 	else if (Cmd == TEXT("aimlog")) AimUntil = Clock + Num(0);
 	else if (Cmd == TEXT("facelog")) FaceUntil = Clock + Num(0);
+	else if (Cmd == TEXT("holdlog") && Me)
+	{
+		// The arms of the first-person view in the axes of the gun: docs/weapons/make_holds.py builds them into the game
+		if (const UFirstPersonRigComponent* Rig = Me->FindComponentByClass<UFirstPersonRigComponent>()) Rig->LogHold();
+	}
 	else if (Cmd == TEXT("handlog") && Me && Me->GetEqiuppedWeapon() && Me->GetEqiuppedWeapon()->GetWeaponMesh())
 	{
 		// handlog [slice]: the left hand's joints in the gun's axes (X left, Y barrel, Z up), and the gun's own shape in slices along the barrel
@@ -733,10 +1172,10 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 			for (const UStaticMeshComponent* Part : Parts) UE_LOG(LogPlaytest, Display, TEXT("[PT] part %s of %s: %s visible %d hidden %d noSee %d at %s"), *Part->GetName(), *Whose->GetName(), *GetNameSafe(Part->GetStaticMesh()), Part->IsVisible(), Part->bHiddenInGame, Part->bOwnerNoSee, *At.InverseTransformPositionNoScale(Part->GetComponentLocation()).ToCompactString());
 		}
 		const FReferenceSkeleton& Bones = Me->GetMesh()->GetSkeletalMeshAsset()->GetRefSkeleton();
-		const int32 Wrist = Bones.FindBoneIndex(TEXT("hand_l"));
-		for (int32 i = Wrist; i < Bones.GetNum(); ++i)
+		const int32 Wrist = Bones.FindBoneIndex(TEXT("hand_l")), Trigger = Bones.FindBoneIndex(TEXT("hand_r"));
+		for (int32 i = 0; i < Bones.GetNum(); ++i)
 		{
-			if (i != Wrist && !Bones.BoneIsChildOf(i, Wrist)) continue;
+			if (i != Wrist && !Bones.BoneIsChildOf(i, Wrist) && i != Trigger && !Bones.BoneIsChildOf(i, Trigger)) continue;
 			const FTransform Joint = Hands->GetSocketTransform(Bones.GetBoneName(i)).GetRelativeTransform(At);
 			const FQuat Q = Joint.GetRotation();
 			const FVector P = Joint.GetLocation();
@@ -802,6 +1241,68 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	else if (Cmd == TEXT("bombother") && Me && Me->HasAuthority()) { for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (*It != Me && It->IsPlayerControlled() && !It->IsElimed()) if (ABomb* Bomb = ABomb::Get(this)) Bomb->GiveTo(*It); }
 	else if (Cmd == TEXT("smoke") && Me)
 	{
+		// smoke see : how clearly the camera sees everybody through the smoke, as bots and crosshair count it (1 = clear), to compare with a picture
+		// smoke at x y z | smoke man x y z yaw : a cloud, or the dummy, at that place | smoke hide 1/0 : nobody is drawn | smoke eye x y z atx aty atz fov
+		const FString What = A.Num() ? A[0] : FString();
+		if (What == TEXT("see"))
+		{
+			const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
+			for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) UE_LOG(LogPlaytest, Display, TEXT("[PT] smoke see %s at %s, %.0f cm away: head %.3f middle %.3f"), *It->GetName(), *It->GetActorLocation().ToCompactString(), FVector::Dist(Eye, It->GetActorLocation()), ASmokeCloud::ClearView(GetWorld(), Eye, It->GetActorLocation() + FVector(0.f, 0.f, 60.f)), ASmokeCloud::ClearView(GetWorld(), Eye, It->GetActorLocation()));
+			return;
+		}
+		if (What == TEXT("at")) { ASmokeCloud::Deploy(GetWorld(), FVector(Num(1), Num(2), Num(3)), Me); return; }
+		if (What == TEXT("man")) { if (Dummy.IsValid()) Dummy->TeleportTo(FVector(Num(1), Num(2), Num(3)), FRotator(0.f, Num(4), 0.f), false, true); return; }
+		if (What == TEXT("round"))
+		{
+			// smoke round x y z : how far the cloud around x y z reaches to sixteen sides, to compare two machines
+			FString Reach;
+			for (int32 i = 0; i < 16; ++i)
+			{
+				const FVector Side = FRotator(0.f, i * 22.5f, 0.f).Vector(), Middle(Num(1), Num(2), Num(3));
+				float Far = 600.f;   // in two goes: each look costs time
+				for (const float Go : { 25.f, 2.f })
+				{
+					while (Far > 0.f && ASmokeCloud::ClearView(GetWorld(), Middle + Side * 900.f, Middle + Side * Far) > 0.5f) Far -= Go;
+					if (Go > 2.f && Far > 0.f) Far += Go;
+				}
+				Reach += FString::Printf(TEXT(" %.0f"), Far);
+			}
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] smoke round:%s"), *Reach);
+			return;
+		}
+		if (What == TEXT("spot") && Dummy.IsValid())
+		{
+			// smoke spot n depth ax ay x y z : the dummy stands depth cm inside the cloud around x y z (chest height), counted from the side ax ay; smoke spot n : there again later
+			static TMap<int32, FVector> Spots;
+			const int32 N = (int32)Num(1);
+			if (A.Num() > 7)
+			{
+				const FVector Side = FVector(Num(3), Num(4), 0.f).GetSafeNormal(), Middle(Num(5), Num(6), Num(7));
+				float Far = 800.f;
+				while (Far > 0.f && ASmokeCloud::ClearView(GetWorld(), Middle + Side * 1500.f, Middle + Side * Far) > 0.5f) Far -= 2.f;
+				const FVector Stand = Middle + Side * (Far - Num(2));
+				Spots.Add(N, FVector(Stand.X, Stand.Y, Dummy->GetActorLocation().Z));
+				UE_LOG(LogPlaytest, Display, TEXT("[PT] smoke spot %d: the smoke begins %.0f cm from the middle"), N, Far);
+			}
+			if (Spots.Contains(N)) Dummy->TeleportTo(Spots[N], FRotator::ZeroRotator, false, true);
+			return;
+		}
+		if (What == TEXT("hide"))
+		{
+			for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) It->SetActorHiddenInGame(Num(1) > 0.f);
+			for (TActorIterator<AWeapon> It(GetWorld()); It; ++It) if (It->GetOwner()) It->SetActorHiddenInGame(Num(1) > 0.f);
+			return;
+		}
+		if (What == TEXT("eye"))
+		{
+			const FVector Eye(Num(1), Num(2), Num(3));
+			ACameraActor* New = GetWorld()->SpawnActor<ACameraActor>(Eye, (FVector(Num(4), Num(5), Num(6)) - Eye).Rotation());
+			New->GetCameraComponent()->SetFieldOfView(A.Num() > 7 ? Num(7) : 80.f);
+			New->GetCameraComponent()->bConstrainAspectRatio = false;
+			PC->SetViewTarget(New);
+			PC->PlayerCameraManager->CameraStyle = TEXT("FreeCam");
+			return;
+		}
 		// smoke ahead right up : a cloud there, from the player
 		const FRotator Yaw(0.f, Me->GetActorRotation().Yaw, 0.f);
 		ASmokeCloud::Deploy(GetWorld(), Me->GetActorLocation() + Yaw.RotateVector(FVector(Num(0), Num(1), Num(2))), Me);
@@ -928,7 +1429,7 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 			Bot->SetUsingBomb(true);
 		}
 	}
-	else if (Cmd == TEXT("dronetest") && Me) ASpawnDrone::Send(Me, true);
+	else if (Cmd == TEXT("dronetest") && Me) ASpawnDrone::Send(Me);
 	else if (Cmd == TEXT("tpother"))
 	{
 		// Host: puts the players from other machines somewhere
@@ -986,8 +1487,9 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	{
 		for (TActorIterator<AShooterAIController> It(GetWorld()); It; ++It) if (It->GetPawn()) UE_LOG(LogPlaytest, Log, TEXT("[PT] %s at %s"), *It->GetName(), *It->GetPawn()->GetActorLocation().ToCompactString());
 	}
-	else if (Cmd == TEXT("calm"))
+	else if (Cmd == TEXT("calm") || Cmd == TEXT("squad"))
 	{
+		if (Cmd == TEXT("squad")) { SetSquad(A); return; }
 		// calm 1: the bots do nothing at all
 		for (TActorIterator<AShooterAIController> It(GetWorld()); It; ++It)
 		{
@@ -997,13 +1499,20 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	}
 	else if (Cmd == TEXT("where"))
 	{
+		if (const AShooterGameState* Match = GetWorld()->GetGameState<AShooterGameState>())
+		{
+			const AShooterPlayerState* Mine = PC ? PC->GetPlayerState<AShooterPlayerState>() : nullptr;
+			const int32 Side = Mine ? (int32)Mine->GetTeam() : -1;
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] score green %.0f grey %.0f, my team=%d ours %.0f theirs %.0f, round %d phase %d"), Match->GreenTeamScore, Match->GreyTeamScore, Side,
+				Side == 0 ? Match->GreenTeamScore : Match->GreyTeamScore, Side == 0 ? Match->GreyTeamScore : Match->GreenTeamScore, Match->Search.Round, (int32)Match->Search.Phase);
+		}
 		const ABomb* Bomb = ABomb::Get(this);
 		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
 		{
 			const AShooterAIController* AI = Cast<AShooterAIController>(It->GetController());
 			const UBotBrainComponent* Brain = AI ? AI->FindComponentByClass<UBotBrainComponent>() : nullptr;
-			UE_LOG(LogPlaytest, Display, TEXT("[PT] where %s team=%d %s out=%d brain=%d vel=%.0f bomb=%.0f using=%d gun=%s"), It->GetPlayerState() ? *It->GetPlayerState()->GetPlayerName() : TEXT("?"), (int32)It->GetTeam(), *It->GetActorLocation().ToCompactString(), It->IsElimed(),
-				Brain ? (int32)Brain->GetBrainState() : -1, It->GetVelocity().Size2D(), Bomb ? It->GetDistanceTo(Bomb) : -1.f, It->IsUsingBomb(), *GetNameSafe(It->GetEqiuppedWeapon()));
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] where %s team=%d %s out=%d brain=%d vel=%.0f bomb=%.0f using=%d gun=%s body=%s"), It->GetPlayerState() ? *It->GetPlayerState()->GetPlayerName() : TEXT("?"), (int32)It->GetTeam(), *It->GetActorLocation().ToCompactString(), It->IsElimed(),
+				Brain ? (int32)Brain->GetBrainState() : -1, It->GetVelocity().Size2D(), Bomb ? It->GetDistanceTo(Bomb) : -1.f, It->IsUsingBomb(), *GetNameSafe(It->GetEqiuppedWeapon()), *GetNameSafe(It->GetMesh()->GetSkeletalMeshAsset()));
 		}
 	}
 	else if (Cmd == TEXT("find") && A.Num() > 0)
@@ -1042,7 +1551,7 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		// dummy x y walk: one bot stands that far from the player (walk 1/-1: walks along Y) without doing anything, the others go away
 		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
 		{
-			if (*It == Me || It->IsElimed() || (Dummy.IsValid() && !Dummy->IsElimed() && *It != Dummy.Get())) continue;
+			if (*It == Me || It->IsPlayerControlled() || It->IsElimed() || (Dummy.IsValid() && !Dummy->IsElimed() && *It != Dummy.Get())) continue;
 			if (Me->GetTeam() != ETeam::ET_NoTeam && (It->GetTeam() == Me->GetTeam()) != (A.Num() > 4)) continue;   // an enemy; a fifth word: a teammate
 			Dummy = *It;
 			if (AController* Mind = It->GetController())
@@ -1065,10 +1574,163 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	else if (Cmd == TEXT("rec") && A.Num() > 1)
 	{
 		// rec name pictures [ui]: every frame from here on, into Saved/Trailer/name
+		if (FParse::Param(FCommandLine::Get(), TEXT("FastFrames"))) FastFrames::Begin();   // written as jpg by other threads: films several times as fast
 		RecName = A[0]; RecFrame = 0; RecLeft = FMath::RoundToInt(Num(1)); bRecUI = A.Num() > 2;
 		if (const UDemoNetDriver* Demo = GetWorld()->GetDemoNetDriver()) UE_LOG(LogPlaytest, Display, TEXT("[PT] rec %s starts at replay %.3f"), *RecName, Demo->GetDemoCurrentTime());
 	}
-	else if (Cmd == TEXT("hidetags")) bHideTags = true;
+	else if (Cmd == TEXT("hidetags")) bHideTags = UMatchHudWidget::bNoMarks = true;
+	else if (Cmd == TEXT("marks")) UMatchHudWidget::bNoMarks = Num(0) == 0.f;   // marks 0|1: off and on again, for two pictures of the same moment
+	else if (Cmd == TEXT("put") && Me && A.Num() > 3)   // put mate|foe n ahead aside [crouch | turn]: the nth of them stands there as the player looks (turn: 150 = nearly face to face), and does nothing
+	{
+		int32 Nth = (int32)Num(1);
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It == Me || It->IsElimed() || (Me->GetTeam() != ETeam::ET_NoTeam && It->GetTeam() == Me->GetTeam()) != (A[0] == TEXT("mate")) || Nth-- > 0) continue;
+			if (AController* Mind = It->GetController(); Mind && !Mind->IsPlayerController())
+			{
+				Mind->SetActorTickEnabled(false);
+				Mind->StopMovement();
+				for (UActorComponent* Part : Mind->GetComponents()) if (Part) Part->SetComponentTickEnabled(false);
+			}
+			const FRotator Way(0.f, PC->GetControlRotation().Yaw, 0.f);
+			FVector At = Me->GetActorLocation() + Way.RotateVector(FVector(Num(2), Num(3), 0.f));
+			FHitResult Ground;
+			FCollisionQueryParams Params(NAME_None, false, Me);
+			Params.AddIgnoredActor(*It);
+			if (GetWorld()->LineTraceSingleByChannel(Ground, At + FVector(0.f, 0.f, 130.f), At - FVector(0.f, 0.f, 900.f), ECC_Visibility, Params)) At.Z = Ground.ImpactPoint.Z + 95.f;
+			const float Turn = A.Num() > 4 && A[4].IsNumeric() ? Num(4) : 150.f;
+			if (AController* Mind = It->GetController()) Mind->SetControlRotation(FRotator(0.f, Way.Yaw + Turn, 0.f));   // or the rifle points where they aimed before, through their own chest
+			const bool bThere = It->TeleportTo(At, FRotator(0.f, Way.Yaw + Turn, 0.f));
+			if (A.Num() > 4 && !A[4].IsNumeric()) It->Crouch();
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] put %s at %s there=%d"), *Step.Args, *It->GetActorLocation().ToCompactString(), bThere);
+			break;
+		}
+	}
+	else if (Cmd == TEXT("sameteam") && Me && Me->HasAuthority())   // host: the joined players are on its side
+	{
+		for (TActorIterator<AShooterPlayerState> It(GetWorld()); It; ++It) if (!It->IsABot() && It->GetTeam() != Me->GetTeam()) It->SetTeam(Me->GetTeam());
+	}
+	else if (Cmd == TEXT("matefalls") && Me && Me->HasAuthority())   // the nearest mate dies by the hand of an enemy
+	{
+		AShooterCharacter* Mate = nullptr;
+		AShooterCharacter* Foe = nullptr;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It == Me || It->IsElimed()) continue;
+			if (It->GetTeam() != Me->GetTeam()) Foe = *It;
+			else if (Mate == nullptr || Me->GetDistanceTo(*It) < Me->GetDistanceTo(Mate)) Mate = *It;
+		}
+		if (Mate && Foe) UGameplayStatics::ApplyDamage(Mate, 999.f, Foe->GetController(), Foe, nullptr);
+	}
+	else if (Cmd == TEXT("facefoe") && Me)   // looks at the nearest enemy
+	{
+		const AShooterPlayerState* Mine = PC->GetPlayerState<AShooterPlayerState>();
+		const AShooterCharacter* Foe = nullptr;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It == Me || It->IsElimed() || (Mine && Mine->IsMateOf(It->GetPlayerState<AShooterPlayerState>()))) continue;
+			if (Foe == nullptr || Me->GetDistanceTo(*It) < Me->GetDistanceTo(Foe)) Foe = *It;
+		}
+		if (Foe) PC->SetControlRotation((Foe->GetActorLocation() + FVector(0.f, 0.f, 20.f) - PC->PlayerCameraManager->GetCameraLocation()).Rotation());
+	}
+	else if (Cmd == TEXT("protect"))   // seconds of spawn protection left, and whether the dive still runs
+	{
+		const AShooterPlayerController* Mine = Cast<AShooterPlayerController>(PC);
+		UE_LOG(LogPlaytest, Display, TEXT("[PT] protected %.2f dive=%d own view=%d"), Me ? Me->GetSpawnProtectionLeft() : -1.f, Mine && IsValid(Mine->Intro), PC->GetViewTarget() == Me);
+	}
+	else if (Cmd == TEXT("pings"))   // what is marked on this machine now
+	{
+		if (const AShooterPlayerController* Mine = Cast<AShooterPlayerController>(PC))
+		{
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] pings %s: %d"), *Step.Args, Mine->Pings.Num());
+			for (const FTeamPing& Each : Mine->Pings) UE_LOG(LogPlaytest, Display, TEXT("[PT]   ping kind %d '%s' own %d age %.2f at %s"), (int32)Each.Kind, *Each.Word, Each.By.Get() == PC->PlayerState.Get(), Each.Age(GetWorld()->GetTimeSeconds()), *Each.At.ToCompactString());
+		}
+	}
+	else if (Cmd == TEXT("realmates"))   // realmates n [name ...]: that many bots of the own team pass for real players, for the looks of marks and map
+	{
+		int32 Left = A.Num() ? (int32)Num(0) : 1;
+		const AShooterPlayerState* Mine = PC->GetPlayerState<AShooterPlayerState>();
+		for (TActorIterator<AShooterPlayerState> It(GetWorld()); It && Left > 0; ++It) if (Mine && Mine->IsMateOf(*It) && It->IsABot()) { It->SetIsABot(false); if (A.Num() > Left) It->SetPlayerName(A[Left]); --Left; }
+	}
+	else if (Cmd == TEXT("bodies")) bWatchBodies = true;   // measures every ragdoll
+	else if (Cmd == TEXT("listen")) { TwoSpeakers(GetWorld()); UAudioMixerBlueprintLibrary::StartRecordingOutput(this, 60.f); }   // start with -DeterministicAudio: rendered, never heard
+	else if (Cmd == TEXT("heard")) UAudioMixerBlueprintLibrary::StopRecordingOutput(this, EAudioRecordingExportType::WavFile, Step.Args, FPaths::ProjectSavedDir() / TEXT("Playtest"));
+	else if (Cmd == TEXT("ears"))
+	{
+		// Where the sound is heard from, and how loud each sound is there
+		if (FAudioDeviceHandle Device = GetWorld()->GetAudioDevice())
+		{
+			FAudioThreadSuspendContext Hold;
+			FTransform Ear;
+			const bool bHas = Device->GetListenerTransform(0, Ear);
+			UE_LOG(LogPlaytest, Display, TEXT("[PT] ears %s has %d camera %s"), *Ear.GetLocation().ToCompactString(), bHas, *PC->PlayerCameraManager->GetCameraLocation().ToCompactString());
+			for (const FActiveSound* Sound : Device->GetActiveSounds())
+			{
+				float Loudest = 0.f;
+				for (const TPair<UPTRINT, FWaveInstance*>& Wave : Sound->GetWaveInstances()) Loudest = FMath::Max(Loudest, Wave.Value->GetVolumeWithDistanceAndOcclusionAttenuation());
+				UE_LOG(LogPlaytest, Display, TEXT("[PT] ears %s volume %.3f waves %d away %.0f occluded %d"), *GetNameSafe(Sound->GetSound()), Loudest, Sound->GetWaveInstances().Num(), FVector::Dist(Ear.GetLocation(), Sound->Transform.GetLocation()), Sound->bIsOccluded ? 1 : 0);
+			}
+		}
+	}
+	else if (Cmd == TEXT("unlock"))
+	{
+		// unlock <gun> <attachment, or a camo's name> [camo]: the note, as if it had just been earned
+		if (ULevelSubsystem* Levels = UGameInstance::GetSubsystem<ULevelSubsystem>(GetWorld()->GetGameInstance()); Levels && A.Num() > 1) {
+			const UWeaponAttachment* Thing = A.Num() > 2 ? nullptr : LoadObject<UWeaponAttachment>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/Attachments/DA_%s.DA_%s"), *A[1], *A[1]));
+			Levels->ShowUnlock(A[0], { A[1], Thing ? Thing->Label : A[1], A.Num() > 2 });
+		}
+	}
+	else if (Cmd == TEXT("kill"))
+	{
+		// kill n [head|blast] [gun] [other]: with the gun in hand, by the hand of one who joined. The nearest n enemies fall by the player's hand (blast: as if something had blown up where the player stands)
+		APlayerController* Hand = PC;
+		if (A.Contains(TEXT("other"))) for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It) if (It->Get() && It->Get() != PC) Hand = It->Get();
+		AShooterCharacter* Self = Cast<AShooterCharacter>(Hand->GetPawn());
+		AActor* Causer = Self && A.Contains(TEXT("gun")) && Self->GetCombat() && Self->GetCombat()->GetHudEquippedWeapon() ? static_cast<AActor*>(Self->GetCombat()->GetHudEquippedWeapon()) : Self;
+		const AShooterGameState* GS = GetWorld()->GetGameState<AShooterGameState>();
+		if (GS && GS->IsSearch() && GS->Search.Phase != ESearchPhase::Live) return;
+		TArray<AShooterCharacter*> Near;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (Self && *It != Self && !It->IsElimed() && (Self->GetTeam() == ETeam::ET_NoTeam || It->GetTeam() != Self->GetTeam())) Near.Add(*It);
+		Near.Sort([Self](const AShooterCharacter& L, const AShooterCharacter& R) { return Self->GetSquaredDistanceTo(&L) < Self->GetSquaredDistanceTo(&R); });
+		if (Dummy.IsValid() && Near.Remove(Dummy.Get())) Near.Insert(Dummy.Get(), 0);   // the one put there for it comes first
+		for (int32 i = 0; i < FMath::Min(Near.Num(), FMath::Max(1, FMath::RoundToInt(Num(0)))); ++i) UGameplayStatics::ApplyDamage(Near[i], 999.f, A.Contains(TEXT("blast")) ? nullptr : Hand, Causer, A.Contains(TEXT("head")) ? UHeadshotDamage::StaticClass() : UDamageType::StaticClass());
+	}
+	else if (Cmd == TEXT("mark") && Me) Me->NotifyHit(Step.Args == TEXT("head"), nullptr);   // mark [head]: as if a shot had hit somebody
+	else if (Cmd == TEXT("assist") && Me && Me->HasAuthority())
+	{
+		// assist damage kill [other|bot|mate]: the player (or one who joined, a bot, a bot of the enemy's own side) hurts an enemy that much; kill 1: then somebody else finishes it. The dummy, if there is one
+		AController* Helper = PC;
+		const AShooterPlayerState* By = nullptr;
+		const FString Who = A.Num() > 2 ? A[2] : FString();
+		if (Who == TEXT("other")) for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It) if (It->Get() && It->Get() != PC) Helper = It->Get();
+		By = Helper->GetPlayerState<AShooterPlayerState>();
+		AShooterCharacter* Target = Dummy.IsValid() && !Dummy->IsElimed() ? Dummy.Get() : nullptr;
+		AController* Finisher = nullptr;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It && Target == nullptr; ++It) if (!It->IsElimed() && It->GetController() && !It->IsPlayerControlled() && By && !By->IsMateOf(It->GetPlayerState<AShooterPlayerState>())) Target = *It;
+		const AShooterPlayerState* Hurt = Target ? Target->GetPlayerState<AShooterPlayerState>() : nullptr;
+		if (Hurt && (Who == TEXT("bot") || Who == TEXT("mate"))) for (TActorIterator<AShooterCharacter> It(GetWorld()); It && Helper == PC; ++It)
+		{
+			if (*It != Target && !It->IsElimed() && It->GetController() && !It->IsPlayerControlled() && Hurt->IsMateOf(It->GetPlayerState<AShooterPlayerState>()) == (Who == TEXT("mate"))) Helper = It->GetController();
+		}
+		By = Helper->GetPlayerState<AShooterPlayerState>();
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (*It != Target && !It->IsElimed() && It->GetController() && It->GetController() != Helper && !(Hurt && Hurt->IsMateOf(It->GetPlayerState<AShooterPlayerState>()))) Finisher = It->GetController();
+		if (Target && Num(0) > 0.f) UGameplayStatics::ApplyDamage(Target, Num(0), Helper, Helper->GetPawn(), UDamageType::StaticClass());
+		if (Target && Num(1) > 0.f && Finisher) UGameplayStatics::ApplyDamage(Target, 999.f, Finisher, Finisher->GetPawn(), UDamageType::StaticClass());
+		UE_LOG(LogPlaytest, Display, TEXT("[ASSIST] %s hurts %s by %.0f, %s finishes it: %d"), By ? *By->GetPlayerName() : TEXT("-"), Hurt ? *Hurt->GetPlayerName() : TEXT("-"), Num(0), Finisher && Finisher->PlayerState ? *Finisher->PlayerState->GetPlayerName() : TEXT("-"), Num(1) > 0.f ? 1 : 0);
+	}
+	else if (Cmd == TEXT("board"))
+	{
+		// The leaderboard as this machine knows it. board names: some get the longest names there are
+		if (Step.Args == TEXT("names") && PC->HasAuthority())
+		{
+			int32 Nth = 0;
+			for (APlayerState* State : GetWorld()->GetGameState()->PlayerArray) if (State && Nth++ % 3 == 1) State->SetPlayerName(FString::Printf(TEXT("xX_TheLongestSteamNameEver_Xx %d"), Nth));
+		}
+		if (const AGameStateBase* GS = GetWorld()->GetGameState()) for (const APlayerState* State : GS->PlayerArray)
+		{
+			if (const AShooterPlayerState* Each = Cast<AShooterPlayerState>(State)) UE_LOG(LogPlaytest, Display, TEXT("[BOARD] %s team %d kills %.0f assists %d deaths %d damage %d %s soldier %d"), *Each->GetPlayerName(), (int32)Each->GetTeam(), Each->GetScore(), Each->GetAssists(), Each->GetDeaths(), Each->GetDamageDealt(), Each->IsDown() ? TEXT("DEAD") : TEXT("alive"), Each->GetPawn() != nullptr);
+		}
+	}
 	else if (Cmd == TEXT("swarm")) { SwarmCount = FMath::RoundToInt(Num(0)); SwarmReach = A.Num() > 1 ? Num(1) : 2200.f; }
 	else if (Cmd == TEXT("fill"))
 	{
@@ -1087,6 +1749,46 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		CastChecked<APointLight>(FillLight.Get())->PointLightComponent->SetIntensity(Num(0));
 	}
 	else if (Cmd == TEXT("here")) { if (Me) UE_LOG(LogPlaytest, Display, TEXT("[PT] found here %s yaw %.0f"), *Me->GetActorLocation().ToCompactString(), PC->GetControlRotation().Yaw); }
+	else if (Cmd == TEXT("guns"))
+	{
+		// What everybody holds, and what they are doing with it
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			UCombatComponent* C = It->getCombatComponent();
+			AWeapon* Gun = C ? C->EquippedWeapon : nullptr;
+			const AWeapon* Back = C ? C->SecondaryWeapon : nullptr;
+			UE_LOG(LogPlaytest, Display, TEXT("[GUNS] %s team %d %s: %s / %s state %d ammo %d spread %.2f reload %.2f look %d laser %d"), *It->GetName(), (int32)It->GetTeam(), It->IsElimed() ? TEXT("dead") : It->IsPlayerControlled() ? TEXT("player") : TEXT("bot"),
+				Gun ? *Gun->GetClass()->GetName() : TEXT("-"), Back ? *Back->GetClass()->GetName() : TEXT("-"), C ? (int32)C->CombatState : -1, Gun ? Gun->GetAmmo() : -1, C ? C->GetCurrentSpreadDeg() : 0.f, It->GetOwnReload(), It->IsInspecting() ? 1 : 0, C && C->bLaserOn ? 1 : 0);
+			for (const AWeapon* Each : { static_cast<const AWeapon*>(Gun), Back }) if (Each) UE_LOG(LogPlaytest, Display, TEXT("[LOOK] %s %s camo %s of %s %s, %d attached"), *It->GetName(), *Each->GetClass()->GetName(), *Each->GetCamo().ToString(), *Each->GetCamoOf(),
+				Each->Paint && Each->Paint->IsOn() ? TEXT("SHOWN") : TEXT("plain"), Each->GetAttachedAll().Num());
+		}
+	}
+	else if (Cmd == TEXT("changeside")) { if (AShooterPlayerController* Mine = Cast<AShooterPlayerController>(PC)) Mine->ServerChangeSide(); }
+	else if (Cmd == TEXT("toflag") && Me && Me->HasAuthority())   // toflag [other]: the enemy's flag is carried off
+	{
+		for (TActorIterator<AShooterCharacter> Who(GetWorld()); Who; ++Who)
+		{
+			if (!Who->IsPlayerControlled() || (*Who == Me) == (Step.Args == TEXT("other"))) continue;
+			for (TActorIterator<AFlag> It(GetWorld()); It; ++It) if (It->GetTeam() != Who->GetTeam()) Who->TeleportTo(It->GetActorLocation() + FVector(0.f, 0.f, 95.f), Who->GetActorRotation(), false, true);
+		}
+	}
+	else if (Cmd == TEXT("sides"))   // who is on which team on this machine, and in which clothes
+	{
+		const AShooterGameState* State = GetWorld()->GetGameState<AShooterGameState>();
+		if (State == nullptr) return;
+		int32 Count[3] = {};
+		for (const APlayerState* Each : State->PlayerArray)
+		{
+			const AShooterPlayerState* Who = Cast<AShooterPlayerState>(Each);
+			if (Who == nullptr) continue;
+			++Count[FMath::Min((int32)Who->GetTeam(), 2)];
+			AShooterCharacter* Body = Who->GetPawn<AShooterCharacter>();
+			UE_LOG(LogPlaytest, Display, TEXT("[SIDES] %s%s team %d kills %.0f deaths %d down %d waits %d body %s mesh %s gun %s at %s flag %d"), *Who->GetPlayerName(), Who->IsABot() ? TEXT("(bot)") : TEXT(""), (int32)Who->GetTeam(), Who->GetScore(), Who->GetDeaths(), Who->IsDown(), Who->bChangesSide,
+				Body ? Body->IsElimed() ? TEXT("fallen") : TEXT("alive") : TEXT("none"), Body ? *GetNameSafe(Body->GetMesh()->GetSkeletalMeshAsset()) : TEXT("-"), Body ? *GetNameSafe(Body->GetEqiuppedWeapon()) : TEXT("-"), Body ? *Body->GetActorLocation().ToCompactString() : TEXT("-"), Body && Body->IsHoldingTheFlag());
+		}
+		for (TActorIterator<AFlag> It(GetWorld()); It; ++It) UE_LOG(LogPlaytest, Display, TEXT("[SIDES] flag of team %d owner %s at %s"), (int32)It->GetTeam(), *GetNameSafe(It->GetOwner()), *It->GetActorLocation().ToCompactString());
+		UE_LOG(LogPlaytest, Display, TEXT("[SIDES] none/0 %d  one %d  two %d | score %.0f - %.0f | phase %d round %d"), Count[0], Count[1], Count[2], State->GreenTeamScore, State->GreyTeamScore, (int32)State->Search.Phase, State->Search.Round);
+	}
 	else if (Cmd == TEXT("whoall"))
 	{
 		// Everybody standing, and the bomb, at this moment
@@ -1205,8 +1907,40 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 		HuntSpeed = A.Num() > 4 ? Num(4) : 9.f; HuntReach = A.Num() > 5 ? Num(5) : 4500.f;
 	}
 	else if (Cmd == TEXT("track")) TrackUntil = Clock + Num(0);
+	else if (Cmd == TEXT("steplog")) StepsUntil = Clock + Num(0);
+	else if (Cmd == TEXT("wall")) WallUntil = Clock + Num(0);
+	else if (Cmd == TEXT("gunwatch"))   // gunwatch 1: start, 0: tell
+	{
+		bWatchGuns = Num(0) > 0.f;
+		if (!bWatchGuns) for (const auto& W : GunsWatched) UE_LOG(LogPlaytest, Display, TEXT("[GUNSUM] %s frames %d through %d worst %.0f longest %.2f"), *GetNameSafe(W.Key.Get()), W.Value.Frames, W.Value.Through, W.Value.Worst, W.Value.Longest);
+		if (bWatchGuns) GunsWatched.Empty();
+	}
+	else if (Cmd == TEXT("facewall")) PC->SetControlRotation((-WallOut).Rotation() + FRotator(Num(1), Num(0), 0.f));   // facewall yaw [pitch]: 180 = the back to it
+	else if (Cmd == TEXT("legs")) LegsUntil = Clock + Num(0);
+	else if (Cmd == TEXT("sync") && Me) { bSync = true; SyncFrom = Me->GetActorLocation(); }
+	else if (Cmd == TEXT("hurt") && Me && Me->HasAuthority())
+	{
+		// hurt damage [other]: a bot's hit on the player, or on the one from another machine
+		AShooterCharacter* Who = A.Num() > 1 ? nullptr : Me;
+		AController* By = nullptr;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsPlayerControlled()) By = It->GetController() ? It->GetController() : By;
+			else if (A.Num() > 1 && *It != Me) Who = *It;
+		}
+		if (Who == nullptr || By == nullptr) return;
+		const float Before = Who->getHealth(), Shield = Who->GetSpawnProtectionLeft();
+		UGameplayStatics::ApplyDamage(Who, Num(0), By, By->GetPawn(), UDamageType::StaticClass());
+		UE_LOG(LogPlaytest, Display, TEXT("[HURT] %.2f shield %.2f hp %.0f -> %.0f"), Clock, Shield, Before, Who->getHealth());
+	}
+	else if (Cmd == TEXT("hitfrom") && Me)
+	{
+		// hitfrom yaw damage [blast]: only the mark of a hit from that side of the view (0 ahead, 90 right)
+		const FRotator Side(0.f, PC->GetControlRotation().Yaw + Num(0), 0.f);
+		FHitFrom::Add(Me->HitsFrom, Me->GetActorLocation(), Me->GetActorLocation() + Side.Vector() * 2000.f, Num(1), A.Num() > 2, GetWorld()->GetTimeSeconds());
+	}
 	else if (Cmd == TEXT("log")) { if (Me) LogState(*Step.Args, PC, Me); }
-	else if (Cmd == TEXT("quit")) FPlatformMisc::RequestExit(false);
+	else if (Cmd == TEXT("quit")) { FastFrames::Finish(); FPlatformMisc::RequestExit(false); }
 }
 
 void UPlaytestSubsystem::LogState(const TCHAR* Label, APlayerController* PC, AShooterCharacter* Me) const

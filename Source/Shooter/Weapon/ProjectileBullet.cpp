@@ -12,10 +12,15 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Shooter/Props/SmashProps.h"
 #include "Shooter/Weapon/ShotMarks.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Components/CapsuleComponent.h"
 
 AProjectileBullet::AProjectileBullet()
 {
+	// The one speed of every rifle bullet (cm/s): the shooter's own, the server's, everybody else's and the check afterwards. See BeginPlay
+	InitialSpeed = 90000.f;
+	bReplicates = false;
+	InitialLifeSpan = 1.5f;   // into the sky: gone after more than a kilometre
 	ProjectileMovementComponent = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("Projectile Movement Component"));
 	ProjectileMovementComponent->bRotationFollowsVelocity = true;
 	// Bullets are client-predicted; movement replication is unnecessary bandwidth.
@@ -52,6 +57,12 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 	// The capsule round a soldier stops the bullet before it reaches the body, and a capsule has no bones:
 	// rifle bullets almost never counted as headshots. Follow the bullet on into the body to find the bone it really hits.
 	FHitResult Hit = FirstHit;
+	// Started inside somebody, muzzle against the chest: a hit like any other. It bled and did nothing
+	if (Hit.bBlockingHit && Hit.bStartPenetrating && Cast<AShooterCharacter>(OtherActor))
+	{
+		Hit.bStartPenetrating = false;
+		Hit.ImpactPoint = Hit.Location = GetActorLocation();
+	}
 	if (const AShooterCharacter* Body = Cast<AShooterCharacter>(OtherActor); Body && OtherComp == Body->GetCapsuleComponent() && Body->GetMesh())
 	{
 		const FVector Way = GetActorForwardVector();
@@ -135,13 +146,15 @@ void AProjectileBullet::OnHit(UPrimitiveComponent *HitCom, AActor *OtherActor, U
 			AShooterPlayerController* OwnerPlayerController = Cast<AShooterPlayerController>(OwnerController);
 			if (bUseServerSideRewind && OwnerPlayerController && OwnerCharacter->GetLagCompansationComponent() && OwnerCharacter->IsLocallyControlled() && HitCharacter)
 			{
+				UE_LOG(LogTemp, Verbose, TEXT("[Claim] sent: %s"), *Hit.BoneName.ToString());
 				OwnerCharacter->GetLagCompansationComponent()->ProjectileServerScoreRequest(
 					HitCharacter, TraceStart, InitialVelocity,
-					OwnerPlayerController->GetServerTime() - OwnerPlayerController->SingleTripTime);
+					OwnerPlayerController->GetServerTime() - OwnerPlayerController->SingleTripTime,
+					Hit.BoneName == FName("head") || Hit.BoneName == FName("neck_01"));
 			}
 		}
 	}
-	else if (HasAuthority() && !bUseServerSideRewind)
+	else if (HasAuthority() && !bUseServerSideRewind && !bOnlyShow)
 	{
 		// Shooter's pawn/weapon chain is gone (died, weapon dropped): still apply damage with the controller cached at
 		// spawn so the bullet keeps its damage and kill credit (BUG-067).
@@ -184,15 +197,25 @@ void AProjectileBullet::Destroyed()
 			AShotMarks::Blood(this, Stopped, GetActorForwardVector(), FMath::Clamp(damage / 28.f, 0.8f, 1.3f));
 		}
 		ImpactParticles = nullptr;   // the old sparks: walls have their marks, soldiers bleed a little
+		// The marks and the blood play what the bullet hit: the old sound of every bullet came on top of it
+		if (const UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this); Audio && Audio->HasSet(TEXT("Hit_Stone"))) ImpactSound = nullptr;
 	}
 	Super::Destroyed();
 }
 
 void AProjectileBullet::BeginPlay()
 {
+	Tracer = nullptr;   // hung on the bullet nobody ever saw it: AShotMarks::Streak
 	Super::BeginPlay();
 	// Bullets fly straight to the aim point; with drop they landed over a metre low at 100 m. The rewind check assumes the same.
-	if (ProjectileMovementComponent) ProjectileMovementComponent->ProjectileGravityScale = 0.f;
+	if (ProjectileMovementComponent)
+	{
+		ProjectileMovementComponent->ProjectileGravityScale = 0.f;
+		// The blueprints had a speed each in here (200 and 450 m/s) and the rewind check a third one: the same shot was three shots
+		ProjectileMovementComponent->InitialSpeed = ProjectileMovementComponent->MaxSpeed = InitialSpeed;
+		ProjectileMovementComponent->Velocity = GetActorForwardVector() * InitialSpeed;
+		ProjectileMovementComponent->UpdateComponentVelocity();
+	}
 
 	//FPredictProjectilePathParams PathParams;
 	//PathParams.bTraceWithChannel = true;

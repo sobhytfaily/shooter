@@ -63,6 +63,29 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 BuildWeaponMesh(class USkeletalMesh* Mesh, const TArray<class UStaticMesh*>& Parts, const TArray<FName>& Bones, FTransform Fit, class UMaterialInterface* Material);
 
+	/** Every triangle of a gun's mesh at rest, three corners each, in the axes of the mesh: to measure where things can be put on it. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static TArray<FVector> SkeletalTriangles(class USkeletalMesh* Mesh);
+
+	/** A copy of a weapon part (kept in memory only) grown round a point, both in the part's own numbers: for BuildWeaponMesh. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static class UStaticMesh* GrownPart(class UStaticMesh* Part, FVector About, float Size);
+
+	/** Fills Mesh from a file written by docs/weapons/knives/knife_models.py: corners with their own normals and colours, one slot for each material, smaller copies for far away. Returns its slots in order, empty on failure. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static TArray<FName> FillMesh(class UStaticMesh* Mesh, const FString& File);
+
+	/** Adds Others to Mesh as they stand, each with its own material slot (Looks: Mesh first, then the others; the same look shares a slot). Use on a duplicate. Returns its triangles, -1 on failure. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 JoinMeshes(class UStaticMesh* Mesh, const TArray<class UStaticMesh*>& Others, const TArray<class UMaterialInterface*>& Looks);
+
+	/**
+	 * Adds a solid with flat sides to a weapon mesh, moving with one bone: two outlines with as many corners each, joined side by side and closed at
+	 * both ends. For sights, rails and other small parts no pack has. Slot is made if missing. Returns the triangles added, -1 = failed.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Editor")
+	static int32 AddWeaponSolid(class USkeletalMesh* Mesh, FName Bone, FName Slot, class UMaterialInterface* Material, const TArray<FVector>& From, const TArray<FVector>& To);
+
 	/** Adds or moves a socket on this mesh only (a skeleton socket of the same name is overridden by it). */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static bool SetMeshSocket(class USkeletalMesh* Mesh, FName Socket, FName Bone, FVector Location, FRotator Rotation);
@@ -106,7 +129,27 @@ public:
 	/** Adds a section at the end of a montage: Clip stretched to Seconds, with the ReloadFinished notify at FinishAt. An existing section of that name stays as it is. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static bool AddMontageSection(class UAnimMontage* Montage, FName Section, UAnimSequence* Clip, float Seconds, float FinishAt);
+	/** The same notify as one the montage already has, at At seconds of this section. Removes others of that name in the section first when bFirst */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static bool AddMontageNotify(class UAnimMontage* Montage, FName Section, const FString& Like, float At, bool bFirst);
+	/** What a montage is made of, a line each: "section <name> <start>" and "clip <start> <from> <to> <speed> <path>" */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static TArray<FString> DescribeMontage(const class UAnimMontage* Montage);
+	/** Builds the walking map of the open level completely, also without a window (the console command stops halfway there). Returns how many tiles it has. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 BuildNavigation();
+	/** Moves the joints of a physics asset to where the bones of this mesh are (same bone names, other proportions); shapes grow by Size. Returns how many joints. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 FitJoints(class UPhysicsAsset* Asset, USkeletalMesh* Mesh, float Size);
 	/** The root bone's reference-pose rotation of the sequence's skeleton. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static FRotator GetRefRootRotation(UAnimSequence* Sequence);
+
+	/** Writes a skinned mesh as text, for the tools that work on it: B bones, V places with their weights, T triangles with their slot */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static bool WriteSkinned(USkeletalMesh* Mesh, const FString& File);
+
+	/** The sleeves of From with other hands: what hangs on these bones is taken off and the hands in File (docs/characters/hands/hand.js) put on. Returns the triangles, -1 on failure */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 FillHands(USkeletalMesh* Mesh, USkeletalMesh* From, const FString& File, const TArray<FName>& Off, float OffWeight = 0.5f);
 };

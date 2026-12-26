@@ -22,12 +22,19 @@ public:
 	/** Who is being watched. Null: the body, or nobody is left */
 	class AShooterCharacter* GetWatched() const { return Watched.Get(); }
 	/** Right after the death the view is still the soldier's own */
-	bool IsWithBody() const { return Age < BodySeconds; }
+	bool IsWithBody() const { return Age < BodySeconds && !bFlung; }
 	float GetAge() const { return Age; }
 
 	static constexpr float BodySeconds = 1.9f;
+	static constexpr float FlungSeconds = 2.9f;   // the body is taken away after 3
 
 private:
+	/** The bomb got the own soldier: seen from outside, flying, with the fire behind */
+	bool Fly(float DeltaTime, const AShooterCharacter* Mine);
+	bool bFlung = false;
+	FVector Follow = FVector::ZeroVector;
+	FVector Side = FVector::ZeroVector;           // where the camera is from there
+	float Steep = -20.f, Off = -1.f;              // around a bomb that went off: how much from above, how far away
 	void Step(int32 Way);
 	bool CanWatch(const AShooterCharacter* Who) const;
 

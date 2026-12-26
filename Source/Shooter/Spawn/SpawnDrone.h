@@ -1,4 +1,4 @@
-// A small drone prints the soldiers into the world, feet first, and takes the fallen apart again.
+// A small drone prints the soldiers into the world, feet first. The fallen stay on the ground (FallenBody.h).
 // Looks only: every machine makes its own, nothing is replicated.
 
 #pragma once
@@ -13,8 +13,9 @@ class SHOOTER_API ASpawnDrone : public AActor
 	GENERATED_BODY()
 public:
 	ASpawnDrone();
-	/** Print: builds the soldier up. Otherwise it takes a fallen one apart */
-	static ASpawnDrone* Send(class AShooterCharacter* Soldier, bool bPrint);
+	static ASpawnDrone* Send(class AShooterCharacter* Soldier);
+	/** Look with the picture and the colour of the clothes in Own */
+	static class UMaterialInstanceDynamic* Dress(class UMaterialInterface* Look, UMaterialInterface* Own, UObject* Outer);
 	virtual void Tick(float DeltaTime) override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	/** Everything solid at once; the drone leaves */
@@ -24,11 +25,9 @@ private:
 	// Coming down, scanning, done: seconds from the start
 	static constexpr float PrintStart = 0.1f;
 	static constexpr float PrintEnd = 0.85f;
-	static constexpr float TakeStart = 1.0f;
-	static constexpr float TakeEnd = 2.2f;
 	static constexpr float LeaveSeconds = 1.1f;
 
-	void Wrap(class UMeshComponent* Mesh, TObjectPtr<class UMaterialInterface>& Own, TObjectPtr<class UMaterialInstanceDynamic>& Copy);
+	void Wrap(class UMeshComponent* Mesh, TObjectPtr<UMaterialInterface>& Own, TObjectPtr<UMaterialInstanceDynamic>& Copy);
 	void Unwrap();
 	void SetFront(float Z);
 
@@ -56,7 +55,6 @@ private:
 
 	TWeakObjectPtr<AShooterCharacter> Soldier;
 	TWeakObjectPtr<class AWeapon> Held;
-	bool bPrint = true;
 	bool bDone = false;
 	float Age = 0.f;
 	float LeftAt = 0.f;

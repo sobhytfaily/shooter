@@ -3,6 +3,20 @@
 #include "Components/CapsuleComponent.h"
 #include "Engine/ScopedMovementUpdate.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/Weapon.h"
+#include "Shooter/ShooterComponent/CombatComponent.h"
+#include "Shooter/Knife/KnifeComponent.h"
+
+void UShooterMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	// Everybody has moved, and the bodies are not posed yet
+	if (AShooterCharacter* Shooter = Cast<AShooterCharacter>(CharacterOwner)) 
+	{
+		Shooter->KeepBackOffWall(DeltaTime);
+		Shooter->SmoothStairs(DeltaTime);
+	}
+}
 
 float UShooterMovementComponent::GetMaxSpeed() const
 {
@@ -45,6 +59,7 @@ void UShooterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 
 	bWantsToSprint = (Flags & FSavedMove_Character::FLAG_Custom_0) != 0;
 	bWantsToAim = (Flags & FSavedMove_Character::FLAG_Custom_1) != 0;
+	bWantsKnife = (Flags & FSavedMove_Character::FLAG_Custom_2) != 0;
 
 	// Server: the client's sprint request is validated (T-0007 / NET-003) and mirrored into bIsSprinting
 	if (AShooterCharacter* ShooterOwner = Cast<AShooterCharacter>(CharacterOwner))
@@ -52,6 +67,7 @@ void UShooterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 		if (ShooterOwner->HasAuthority())
 		{
 			bWantsToSprint = ShooterOwner->ServerValidateSprintMove(bWantsToSprint, bWantsToAim);
+			if (ShooterOwner->GetKnife()) bWantsKnife = ShooterOwner->GetKnife()->AllowsPace(bWantsKnife);
 		}
 	}
 }
@@ -73,6 +89,7 @@ void UShooterMovementComponent::FSavedMove_Shooter::Clear()
 	Super::Clear();
 	bSavedWantsToSprint = false;
 	bSavedWantsToAim = false;
+	bSavedWantsKnife = false;
 }
 
 uint8 UShooterMovementComponent::FSavedMove_Shooter::GetCompressedFlags() const
@@ -86,6 +103,10 @@ uint8 UShooterMovementComponent::FSavedMove_Shooter::GetCompressedFlags() const
 	{
 		Result |= FLAG_Custom_1;
 	}
+	if (bSavedWantsKnife)
+	{
+		Result |= FLAG_Custom_2;
+	}
 	return Result;
 }
 
@@ -94,7 +115,8 @@ bool UShooterMovementComponent::FSavedMove_Shooter::CanCombineWith(const FSavedM
 	const FSavedMove_Shooter* Other = static_cast<const FSavedMove_Shooter*>(NewMove.Get());
 	if (Other == nullptr
 		|| bSavedWantsToSprint != Other->bSavedWantsToSprint
-		|| bSavedWantsToAim != Other->bSavedWantsToAim)
+		|| bSavedWantsToAim != Other->bSavedWantsToAim
+		|| bSavedWantsKnife != Other->bSavedWantsKnife)
 	{
 		return false;
 	}
@@ -109,6 +131,7 @@ void UShooterMovementComponent::FSavedMove_Shooter::SetMoveFor(ACharacter* C, fl
 	{
 		bSavedWantsToSprint = Movement->bWantsToSprint;
 		bSavedWantsToAim = Movement->bWantsToAim;
+		bSavedWantsKnife = Movement->bWantsKnife;
 	}
 }
 
@@ -120,12 +143,36 @@ void UShooterMovementComponent::FSavedMove_Shooter::PrepMoveFor(ACharacter* C)
 	{
 		Movement->bWantsToSprint = bSavedWantsToSprint;
 		Movement->bWantsToAim = bSavedWantsToAim;
+		Movement->bWantsKnife = bSavedWantsKnife;
 	}
 }
 
 FSavedMovePtr UShooterMovementComponent::FNetworkPredictionData_Client_Shooter::AllocateNewMove()
 {
 	return MakeShared<FSavedMove_Shooter>();
+}
+
+namespace
+{
+	const AWeapon* InHands(const ACharacter* Owner)
+	{
+		const AShooterCharacter* Shooter = Cast<AShooterCharacter>(Owner);
+		if (Shooter && Shooter->RunsWithKnife()) return nullptr;   // light hands: the gun on the back does not hold one down
+		return Shooter && Shooter->GetCombat() ? Shooter->GetCombat()->GetHudEquippedWeapon() : nullptr;
+	}
+}
+
+bool UShooterMovementComponent::DoJump(bool bReplayingMoves, float DeltaTime)
+{
+	const AWeapon* Held = InHands(CharacterOwner);
+	const TGuardValue<float> Keep(JumpZVelocity, JumpZVelocity * (Held ? FMath::Sqrt(Held->GetJumpHeight()) : 1.f));   // twice the speed, four times the height
+	return Super::DoJump(bReplayingMoves, DeltaTime);
+}
+
+float UShooterMovementComponent::GetSlidePush() const
+{
+	const AWeapon* Held = InHands(CharacterOwner);
+	return SlideEnterImpulse * (Held ? Held->GetSlidePush() : 1.f);
 }
 
 // ============================================================ Sliding
@@ -164,6 +211,7 @@ bool UShooterMovementComponent::CanStartSlide() const
 
 void UShooterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
 {
+	if (AShooterCharacter* Climber = Cast<AShooterCharacter>(CharacterOwner); Climber && Climber->IsOnLadderState()) Climber->BeforeClimbMove(Acceleration.Z, DeltaSeconds);
 	// A fresh crouch request while running fast becomes a slide (checked before Super crouches us)
 	if ((MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking) && !IsCrouching() && Velocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed()))
 	{
@@ -183,7 +231,7 @@ void UShooterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSe
 		if (bSlideOnLand && bWantsToCrouch && (MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking) && bReady && bForward
 			&& LandVelocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed() * 0.9f))
 		{
-			Velocity = Dir * (LandVelocity.Size2D() + SlideEnterImpulse);
+			Velocity = Dir * (LandVelocity.Size2D() + GetSlidePush());
 			SetMovementMode(MOVE_Custom, CMOVE_Slide);
 		}
 		bSlideOnLand = false;
@@ -193,7 +241,7 @@ void UShooterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSe
 	{
 		const float EntrySpeed = FMath::Max(Velocity.Size2D(), LastFastSpeed);
 		const FVector Dir = Velocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed()) ? Velocity.GetSafeNormal2D() : LastFastDir;
-		Velocity = Dir * (EntrySpeed + SlideEnterImpulse) + FVector(0.f, 0.f, Velocity.Z);
+		Velocity = Dir * (EntrySpeed + GetSlidePush()) + FVector(0.f, 0.f, Velocity.Z);
 		SetMovementMode(MOVE_Custom, CMOVE_Slide);
 		UE_LOG(LogTemp, Verbose, TEXT("[Slide] start speed=%.0f role=%d"), Velocity.Size2D(), (int32)CharacterOwner->GetLocalRole());
 	}
@@ -320,6 +368,8 @@ void UShooterMovementComponent::CalcVelocity(float DeltaTime, float Friction, bo
 {
 	Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
 	const AShooterCharacter* Shooter = Cast<AShooterCharacter>(CharacterOwner);
+	if (Shooter && MovementMode == MOVE_Flying && Shooter->GetClimbOverVelocity(DeltaTime, Velocity)) return;
+	if (Shooter && MovementMode == MOVE_Flying && Shooter->IsLadderHeldBack()) Velocity.Z = FMath::Min(Velocity.Z, 0.);
 	if (Shooter == nullptr || MovementMode != MOVE_Flying || !Shooter->IsOnLadderState() || !Shooter->GetLadder().bValid || Shooter->bLinkOver || Acceleration.SizeSquared2D() > 1.f) return;
 	const FVector Way = (Shooter->GetLadder().Stand() - UpdatedComponent->GetComponentLocation()) * FVector(1., 1., 0.);
 	const FVector Pull = (Way * 9.f).GetClampedToMaxSize(260.f);
@@ -349,6 +399,9 @@ void UShooterMovementComponent::HandleImpact(const FHitResult& Hit, float TimeSl
 		|| Top.bStartPenetrating || !IsWalkable(Top)) return;
 	const float Lift = Top.ImpactPoint.Z - Feet + 1.f;
 	if (Lift <= 0.f || Lift > MaxStepHeight + 1.f) return;
+	// Stairs, and crates from the ground, but no pulling up onto balconies and roofs: the floor below has to be within a plain jump and a step
+	FHitResult Under;
+	if (!GetWorld()->LineTraceSingleByChannel(Under, FVector(Here.X, Here.Y, Feet + 2.f), FVector(Here.X, Here.Y, Top.ImpactPoint.Z - StepReach), UpdatedComponent->GetCollisionObjectType(), Params)) return;
 
 	FScopedMovementUpdate Step(UpdatedComponent, EScopedUpdate::DeferredUpdates);
 	FHitResult Up;
@@ -364,6 +417,7 @@ void UShooterMovementComponent::HandleImpact(const FHitResult& Hit, float TimeSl
 void UShooterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
 {
 	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+	if (AShooterCharacter* Climber = Cast<AShooterCharacter>(CharacterOwner); Climber && Climber->IsClimbingOver()) Climber->AfterClimbMove();
 	if (PendingRise <= 0.f) return;
 	if (IsMovingOnGround())
 	{
@@ -371,6 +425,12 @@ void UShooterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVec
 		SetMovementMode(MOVE_Falling);
 	}
 	PendingRise = 0.f;
+}
+
+bool UShooterMovementComponent::CanWalkOffLedges() const
+{
+	if (bCanWalkOffLedges && IsCrouching() && CharacterOwner && CharacterOwner->IsPlayerControlled()) return true;
+	return Super::CanWalkOffLedges();
 }
 
 bool UShooterMovementComponent::CanCrouchInCurrentState() const

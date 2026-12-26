@@ -2,6 +2,8 @@
 
 #include "BulletShell.h"
 #include "Kismet/GameplayStatics.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
+#include "Shooter/Weapon/ShotMarks.h"
 #include "Sound/SoundCue.h"
 
 ABulletShell::ABulletShell()
@@ -48,8 +50,17 @@ void ABulletShell::OnHit(
 		return;
 	}
 
-	// Play sound if set, with null check
-	if (ShellSound != nullptr)
+	UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+	if (Audio && Audio->HasSet(TEXT("Shell_Stone")))
+	{
+		// Brass on what it falls on; the bigger the case, the deeper
+		const FString Floor = AShotMarks::SoundOf(OtherComp);
+		const TCHAR* Set = Floor == TEXT("Metal") || Floor == TEXT("Steel") ? TEXT("Shell_Metal") : Floor == TEXT("Wood") ? TEXT("Shell_Wood")
+			: Floor == TEXT("Dirt") || Floor == TEXT("Grass") || Floor == TEXT("Cloth") ? TEXT("Shell_Soft") : TEXT("Shell_Stone");
+		const float Long = CasingMesh->Bounds.BoxExtent.GetMax() * 2.f;
+		Audio->PlayWorld(Set, GetActorLocation(), 0.8f, ECarry::Tiny, FMath::GetMappedRangeValueClamped(FVector2D(2.f, 7.f), FVector2D(1.12f, 0.82f), Long));
+	}
+	else if (ShellSound != nullptr)
 	{
 		UGameplayStatics::PlaySoundAtLocation(
 			this,

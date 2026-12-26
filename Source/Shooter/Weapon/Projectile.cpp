@@ -112,15 +112,17 @@ void AProjectile::StartVisualsAt(const FVector& From, float DarkFor)
 		Child->AddWorldOffset(VisualOffset);
 	}
 	VisualAge = 0.f;
+	VisualFrom = GetActorLocation();
 	SetActorTickEnabled(true);
 }
 
 void AProjectile::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-	constexpr float SlideTime = 0.12f;
+	constexpr float SlideTime = 0.12f, SlideWay = 1800.f;
 	VisualAge += DeltaTime;
-	const float Left = FMath::Max(0.f, 1.f - VisualAge / SlideTime);
+	// By the way flown as well: a rifle bullet is there long before the time is up, and its trail would end beside the hole
+	const float Left = FMath::Max(0.f, 1.f - FMath::Max(VisualAge / SlideTime, (float)FVector::Dist(VisualFrom, GetActorLocation()) / SlideWay));
 	for (const FVisual& Visual : Visuals)
 	{
 		USceneComponent* Component = Visual.Component.Get();
@@ -265,7 +267,7 @@ void AProjectile::Destroyed()
 		{
 			UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), ImpactParticles, GetActorTransform());
 		}
-		if (ImpactSound)
+		if (ImpactSound && !bBlastHeard)
 		{
 			UGameplayStatics::PlaySoundAtLocation(this, ImpactSound, GetActorLocation());
 		}

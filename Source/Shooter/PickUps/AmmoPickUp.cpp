@@ -8,11 +8,18 @@
 void AAmmoPickUp::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
 	Super::OnSphereOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex, bFromSweep, SweepResult);
-	if (bConsumed || !HasAuthority())
+	if (bConsumed) return;
+	AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(OtherActor);
+	if (!HasAuthority())
 	{
+		// The server decides, this only shows it at once to whoever walks into it
+		UCombatComponent* Combat = ShooterCharacter && ShooterCharacter->IsLocallyControlled() ? ShooterCharacter->getCombatComponent() : nullptr;
+		if (Combat == nullptr || !Combat->PredictAmmo(this, weaponType, AmmoAmount)) return;
+		EarlyBy = ShooterCharacter;
+		UE_LOG(LogTemp, Verbose, TEXT("[Ammo] %s taken early, now %d carried"), *GetName(), Combat->GetHudCarriedAmmo());
+		TakeEarly(ShooterCharacter);
 		return;
 	}
-	AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(OtherActor);
 	if (ShooterCharacter)
 	{
 		UCombatComponent* ShooterCombat = ShooterCharacter->getCombatComponent();
@@ -23,4 +30,11 @@ void AAmmoPickUp::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AAct
 			Destroy();
 		}
 	}
+}
+
+void AAmmoPickUp::GiveBack()
+{
+	Super::GiveBack();
+	if (UCombatComponent* Combat = EarlyBy.IsValid() ? EarlyBy->getCombatComponent() : nullptr) Combat->ForgetAmmo(this);
+	UE_LOG(LogTemp, Verbose, TEXT("[Ammo] %s was not given, back again"), *GetName());
 }

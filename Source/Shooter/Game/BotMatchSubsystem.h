@@ -37,9 +37,13 @@ struct FBotMatchSettings
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
 	EBotMatchMode Mode = EBotMatchMode::FreeForAll;
 
-	// Map asset name under /Game/Maps (ShooterMap, Teams, CaptureTheFlag)
+	// Map asset name under /Game/Maps (ShooterMap, Teams, CaptureTheFlag). The one that is played now or was last
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
 	FName Map = FName(TEXT("ShooterMap"));
+
+	// The map picked in the menu. None: the maps of the mode come in turn
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
+	FName MapChoice;
 
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match", meta = (ClampMin = "1", ClampMax = "15"))
 	int32 BotCount = 5;
@@ -78,7 +82,6 @@ class SHOOTER_API UBotMatchSubsystem : public UGameInstanceSubsystem
 	GENERATED_BODY()
 public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
-	virtual void Deinitialize() override;
 
 	UFUNCTION(BlueprintPure, Category = "Bot Match")
 	FBotMatchSettings GetSettings() const { return Settings; }
@@ -91,7 +94,15 @@ public:
 
 	// Maps that can host the mode (CTF needs flags, team modes need team starts)
 	UFUNCTION(BlueprintPure, Category = "Bot Match")
-	TArray<FName> GetMapsForMode(EBotMatchMode Mode) const;
+	TArray<FName> GetMapsForMode(EBotMatchMode Mode) const { return MapsOf(Mode); }
+	static const TArray<FName>& MapsOf(EBotMatchMode Mode);
+	/** The name players see */
+	static const TCHAR* NameOfMap(FName Map);
+	/** The map for the next match: Choice if the mode has it, else the one after the last that was played in this mode, also after a restart of the game */
+	static FName TakeNextMap(EBotMatchMode Mode, FName Choice);
+	/** What the player of this machine picked for the mode, for a bot match or for hosting */
+	FName GetMapChoice(EBotMatchMode Mode, bool bOnline) const;
+	const FSoftClassPath& GetGameModeFor(EBotMatchMode Mode) const;
 	// Capture the Flag is switched off for now; its code and map stay
 	static bool IsModeOffered(EBotMatchMode Mode) { return Mode != EBotMatchMode::CaptureTheFlag; }
 
@@ -110,6 +121,11 @@ public:
 	EBotDifficulty GetBotSkill() const;
 	// Players plus bots such a match has in total
 	int32 GetOnlineSize() const;
+	// And this many bots at most
+	int32 GetOnlineBots() const;
+
+	// The shooting range: alone and offline, no bots of the bot manager. Counts as a bot match only for the way back to the menu
+	void StartRange();
 
 	// Leaves the bot match and opens the main menu. Never touches online sessions.
 	UFUNCTION(BlueprintCallable, Category = "Bot Match")
@@ -134,12 +150,8 @@ protected:
 private:
 	FBotMatchSettings Settings;
 	bool bBotMatchActive = false;
-	FDelegateHandle MenuHandle;
-	FDelegateHandle SettingsHandle;
-	void OpenSettingsPanel(class UMenu* Menu);
 
 	static const FString SaveSlotName;
 	void SanitizeSettings(FBotMatchSettings& InOut) const;
 	void SaveSettings() const;
-	const FSoftClassPath& GetGameModeFor(EBotMatchMode Mode) const;
 };

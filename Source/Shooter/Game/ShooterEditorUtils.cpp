@@ -1,4 +1,7 @@
 #include "ShooterEditorUtils.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/PhysicsConstraintTemplate.h"
+#include "PhysicsEngine/SkeletalBodySetup.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimationAsset.h"
@@ -11,6 +14,10 @@
 #include "Engine/World.h"
 #if WITH_EDITOR
 #include "Editor.h"
+#include "EngineUtils.h"
+#include "NavigationSystem.h"
+#include "NavMesh/RecastNavMesh.h"
+#include "StaticMeshCompiler.h"
 #include "AnimGraphNode_AssetPlayerBase.h"
 #include "AnimGraphNode_Fabrik.h"
 #include "AnimGraphNode_TransitionResult.h"
@@ -25,6 +32,7 @@
 #include "MeshDescription.h"
 #include "SkeletalMeshAttributes.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshOperations.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Distributions/DistributionFloatConstant.h"
 #include "Particles/Light/ParticleModuleLight.h"
@@ -568,6 +576,154 @@ TArray<FString> UShooterEditorUtils::MeshPiecesInBox(USkeletalMesh* Mesh, FBox R
 	return Out;
 }
 
+TArray<FVector> UShooterEditorUtils::SkeletalTriangles(USkeletalMesh* Mesh)
+{
+	TArray<FVector> Out;
+#if WITH_EDITOR
+	FMeshDescription Desc;
+	if (Mesh == nullptr || !Mesh->CloneMeshDescription(0, Desc)) return Out;
+	const auto Positions = FSkeletalMeshAttributes(Desc).GetVertexPositions();
+	for (const FTriangleID Triangle : Desc.Triangles().GetElementIDs())
+	{
+		for (const FVertexInstanceID Corner : Desc.GetTriangleVertexInstances(Triangle)) Out.Add(FVector(Positions[Desc.GetVertexInstanceVertex(Corner)]));
+	}
+#endif
+	return Out;
+}
+
+UStaticMesh* UShooterEditorUtils::GrownPart(UStaticMesh* Part, FVector About, float Size)
+{
+#if WITH_EDITOR
+	UStaticMesh* Grown = Part ? DuplicateObject<UStaticMesh>(Part, GetTransientPackage()) : nullptr;
+	FMeshDescription* Desc = Grown ? Grown->GetMeshDescription(0) : nullptr;
+	if (Desc == nullptr) return nullptr;
+	auto Positions = FStaticMeshAttributes(*Desc).GetVertexPositions();
+	for (const FVertexID Vertex : Desc->Vertices().GetElementIDs()) Positions[Vertex] = FVector3f(About + (FVector(Positions[Vertex]) - About) * Size);
+	return Grown;
+#else
+	return nullptr;
+#endif
+}
+
+int32 UShooterEditorUtils::JoinMeshes(UStaticMesh* Mesh, const TArray<UStaticMesh*>& Others, const TArray<UMaterialInterface*>& Looks)
+{
+#if WITH_EDITOR
+	FMeshDescription* Desc = Mesh ? Mesh->GetMeshDescription(0) : nullptr;
+	if (Desc == nullptr || Looks.Num() != Others.Num() + 1) return -1;
+	const auto SlotOf = [](const UMaterialInterface* Look) { return Look ? Look->GetFName() : FName(TEXT("None")); };
+	Mesh->Modify();
+	for (const FPolygonGroupID Group : Desc->PolygonGroups().GetElementIDs()) FStaticMeshAttributes(*Desc).GetPolygonGroupMaterialSlotNames()[Group] = SlotOf(Looks[0]);
+	for (int32 i = 0; i < Others.Num(); ++i)
+	{
+		const FMeshDescription* Source = Others[i] ? Others[i]->GetMeshDescription(0) : nullptr;
+		if (Source == nullptr) return -1;
+		FMeshDescription Part = *Source;
+		for (const FPolygonGroupID Group : Part.PolygonGroups().GetElementIDs()) FStaticMeshAttributes(Part).GetPolygonGroupMaterialSlotNames()[Group] = SlotOf(Looks[i + 1]);
+		FStaticMeshOperations::FAppendSettings Settings;
+		FStaticMeshOperations::AppendMeshDescription(Part, *Desc, Settings);
+	}
+	TArray<FStaticMaterial> Slots;
+	for (UMaterialInterface* Look : Looks)
+	{
+		if (!Slots.ContainsByPredicate([&](const FStaticMaterial& Slot) { return Slot.MaterialInterface == Look; })) Slots.Emplace(Look, SlotOf(Look), SlotOf(Look));
+	}
+	Mesh->SetStaticMaterials(Slots);
+	Mesh->GetSectionInfoMap().Clear();
+	for (int32 i = 0; i < Slots.Num(); ++i) Mesh->GetSectionInfoMap().Set(0, i, FMeshSectionInfo(i));
+	const int32 Triangles = Desc->Triangles().Num();
+	Mesh->CommitMeshDescription(0);
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	return Triangles;
+#else
+	return -1;
+#endif
+}
+
+TArray<FName> UShooterEditorUtils::FillMesh(UStaticMesh* Mesh, const FString& File)
+{
+	TArray<FName> Names;
+#if WITH_EDITOR
+	TArray<uint8> Bytes;
+	if (Mesh == nullptr || !FFileHelper::LoadFileToArray(Bytes, *File)) return Names;
+	int32 At = 0;
+	auto Take = [&](void* To, int32 Size) { if (At + Size > Bytes.Num()) return false; FMemory::Memcpy(To, Bytes.GetData() + At, Size); At += Size; return true; };
+	uint32 Mark = 0, Groups = 0;
+	if (!Take(&Mark, 4) || Mark != 0x48534D4B || !Take(&Groups, 4)) return Names;
+	FMeshDescription Desc;
+	FStaticMeshAttributes Out(Desc);
+	Out.Register();
+	auto Positions = Out.GetVertexPositions();
+	auto Normals = Out.GetVertexInstanceNormals();
+	auto Colors = Out.GetVertexInstanceColors();
+	auto UVs = Out.GetVertexInstanceUVs();
+	struct FCorner { FVector3f Place, Way; uint8 Colour[4]; FVector2f Uv; };
+	for (uint32 i = 0; i < Groups; ++i)
+	{
+		uint32 Length = 0, Corners = 0, Triangles = 0;
+		ANSICHAR Name[64] = {};
+		if (!Take(&Length, 4) || Length > 60 || !Take(Name, Length) || !Take(&Corners, 4) || !Take(&Triangles, 4)) return {};
+		const FPolygonGroupID Group = Desc.CreatePolygonGroup();
+		Names.Add(Name);
+		Out.GetPolygonGroupMaterialSlotNames()[Group] = Names.Last();
+		TArray<FCorner> All;
+		TArray<FVertexID> Points;
+		for (uint32 k = 0; k < Corners; ++k)
+		{
+			FCorner& Each = All.AddDefaulted_GetRef();
+			if (!Take(&Each.Place, 12) || !Take(&Each.Way, 12) || !Take(Each.Colour, 4) || !Take(&Each.Uv, 8)) return {};
+			Points.Add(Desc.CreateVertex());
+			Positions[Points.Last()] = Each.Place;
+		}
+		for (uint32 k = 0; k < Triangles; ++k)
+		{
+			uint32 Ids[3];
+			if (!Take(Ids, 12) || FMath::Max3(Ids[0], Ids[1], Ids[2]) >= Corners) return {};
+			if (Ids[0] == Ids[1] || Ids[1] == Ids[2] || Ids[2] == Ids[0]) continue;   // no surface, and the engine stops at it
+			FVertexInstanceID Made[3];
+			for (int32 c = 0; c < 3; ++c)
+			{
+				const FCorner& Each = All[Ids[c]];
+				Made[c] = Desc.CreateVertexInstance(Points[Ids[c]]);
+				Normals[Made[c]] = Each.Way;
+				Colors[Made[c]] = FVector4f(Each.Colour[0], Each.Colour[1], Each.Colour[2], Each.Colour[3]) / 255.f;
+				UVs.Set(Made[c], 0, Each.Uv);
+			}
+			Desc.CreateTriangle(Group, Made);
+		}
+	}
+	Mesh->Modify();
+	TArray<FStaticMaterial> Slots;
+	for (const FName Name : Names)
+	{
+		UMaterialInterface* Old = nullptr;
+		for (const FStaticMaterial& Slot : Mesh->GetStaticMaterials()) if (Slot.MaterialSlotName == Name) Old = Slot.MaterialInterface;
+		Slots.Emplace(Old, Name, Name);
+	}
+	Mesh->SetStaticMaterials(Slots);
+	const float Shares[] = { 1.f, 0.38f, 0.12f, 0.035f };
+	Mesh->SetNumSourceModels(UE_ARRAY_COUNT(Shares));
+	Mesh->bAutoComputeLODScreenSize = false;
+	Mesh->GetSectionInfoMap().Clear();
+	for (int32 Lod = 0; Lod < UE_ARRAY_COUNT(Shares); ++Lod)
+	{
+		FStaticMeshSourceModel& Model = Mesh->GetSourceModel(Lod);
+		Model.BuildSettings.bRecomputeNormals = false;
+		Model.BuildSettings.bRecomputeTangents = true;
+		Model.BuildSettings.bUseHighPrecisionTangentBasis = true;   // polished steel shows every step
+		Model.BuildSettings.bGenerateLightmapUVs = false;
+		Model.ReductionSettings.PercentTriangles = Shares[Lod];
+		Model.ScreenSize = Lod == 0 ? 1.f : Lod == 1 ? 0.16f : Lod == 2 ? 0.06f : 0.025f;
+		for (int32 i = 0; i < Slots.Num(); ++i) Mesh->GetSectionInfoMap().Set(Lod, i, FMeshSectionInfo(i));
+	}
+	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+	Mesh->CommitMeshDescription(0);
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+#endif
+	return Names;
+}
+
 int32 UShooterEditorUtils::BuildWeaponMesh(USkeletalMesh* Mesh, const TArray<UStaticMesh*>& Parts, const TArray<FName>& Bones, FTransform Fit, UMaterialInterface* Material)
 {
 #if WITH_EDITOR
@@ -681,6 +837,88 @@ int32 UShooterEditorUtils::ScaleEffectLights(UParticleSystem* Effect, float Radi
 	return Changed;
 }
 
+int32 UShooterEditorUtils::AddWeaponSolid(USkeletalMesh* Mesh, FName Bone, FName Slot, UMaterialInterface* Material, const TArray<FVector>& From, const TArray<FVector>& To)
+{
+#if WITH_EDITOR
+	FMeshDescription Desc;
+	const int32 Num = From.Num();
+	const int32 BoneIndex = Mesh ? Mesh->GetRefSkeleton().FindBoneIndex(Bone) : INDEX_NONE;
+	if (BoneIndex == INDEX_NONE || Num < 3 || To.Num() != Num || !Mesh->CloneMeshDescription(0, Desc)) return -1;
+	FSkeletalMeshAttributes Out(Desc);
+	auto Names = Out.GetPolygonGroupMaterialSlotNames();
+	FPolygonGroupID Group = INDEX_NONE;
+	for (const FPolygonGroupID Each : Desc.PolygonGroups().GetElementIDs()) if (Names[Each] == Slot) Group = Each;
+	if (Group == INDEX_NONE)
+	{
+		Group = Desc.CreatePolygonGroup();
+		Names[Group] = Slot;
+	}
+	auto Positions = Out.GetVertexPositions();
+	auto Normals = Out.GetVertexInstanceNormals();
+	auto Tangents = Out.GetVertexInstanceTangents();
+	auto Signs = Out.GetVertexInstanceBinormalSigns();
+	auto Colors = Out.GetVertexInstanceColors();
+	auto UVs = Out.GetVertexInstanceUVs();
+	FSkinWeightsVertexAttributesRef Weights = Out.GetVertexSkinWeights();
+	FVector Middle = FVector::ZeroVector;
+	TArray<FVertexID> Ids;
+	for (const TArray<FVector>* Loop : { &From, &To })
+	{
+		for (const FVector& Corner : *Loop)
+		{
+			const FVertexID New = Desc.CreateVertex();
+			Positions[New] = FVector3f(Corner);
+			const UE::AnimationCore::FBoneWeight Full(static_cast<FBoneIndexType>(BoneIndex), 1.f);
+			Weights.Set(New, MakeArrayView(&Full, 1));
+			Ids.Add(New);
+			Middle += Corner / (2. * Num);
+		}
+	}
+	int32 Triangles = 0;
+	auto Side = [&](FVertexID A, FVertexID B, FVertexID C)
+	{
+		const FVector P(Positions[A]), Q(Positions[B]), R(Positions[C]);
+		FVector Normal = FVector::CrossProduct(P - Q, R - Q).GetSafeNormal();
+		if (Normal.IsNearlyZero()) return;
+		if ((Normal | ((P + Q + R) / 3. - Middle)) < 0.) { Swap(B, C); Normal = -Normal; }
+		TArray<FVertexInstanceID> Corners;
+		for (const FVertexID Vertex : { A, B, C })
+		{
+			const FVertexInstanceID New = Desc.CreateVertexInstance(Vertex);
+			Normals[New] = FVector3f(Normal);
+			Tangents[New] = FVector3f(FVector::CrossProduct(Normal, FMath::Abs(Normal.Z) > 0.9 ? FVector::XAxisVector : FVector::ZAxisVector).GetSafeNormal());
+			Signs[New] = 1.f;
+			Colors[New] = FVector4f(1.f, 1.f, 1.f, 1.f);
+			UVs.Set(New, 0, FVector2f::ZeroVector);
+			Corners.Add(New);
+		}
+		Desc.CreatePolygon(Group, Corners);
+		++Triangles;
+	};
+	for (int32 i = 0; i < Num; ++i)
+	{
+		const int32 Next = (i + 1) % Num;
+		Side(Ids[i], Ids[Next], Ids[Num + Next]);
+		Side(Ids[i], Ids[Num + Next], Ids[Num + i]);
+		if (i > 0 && Next > 0) { Side(Ids[0], Ids[i], Ids[Next]); Side(Ids[Num], Ids[Num + i], Ids[Num + Next]); }
+	}
+
+	Mesh->Modify();
+	TArray<FSkeletalMaterial> Materials = Mesh->GetMaterials();
+	FSkeletalMaterial* Existing = Materials.FindByPredicate([&](const FSkeletalMaterial& M) { return M.MaterialSlotName == Slot; });
+	if (Existing) Existing->MaterialInterface = Material;
+	else Materials.Add(FSkeletalMaterial(Material, Slot, Slot));
+	Mesh->SetMaterials(Materials);
+	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+	if (!Mesh->CommitMeshDescription(0)) return -1;
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	return Triangles;
+#else
+	return -1;
+#endif
+}
+
 bool UShooterEditorUtils::SetMeshSocket(USkeletalMesh* Mesh, FName Socket, FName Bone, FVector Location, FRotator Rotation)
 {
 #if WITH_EDITOR
@@ -749,7 +987,15 @@ bool UShooterEditorUtils::AddMontageSection(UAnimMontage* Montage, FName Section
 {
 #if WITH_EDITOR
 	if (Montage == nullptr || Clip == nullptr || Seconds <= 0.f || Montage->SlotAnimTracks.Num() == 0) return false;
-	if (Montage->GetSectionIndex(Section) != INDEX_NONE) return true;
+	// The engine links a new last section behind the one before it, which would then play on into another gun's reload: nothing leads into ours
+	auto Unlink = [Montage, Section]() { for (FCompositeSection& One : Montage->CompositeSections) if (One.NextSectionName == Section && One.SectionName != Section) One.NextSectionName = NAME_None; };
+	if (Montage->GetSectionIndex(Section) != INDEX_NONE)
+	{
+		Montage->Modify();
+		Unlink();
+		Montage->MarkPackageDirty();
+		return true;
+	}
 	const FAnimNotifyEvent* Finish = Montage->Notifies.FindByPredicate([](const FAnimNotifyEvent& E) { return E.NotifyName.ToString().Contains(TEXT("ReloadFinished")); });
 	if (Finish == nullptr) return false;
 	const FAnimNotifyEvent Copy = *Finish;
@@ -767,9 +1013,47 @@ bool UShooterEditorUtils::AddMontageSection(UAnimMontage* Montage, FName Section
 	const int32 Added = Montage->AddAnimCompositeSection(Section, Start);
 	if (Added == INDEX_NONE) return false;
 	Montage->CompositeSections[Added].NextSectionName = NAME_None;
+	Unlink();
 	FAnimNotifyEvent& Event = Montage->Notifies.Add_GetRef(Copy);
 	Event.Link(Montage, Start + FinishAt);
 	Event.TriggerTimeOffset = GetTriggerTimeOffsetForType(Montage->CalculateOffsetForNotify(Start + FinishAt));
+	Event.Guid = FGuid::NewGuid();
+	Montage->PostEditChange();
+	Montage->RefreshCacheData();
+	Montage->MarkPackageDirty();
+	return true;
+#else
+	return false;
+#endif
+}
+
+int32 UShooterEditorUtils::BuildNavigation()
+{
+	int32 Tiles = 0;
+#if WITH_EDITOR
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (World == nullptr) return 0;
+	FStaticMeshCompilingManager::Get().FinishAllCompilation();
+	FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::EditorMode);
+	FNavigationSystem::Build(*World);
+	for (TActorIterator<ARecastNavMesh> It(World); It; ++It) { It->MarkPackageDirty(); Tiles += It->GetNavMeshTilesCount(); }
+#endif
+	return Tiles;
+}
+
+bool UShooterEditorUtils::AddMontageNotify(UAnimMontage* Montage, FName Section, const FString& Like, float At, bool bFirst)
+{
+#if WITH_EDITOR
+	const int32 Index = Montage ? Montage->GetSectionIndex(Section) : INDEX_NONE;
+	const FAnimNotifyEvent* Found = Montage ? Montage->Notifies.FindByPredicate([&Like](const FAnimNotifyEvent& E) { return E.NotifyName.ToString().Contains(Like); }) : nullptr;
+	if (Index == INDEX_NONE || Found == nullptr) return false;
+	const FAnimNotifyEvent Copy = *Found;
+	const float Start = Montage->GetAnimCompositeSection(Index).GetTime();
+	Montage->Modify();
+	if (bFirst) Montage->Notifies.RemoveAll([&](const FAnimNotifyEvent& E) { return E.NotifyName == Copy.NotifyName && Montage->GetSectionIndexFromPosition(E.GetTriggerTime()) == Index; });
+	FAnimNotifyEvent& Event = Montage->Notifies.Add_GetRef(Copy);
+	Event.Link(Montage, Start + At);
+	Event.TriggerTimeOffset = GetTriggerTimeOffsetForType(Montage->CalculateOffsetForNotify(Start + At));
 	Event.Guid = FGuid::NewGuid();
 	Montage->PostEditChange();
 	Montage->RefreshCacheData();
@@ -904,4 +1188,302 @@ TArray<FString> UShooterEditorUtils::SampleTopDown(FVector2D Center, float Size,
 	FFileHelper::SaveArrayToFile(Bytes, *File);
 #endif
 	return Names;
+}
+
+TArray<FString> UShooterEditorUtils::DescribeMontage(const UAnimMontage* Montage)
+{
+	TArray<FString> Lines;
+#if WITH_EDITOR
+	if (Montage == nullptr) return Lines;
+	for (const FCompositeSection& Section : Montage->CompositeSections) Lines.Add(FString::Printf(TEXT("section %s %.4f"), *Section.SectionName.ToString(), Section.GetTime()));
+	for (const FSlotAnimationTrack& Slot : Montage->SlotAnimTracks)
+		for (const FAnimSegment& Clip : Slot.AnimTrack.AnimSegments)
+			Lines.Add(FString::Printf(TEXT("clip %.4f %.4f %.4f %.4f %s"), Clip.StartPos, Clip.AnimStartTime, Clip.AnimEndTime, Clip.AnimPlayRate, *GetPathNameSafe(Clip.GetAnimReference())));
+#endif
+	return Lines;
+}
+
+int32 UShooterEditorUtils::FitJoints(UPhysicsAsset* Asset, USkeletalMesh* Mesh, float Size)
+{
+#if WITH_EDITOR
+	if (Asset == nullptr || Mesh == nullptr) return 0;
+	Asset->Modify();
+	Asset->SetPreviewMesh(Mesh, false);
+	const FReferenceSkeleton& Bones = Mesh->GetRefSkeleton();
+	int32 Fitted = 0;
+	for (UPhysicsConstraintTemplate* Each : Asset->ConstraintSetup)
+	{
+		if (Each == nullptr || Bones.FindBoneIndex(Each->DefaultInstance.ConstraintBone1) == INDEX_NONE || Bones.FindBoneIndex(Each->DefaultInstance.ConstraintBone2) == INDEX_NONE) continue;
+		Each->Modify();
+		Each->DefaultInstance.SnapTransformsToDefault(EConstraintTransformComponentFlags::AllPosition, Asset);
+		Each->SetDefaultProfile(Each->DefaultInstance);
+		++Fitted;
+	}
+	for (USkeletalBodySetup* Each : Asset->SkeletalBodySetups)
+	{
+		if (Each == nullptr || FMath::IsNearlyEqual(Size, 1.f)) continue;
+		Each->Modify();
+		for (FKSphylElem& Pill : Each->AggGeom.SphylElems) { Pill.Radius *= Size; Pill.Length *= Size; }
+		for (FKBoxElem& Box : Each->AggGeom.BoxElems) { Box.X *= Size; Box.Y *= Size; Box.Z *= Size; }
+		Each->InvalidatePhysicsData();
+		Each->CreatePhysicsMeshes();
+	}
+	Asset->UpdateBodySetupIndexMap();
+	Asset->UpdateBoundsBodiesArray();
+	Asset->MarkPackageDirty();
+	return Fitted;
+#else
+	return 0;
+#endif
+}
+
+bool UShooterEditorUtils::WriteSkinned(USkeletalMesh* Mesh, const FString& File)
+{
+#if WITH_EDITOR
+	FMeshDescription Desc;
+	if (Mesh == nullptr || !Mesh->CloneMeshDescription(0, Desc)) return false;
+	const FSkeletalMeshConstAttributes In(Desc);
+	const auto Places = In.GetVertexPositions();
+	const FSkinWeightsVertexAttributesConstRef Weights = In.GetVertexSkinWeights();
+	const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+	FString Text;
+	TArray<FTransform> Pose = Ref.GetRawRefBonePose();
+	for (int32 i = 0; i < Pose.Num(); ++i)
+	{
+		if (const int32 Up = Ref.GetRawParentIndex(i); Up != INDEX_NONE) Pose[i] = Pose[i] * Pose[Up];
+		const FVector At = Pose[i].GetLocation(), X = Pose[i].GetUnitAxis(EAxis::X);
+		Text += FString::Printf(TEXT("B %d %s %.4f %.4f %.4f %.4f %.4f %.4f\n"), i, *Ref.GetBoneName(i).ToString(), At.X, At.Y, At.Z, X.X, X.Y, X.Z);
+	}
+	TMap<FVertexID, int32> Number;
+	for (const FVertexID V : Desc.Vertices().GetElementIDs())
+	{
+		Number.Add(V, Number.Num());
+		Text += FString::Printf(TEXT("V %.4f %.4f %.4f"), Places[V].X, Places[V].Y, Places[V].Z);
+		for (const UE::AnimationCore::FBoneWeight Weight : Weights.Get(V)) Text += FString::Printf(TEXT(" %d:%.3f"), (int32)Weight.GetBoneIndex(), Weight.GetWeight());
+		Text += TEXT("\n");
+	}
+	for (const FTriangleID T : Desc.Triangles().GetElementIDs())
+	{
+		const TArrayView<const FVertexID> C = Desc.GetTriangleVertices(T);
+		Text += FString::Printf(TEXT("T %d %d %d %d\n"), Number[C[0]], Number[C[1]], Number[C[2]], Desc.GetTrianglePolygonGroup(T).GetValue());
+	}
+	return FFileHelper::SaveStringToFile(Text, *File);
+#else
+	return false;
+#endif
+}
+
+int32 UShooterEditorUtils::FillHands(USkeletalMesh* Mesh, USkeletalMesh* From, const FString& File, const TArray<FName>& Off, float OffWeight)
+{
+#if WITH_EDITOR
+	TArray<uint8> Bytes;
+	FMeshDescription Was, Desc;
+	if (Mesh == nullptr || From == nullptr || !FFileHelper::LoadFileToArray(Bytes, *File) || !From->CloneMeshDescription(0, Was)) return -1;
+	const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+	// The sleeves are copied over one by one: the mesh as it was made from the asset can't be added to, its lists have different lengths
+	FSkeletalMeshAttributes Out(Desc);
+	Out.Register();
+	Desc.SetNumUVChannels(4);
+	Out.GetVertexInstanceUVs().SetNumChannels(4);
+	auto Positions = Out.GetVertexPositions();
+	auto Normals = Out.GetVertexInstanceNormals();
+	auto Colors = Out.GetVertexInstanceColors();
+	auto UVs = Out.GetVertexInstanceUVs();
+	FSkinWeightsVertexAttributesRef Weights = Out.GetVertexSkinWeights();
+	struct FWeave { FVector At[3]; FVector2f Uv[3]; FPolygonGroupID Group; };
+	TArray<FWeave> Weave;
+	{
+		FSkeletalMeshConstAttributes In(Was);
+		TSet<int32> Gone;
+		for (int32 Bone = 0; Bone < Ref.GetRawBoneNum(); ++Bone) if (Off.Contains(Ref.GetBoneName(Bone)) || Gone.Contains(Ref.GetRawParentIndex(Bone))) Gone.Add(Bone);
+		const auto InPlaces = In.GetVertexPositions();
+		const auto InWays = In.GetVertexInstanceNormals();
+		const auto InColors = In.GetVertexInstanceColors();
+		const auto InUVs = In.GetVertexInstanceUVs();
+		const auto InWeights = In.GetVertexSkinWeights();
+		FVector Wrists[2] = { FVector(-1.e6, 0., 0.), FVector(1.e6, 0., 0.) };
+		for (const FName Name : Off)
+		{
+			FTransform At = FTransform::Identity;
+			for (int32 Bone = Ref.FindRawBoneIndex(Name); Bone != INDEX_NONE; Bone = Ref.GetRawParentIndex(Bone)) At = At * Ref.GetRawRefBonePose()[Bone];
+			Wrists[At.GetLocation().X < 0. ? 0 : 1] = At.GetLocation();
+		}
+		TMap<FVertexID, FVertexID> Points;
+		TMap<FPolygonGroupID, FPolygonGroupID> Groups;
+		for (const FPolygonGroupID Group : Was.PolygonGroups().GetElementIDs())
+		{
+			Groups.Add(Group, Desc.CreatePolygonGroup());
+			Out.GetPolygonGroupMaterialSlotNames()[Groups[Group]] = In.GetPolygonGroupMaterialSlotNames()[Group];
+		}
+		for (const FTriangleID Triangle : Was.Triangles().GetElementIDs())
+		{
+			bool bOff = true;
+			for (const FVertexID Vertex : Was.GetTriangleVertices(Triangle))
+			{
+				float Sum = 0.f;
+				for (const UE::AnimationCore::FBoneWeight Weight : InWeights.Get(Vertex)) if (Gone.Contains(Weight.GetBoneIndex())) Sum += Weight.GetWeight();
+				bOff &= Sum >= OffWeight;
+			}
+			// What reaches past the wrist is glove, and so is the narrow piece inside the sleeve; the sleeve's own end is wider
+			bool bPast = false, bNarrow = true, bNear = false;
+			for (const FVertexID Vertex : Was.GetTriangleVertices(Triangle))
+			{
+				const FVector At(InPlaces[Vertex]);
+				const FVector& Wrist = Wrists[At.X < 0. ? 0 : 1];
+				const double Along = FMath::Abs(At.X) - FMath::Abs(Wrist.X);
+				bPast |= Along > 1.;
+				bNear |= Along > -3.6;
+				bNarrow &= FVector2D(At.Y - Wrist.Y, At.Z - Wrist.Z).Size() < 4.6;
+			}
+			// The sleeve too, from the elbow on; its picture goes to the new one
+			bool bSleeve = true;
+			for (const FVertexID Vertex : Was.GetTriangleVertices(Triangle)) bSleeve &= FMath::Abs(InPlaces[Vertex].X) - FMath::Abs(Wrists[InPlaces[Vertex].X < 0.f ? 0 : 1].X) > -24.5;
+			if (bSleeve && !bPast && !(bNarrow && bNear))
+			{
+				FWeave& Each = Weave.AddDefaulted_GetRef();
+				Each.Group = Groups[Was.GetTrianglePolygonGroup(Triangle)];
+				int32 k = 0;
+				for (const FVertexInstanceID Corner : Was.GetTriangleVertexInstances(Triangle))
+				{
+					Each.At[k] = FVector(InPlaces[Was.GetVertexInstanceVertex(Corner)]);
+					Each.Uv[k++] = InUVs.Get(Corner, 0);
+				}
+			}
+			if (bSleeve || bOff || bPast || (bNarrow && bNear)) continue;
+			FVertexInstanceID Made[3];
+			int32 c = 0;
+			for (const FVertexInstanceID Corner : Was.GetTriangleVertexInstances(Triangle))
+			{
+				const FVertexID Vertex = Was.GetVertexInstanceVertex(Corner);
+				if (!Points.Contains(Vertex))
+				{
+					const FVertexID New = Points.Add(Vertex, Desc.CreateVertex());
+					// The cuffs were made for mittens: closer round a real wrist, as wide as before at the elbow
+					FVector Place(InPlaces[Vertex]);
+					const FVector& Wrist = Wrists[Place.X < 0. ? 0 : 1];
+					const double Slim = FMath::Lerp(1., 0.80, FMath::SmoothStep(-24., -7., FMath::Abs(Place.X) - FMath::Abs(Wrist.X)));
+					Place.Y = Wrist.Y + (Place.Y - Wrist.Y) * Slim;
+					Place.Z = Wrist.Z + (Place.Z - Wrist.Z) * Slim;
+					Positions[New] = FVector3f(Place);
+					TArray<UE::AnimationCore::FBoneWeight> Skin;
+					for (const UE::AnimationCore::FBoneWeight Weight : InWeights.Get(Vertex)) Skin.Add(Weight);
+					Weights.Set(New, UE::AnimationCore::FBoneWeights::Create(Skin));
+				}
+				Made[c] = Desc.CreateVertexInstance(Points[Vertex]);
+				Normals[Made[c]] = InWays[Corner];
+				Colors[Made[c]] = InColors[Corner];
+				UVs.Set(Made[c], 0, InUVs.Get(Corner, 0));
+				++c;
+			}
+			Desc.CreateTriangle(Groups[Was.GetTrianglePolygonGroup(Triangle)], Made);
+		}
+	}
+	int32 At = 0;
+	auto Take = [&](void* To, int32 Size) { if (At + Size > Bytes.Num()) return false; FMemory::Memcpy(To, Bytes.GetData() + At, Size); At += Size; return true; };
+	auto Word = [&](FName& Name) { uint32 Length = 0; ANSICHAR Text[64] = {}; if (!Take(&Length, 4) || Length > 60 || !Take(Text, Length)) return false; Name = Text; return true; };
+	uint32 Mark = 0, BoneNum = 0, Groups = 0;
+	if (!Take(&Mark, 4) || Mark != 0x32444E48 || !Take(&BoneNum, 4) || BoneNum > 200) return -1;   // "HND2"
+	TArray<int32> Bones;
+	TArray<TPair<int32, FVector>> Joints;   // these hands have their own places for the knuckles
+	for (uint32 i = 0; i < BoneNum; ++i)
+	{
+		FName Name;
+		uint32 bMoved = 0;
+		FVector3f Place;
+		if (!Word(Name) || !Take(&bMoved, 4) || !Take(&Place, 12)) return -1;
+		Bones.Add(Ref.FindRawBoneIndex(Name));
+		if (Bones.Last() == INDEX_NONE) return -1;
+		if (bMoved) Joints.Emplace(Bones.Last(), FVector(Place));
+	}
+	if (!Take(&Groups, 4)) return -1;
+	struct FCorner { FVector3f Place, Way; uint8 Colour[4]; FVector2f Uv[4]; uint8 Bone[4]; uint8 Weight[4]; };
+	TArray<FSkeletalMaterial> Slots = From->GetMaterials();
+	for (uint32 i = 0; i < Groups; ++i)
+	{
+		FName Name;
+		uint32 Corners = 0, Triangles = 0;
+		if (!Word(Name) || !Take(&Corners, 4) || !Take(&Triangles, 4)) return -1;
+		const bool bWoven = Name == TEXT("Sleeve");   // wears the picture of the old one
+		const FPolygonGroupID Group = bWoven ? FPolygonGroupID(0) : Desc.CreatePolygonGroup();
+		if (!bWoven) Out.GetPolygonGroupMaterialSlotNames()[Group] = Name;
+		UMaterialInterface* Old = nullptr;
+		for (const FSkeletalMaterial& Slot : Mesh->GetMaterials()) if (Slot.MaterialSlotName == Name) Old = Slot.MaterialInterface;
+		if (!bWoven) Slots.Emplace(Old, Name, Name);
+		TArray<FCorner> All;
+		TArray<FVertexID> Points;
+		for (uint32 k = 0; k < Corners; ++k)
+		{
+			FCorner& Each = All.AddDefaulted_GetRef();
+			if (!Take(&Each.Place, 12) || !Take(&Each.Way, 12) || !Take(Each.Colour, 4) || !Take(Each.Uv, 32) || !Take(Each.Bone, 4) || !Take(Each.Weight, 4)) return -1;
+			Points.Add(Desc.CreateVertex());
+			Positions[Points.Last()] = Each.Place;
+			TArray<UE::AnimationCore::FBoneWeight> Skin;
+			for (int32 w = 0; w < 4; ++w) if (Each.Weight[w] > 0 && Bones.IsValidIndex(Each.Bone[w])) Skin.Add(UE::AnimationCore::FBoneWeight((FBoneIndexType)Bones[Each.Bone[w]], Each.Weight[w] / 255.f));
+			Weights.Set(Points.Last(), UE::AnimationCore::FBoneWeights::Create(Skin));
+		}
+		for (uint32 k = 0; k < Triangles; ++k)
+		{
+			uint32 Ids[3];
+			if (!Take(Ids, 12) || FMath::Max3(Ids[0], Ids[1], Ids[2]) >= Corners) return -1;
+			if (Ids[0] == Ids[1] || Ids[1] == Ids[2] || Ids[2] == Ids[0]) continue;
+			FVertexInstanceID Made[3];
+			for (int32 c = 0; c < 3; ++c)
+			{
+				const FCorner& Each = All[Ids[c]];
+				Made[c] = Desc.CreateVertexInstance(Points[Ids[c]]);
+				Normals[Made[c]] = Each.Way;
+				Colors[Made[c]] = FVector4f(Each.Colour[0], Each.Colour[1], Each.Colour[2], Each.Colour[3]) / 255.f;
+				for (int32 u = 0; u < 4; ++u) UVs.Set(Made[c], u, Each.Uv[u]);
+			}
+			const FWeave* Near = nullptr;
+			if (bWoven)
+			{
+				const FVector Middle = FVector(All[Ids[0]].Place + All[Ids[1]].Place + All[Ids[2]].Place) / 3.;
+				double Best = 1.e9;
+				for (const FWeave& Each : Weave)
+				{
+					const double Far = (FMath::ClosestPointOnTriangleToPoint(Middle, Each.At[0], Each.At[1], Each.At[2]) - Middle).SizeSquared();
+					if (Far < Best) { Best = Far; Near = &Each; }
+				}
+			}
+			if (Near) for (int32 c = 0; c < 3; ++c)
+			{
+				const FVector On = FMath::ClosestPointOnTriangleToPoint(FVector(All[Ids[c]].Place), Near->At[0], Near->At[1], Near->At[2]);
+				const FVector Share = FMath::ComputeBaryCentric2D(On, Near->At[0], Near->At[1], Near->At[2]);
+				UVs.Set(Made[c], 0, Near->Uv[0] * (float)Share.X + Near->Uv[1] * (float)Share.Y + Near->Uv[2] * (float)Share.Z);
+			}
+			Desc.CreateTriangle(Near ? Near->Group : Group, Made);
+		}
+	}
+	const int32 Left = Desc.Triangles().Num();
+	Mesh->Modify();
+	Mesh->SetMaterials(Slots);
+	{
+		// Only where the joints are; how they are turned is what the animations count on
+		TArray<FTransform> Local = Ref.GetRawRefBonePose(), Whole;
+		for (int32 Bone = 0; Bone < Local.Num(); ++Bone) Whole.Add(Ref.GetRawParentIndex(Bone) == INDEX_NONE ? Local[Bone] : Local[Bone] * Whole[Ref.GetRawParentIndex(Bone)]);
+		for (const TPair<int32, FVector>& Joint : Joints) Whole[Joint.Key].SetLocation(Joint.Value);
+		FReferenceSkeletonModifier Change(Mesh->GetRefSkeleton(), Mesh->GetSkeleton());
+		for (const TPair<int32, FVector>& Joint : Joints)
+		{
+			Local[Joint.Key].SetLocation(Whole[Joint.Key].GetRelativeTransform(Whole[Ref.GetRawParentIndex(Joint.Key)]).GetLocation());
+			Change.UpdateRefPoseTransform(Joint.Key, Local[Joint.Key]);
+		}
+	}
+	Mesh->GetRefBasesInvMatrix().Reset();
+	Mesh->CalculateInvRefMatrices();
+	if (FSkeletalMeshLODInfo* Lod = Mesh->GetLODInfo(0))
+	{
+		Lod->BuildSettings.bRecomputeNormals = false;
+		Lod->BuildSettings.bRecomputeTangents = true;
+		Lod->BuildSettings.bUseFullPrecisionUVs = true;
+	}
+	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+	if (!Mesh->CommitMeshDescription(0)) return -1;
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	return Left;
+#else
+	return -1;
+#endif
 }

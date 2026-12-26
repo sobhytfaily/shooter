@@ -3,17 +3,21 @@
 #include "MatchIntro.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Engine/Texture2D.h"
+#include "Kismet/GameplayStatics.h"
 #include "GameFramework/GameState.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/TeamsGameMode.h"
+#include "Shooter/Game/BotMatchSubsystem.h"
+#include "Shooter/Search/SearchGameMode.h"
 
 namespace TeamSelect
 {
 	const FVector2f Panel(620.f, 590.f);
 	constexpr float Lean = 84.f;      // how far the top edge stands right of the bottom one
 	constexpr float Gap = 16.f;
+	bool OnIce(const UObject* World) { return UGameplayStatics::GetCurrentLevelName(World, true) == TEXT("BlackIce"); }
 	float Smooth(float T) { T = FMath::Clamp(T, 0.f, 1.f); return T * T * (3.f - 2.f * T); }
 }
 
@@ -37,9 +41,11 @@ UTeamSelectWidget* UTeamSelectWidget::Begin(AShooterPlayerController* Player)
 		Screen->bHasFont = true;
 	}
 	static const TCHAR* Paths[] = { TEXT("/Game/BluePrints/HUD/Teams/T_Side_Soldiers.T_Side_Soldiers"), TEXT("/Game/BluePrints/HUD/Teams/T_Side_Locals.T_Side_Locals") };
+	static const TCHAR* IcePaths[] = { TEXT("/Game/BluePrints/HUD/Teams/T_Side_IceWhite.T_Side_IceWhite"), TEXT("/Game/BluePrints/HUD/Teams/T_Side_IceDark.T_Side_IceDark") };
+	const bool bIce = TeamSelect::OnIce(Player);
 	for (int32 i = 0; i < 2; ++i)
 	{
-		Screen->Pictures[i] = LoadObject<UTexture2D>(nullptr, Paths[i]);
+		Screen->Pictures[i] = LoadObject<UTexture2D>(nullptr, bIce ? IcePaths[i] : Paths[i]);
 		if (Screen->Pictures[i]) Screen->Brushes[i].SetResourceObject(Screen->Pictures[i]);
 	}
 	Screen->SetVisibility(ESlateVisibility::Visible);
@@ -85,7 +91,7 @@ void UTeamSelectWidget::Pick(int32 Card)
 	if (bLate && (Me->bPickedSide || !ATeamsGameMode::HasRoom(GetWorld()->GetGameState(), Me, SideOf(Card)))) return;
 	Player->ServerPickSide(SideOf(Card));
 	PickedAt = FPlatformTime::Seconds();
-	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Team_Pick"), 0.7f);
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Side_Pick"), 0.8f);
 }
 
 float UTeamSelectWidget::Fit(const FVector2f& Screen) { return FMath::Min3(1.f, Screen.X / 1480.f, Screen.Y / 1000.f); }
@@ -183,11 +189,12 @@ int32 UTeamSelectWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	// The town steps back
 	P.Box(L, FVector2f(0.f), S, FLinearColor(0.f, 0.f, 0.f, 0.5f * In));
 
+	const bool bIce = TeamSelect::OnIce(this), bIceKills = bIce && GS && GS->GetDefaultGameMode<ASearchGameMode>() == nullptr;   // no bomb: nobody attacks or defends
 	for (int32 i = 0; i < 2; ++i)
 	{
 		const ETeam Side = SideOf(i);
 		const bool bMine = bPicked && Me->GetTeam() == Side;
-		const FLinearColor C = i == 0 ? FLinearColor(0.26f, 0.78f, 0.25f) : FLinearColor(1.f, 0.42f, 0.12f);   // camouflage against desert dusk
+		const FLinearColor C = i == 1 ? FLinearColor(1.f, 0.42f, 0.12f) : bIce ? FLinearColor(0.45f, 0.78f, 1.f) : FLinearColor(0.26f, 0.78f, 0.25f);   // camouflage (on Black Ice snow light) against desert dusk
 		const float Lift = FMath::Max(Hover[i], Chosen[i]);
 		const bool bFull = bLate && !bMine && !ATeamsGameMode::HasRoom(GS, Me, Side);
 		const float Light = (bFull ? 0.5f : 1.f) * FMath::Lerp(0.72f, 1.06f, Lift) * FMath::Lerp(1.f, 0.42f, Chosen[1 - i] * (1.f - Hover[i] * 0.6f));
@@ -242,9 +249,8 @@ int32 UTeamSelectWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 		// Name
 		P.Alpha = In * FMath::Lerp(1.f, 0.6f, Chosen[1 - i] * (1.f - Hover[i]));
 		const FVector2f Name = At(0.f, 0.655f) + FVector2f(34.f, 0.f) * F;
-		P.Text(L + 8, Name, TEXT("OIL"), P.Font(Size(24)), C);
-		P.Text(L + 8, Name + FVector2f(-6.f, 26.f) * F, i == 0 ? TEXT("ATTACKERS") : TEXT("DEFENDERS"), P.Font(Size(54)), White);
-		P.Text(L + 8, At(0.f, 0.862f) + FVector2f(36.f, 0.f) * F, i == 0 ? TEXT("Soldiers. Take the oil.") : TEXT("Locals. Keep the oil."), FHudPaint::Plain(Size(15), false), FLinearColor(0.86f, 0.84f, 0.8f), 0.f, 0.5f);
+		P.Text(L + 8, Name, UBotMatchSubsystem::NameOfMap(FName(*UGameplayStatics::GetCurrentLevelName(this, true))), P.Font(Size(24)), C);
+		P.Text(L + 8, Name + FVector2f(-6.f, 26.f) * F, bIceKills ? (i == 0 ? TEXT("SNOW TROOPS") : TEXT("NIGHT GUARD")) : i == 0 ? TEXT("ATTACKERS") : TEXT("DEFENDERS"), P.Font(Size(54)), White);
 
 		// The key that picks it, and the seal once it has
 		const FVector2f Key = At(0.f, 0.f) + FVector2f(14.f, 18.f) * F;
@@ -304,7 +310,7 @@ int32 UTeamSelectWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	Tag(L + 8, Title + FVector2f(-38.f, 30.f) * F, FVector2f(76.f, 5.f) * F, With(Amber, In));
 	int32 Waiting = 0;
 	for (const APlayerState* Each : GS->PlayerArray) { const AShooterPlayerState* Other = Cast<AShooterPlayerState>(Each); if (Other && !Other->IsABot() && !Other->bPickedSide) ++Waiting; }
-	const FString Line = bLate ? (bPicked ? FString(TEXT("Here you go")) : FString::Printf(TEXT("The match is on. You go where a player is missing in %d"), FMath::Max(0, FMath::CeilToInt((float)(CloseAt - Now))))) : !bPicked ? FString(TEXT("Don't pick and you go where a player is missing")) : Waiting > 0 ? FString::Printf(TEXT("Waiting for %d more %s"), Waiting, Waiting == 1 ? TEXT("player") : TEXT("players")) : FString(TEXT("Everybody is ready"));
+	const FString Line = bLate ? (bPicked ? FString(TEXT("")) : FString::Printf(TEXT("Match running. Auto pick in %d"), FMath::Max(0, FMath::CeilToInt((float)(CloseAt - Now))))) : !bPicked ? FString(TEXT("No pick puts you in the smaller team")) : Waiting > 0 ? FString::Printf(TEXT("Waiting for %d more %s"), Waiting, Waiting == 1 ? TEXT("player") : TEXT("players")) : FString(TEXT("Everyone is ready"));
 	P.Text(L + 8, FVector2f(S.X * 0.5f, S.Y * 0.455f + (TeamSelect::Panel.Y * 0.5f + 42.f) * F), Line, FHudPaint::Plain(Size(15), false), FLinearColor(0.9f, 0.88f, 0.85f), 0.5f, 0.5f);
 	return L + 13;
 }

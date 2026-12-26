@@ -6,6 +6,7 @@
 #include "EngineUtils.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
+#include "Shooter/AI/BotGround.h"
 #include "Shooter/AI/ShooterAIController.h"
 #include "Shooter/AI/ShooterNavLinkProxy.h"
 #include "NavLinkCustomComponent.h"
@@ -21,6 +22,7 @@ namespace BotSearch
 	constexpr float StageBefore = 2700.f;     // along the way, from the site
 	constexpr float EntryBefore = 1600.f;
 	constexpr float WaitMost = 34.f;          // seconds into the round
+	constexpr float WaitShort = 18.f;         // the same while they divide the map: the place to gather is often its middle
 	constexpr float LastCall = 42.f;          // seconds left: no more waiting
 
 	/** The place this far before the end of the way. OutLength: the whole way, 0 without one */
@@ -58,7 +60,25 @@ void UBotBrainComponent::PrepareTactics(ASearchGameMode* Mode, const FVector& At
 	const FVector Site = Plan->GetActorLocation();
 	T.Stage[0] = OnTheWay(World, AttackersAt, Site, StageBefore, Length);
 	const float Draw = FMath::FRand();
-	T.Style = Length < StageBefore * 1.4f || Draw < 0.2f ? ESearchStyle::Rush : Draw < 0.6f ? ESearchStyle::TwoSides : ESearchStyle::Together;
+	if (BotSplit::IsOn())
+	{
+		// Two groups by two ways, one round each side if the map has them, otherwise one straight on. They meet at the site
+		const FBotGround& Ground = FBotGround::Get(World, AttackersAt);
+		const float First = FMath::RandBool() ? 1.f : -1.f;
+		const bool bOne = Ground.FindWayRound(World, AttackersAt, Site, First, T.Via[0]), bOther = Ground.FindWayRound(World, AttackersAt, Site, -First, T.Via[1]);
+		if (!bOne) T.Via[0] = FVector::ZeroVector;
+		if (!bOther) T.Via[1] = FVector::ZeroVector;
+		if (bOne || bOther)
+		{
+			float There = 0.f;
+			for (int32 i = 0; i < 2; ++i) T.Stage[i] = T.Via[i].IsZero() ? T.Stage[0] : OnTheWay(World, T.Via[i], Site, StageBefore, There);
+			if (T.Via[1].IsZero()) T.Stage[1] = OnTheWay(World, AttackersAt, Site, StageBefore, There);
+			T.Style = Length < StageBefore * 1.4f || Draw < 0.25f ? ESearchStyle::Rush : ESearchStyle::TwoSides;
+			UE_LOG(LogTemp, Log, TEXT("[Tactics] round %d site %s style %d, group ways by %s and %s"), T.Round, Plan->GetLetter(), (int32)T.Style, *T.Via[0].ToCompactString(), *T.Via[1].ToCompactString());
+			return;
+		}
+	}
+	T.Style = Length < StageBefore * 1.4f || Draw < 0.2f ? ESearchStyle::Rush : Draw < (BotSplit::IsOn() ? 0.85f : 0.6f) ? ESearchStyle::TwoSides : ESearchStyle::Together;
 	if (T.Style != ESearchStyle::TwoSides) return;
 	// A second way in, well away from the first and not much longer
 	const FVector First = (T.Stage[0] - Site).GetSafeNormal2D();
@@ -122,6 +142,7 @@ bool UBotBrainComponent::GuardSpot(AShooterCharacter* Pawn, AShooterAIController
 		if ( IsAllyNear(Pawn, AI, P, 280.f)) continue;
 		const FVector Eye = P + FVector(0.f, 0.f, 150.f);
 		float Score = -FVector::Dist2D(My, P) / 3500.f + (bHigh ? 0.9f : 0.f);
+		if (BotSplit::IsOn() && IsAllyNear(Pawn, AI, P, 750.f)) Score -= 0.8f;   // each his own corner
 		// Sees what matters, from a useful distance
 		if (!World->LineTraceTestByChannel(Eye, Watch + FVector(0.f, 0.f, 90.f), ECC_Visibility, Params)) Score += 1.6f;
 		const float Far = FVector::Dist2D(P, Watch);
@@ -170,6 +191,9 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 	FSearchTactics& T = Mode->Tactics;
 	Mates.Sort([](const AShooterCharacter& A, const AShooterCharacter& B) { return A.GetUniqueID() < B.GetUniqueID(); });
 	const int32 Rank = FMath::Max(0, Mates.IndexOfByKey(Pawn));
+	// Each round somebody else goes about alone and keeps an eye on the rest of the map
+	const bool bLoner = BotSplit::IsOn() && Mates.Num() >= 4 && Rank == 2 + T.Round % (Mates.Num() - 2);   // the first two hold a site each
+	bLongWay = !bAttacker && !bPlanted && Bomb->GetState() != EBombState::Dropped;
 	auto Nearer = [&](const FVector& To) { int32 N = 0; for (const AShooterCharacter* C : Mates) if (C != Pawn && FVector::DistSquared(C->GetActorLocation(), To) < FVector::DistSquared(My, To)) ++N; return N; };
 	auto GoTo = [&](const FVector& Spot)
 	{
@@ -301,7 +325,16 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 		}
 
 		// Gather outside, until enough have come, somebody fell or the clock runs down
-		const int32 Group = T.Style == ESearchStyle::TwoSides && !bCarrier && Rank % 2 == 1 ? 1 : 0;
+		if (bLoner && !bCarrier && !T.bGo) { bGuarding = false; return false; }
+		if (BotSplit::IsOn())
+		{
+			// The own way, kept for the whole round whoever falls
+			if (SearchGroup == INDEX_NONE) SearchGroup = Rank % 2;
+			const FVector& Via = T.Via[SearchGroup];
+			if (Via.IsZero() || FVector::Dist2D(My, Via) < 500.f || FVector::Dist2D(My, Site) < FVector::Dist2D(Via, Site) * 0.8f || Left < LastCall) bPassedVia = true;
+			if (!bPassedVia && !bThreat) { bTeamDwelling = false; if (GoTo(Via)) return true; }
+		}
+		const int32 Group = BotSplit::IsOn() && SearchGroup >= 0 && T.Style == ESearchStyle::TwoSides ? SearchGroup : T.Style == ESearchStyle::TwoSides && !bCarrier && Rank % 2 == 1 ? 1 : 0;
 		if (!T.bGo)
 		{
 			int32 There = 0, All = 0;
@@ -312,7 +345,7 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 				if (FMath::Min(FVector::Dist2D(C->GetActorLocation(), T.Stage[0]), T.Style == ESearchStyle::TwoSides ? FVector::Dist2D(C->GetActorLocation(), T.Stage[1]) : 1e9f) < 800.f || FVector::Dist2D(C->GetActorLocation(), Site) < StageBefore * 0.7f) ++There;
 			}
 			const bool bFell = T.FellTeam == AShooterGameState::Attackers && T.FellTime > T.LiveAt && FVector::Dist2D(T.FellAt, Site) < StageBefore * 1.5f;
-			if (T.Style == ESearchStyle::Rush || There >= FMath::Max(2, FMath::CeilToInt(All * 0.75f)) || All <= 2 || bFell || Now - T.LiveAt > WaitMost || Left < LastCall)
+			if (T.Style == ESearchStyle::Rush || There >= FMath::Max(2, FMath::CeilToInt(All * (BotSplit::IsOn() ? 0.5f : 0.75f))) || All <= 2 || bFell || Now - T.LiveAt > (BotSplit::IsOn() ? WaitShort : WaitMost) || Left < LastCall)
 			{
 				T.bGo = true;
 				T.GoAt = Now;
@@ -325,7 +358,7 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 				if (FVector::Dist2D(My, Stage) > 700.f)
 				{
 					const float Angle = FMath::DegreesToRadians(Rank * 137.f);
-					return GoTo(Stage + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.f) * 260.f) || GoTo(Stage);
+					return GoTo(Stage + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.f) * (BotSplit::IsOn() ? 480.f : 260.f)) || GoTo(Stage);
 				}
 				return Guard(Stage, 520.f, Site, 4.f, 8.f);
 			}
@@ -350,11 +383,11 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 	}
 
 	// ---------------- defenders ----------------
-	bSearchCareful = bPlanted && !AttackersAt.IsZero() && FVector::Dist2D(My, Bomb->GetActorLocation()) < 2300.f && Left > Mode->DefuseSeconds + 6.f;
+	bSearchCareful = bPlanted && !AttackersAt.IsZero() && FVector::Dist2D(My, Bomb->GetActorLocation()) < 2300.f && Left > Mode->DefuseSecondsOf(Pawn) + 6.f;
 	if (bPlanted)
 	{
 		const FVector At = Bomb->GetActorLocation();
-		const float Need = Mode->DefuseSeconds;
+		const float Need = Mode->DefuseSecondsOf(Pawn);
 		const float Distance = FVector::Dist2D(My, At);
 		if (Bomb->GetUser() != Pawn && Left < Need - 0.3f && Distance < ABomb::KillReach + 300.f)
 		{
@@ -423,8 +456,9 @@ bool UBotBrainComponent::EvaluateSearchTeam(AShooterCharacter* Pawn, AShooterAIC
 	if (const ABombSite* Alarm = Mode->GetAlarm(); Alarm && Alarm != Post)
 	{
 		const bool bSure = T.bBombSeen && Now - T.BombSeenAt < 12.f;
-		if (bSure || Rank >= Sites.Num()) Post = Alarm;
+		if (bSure || Rank >= Sites.Num() + (BotSplit::IsOn() ? 1 : 0)) Post = Alarm;   // one soldier seen is not the bomb: both sites stay held
 	}
+	if (bLoner && !bThreat && Mode->GetAlarm() == nullptr) { bGuarding = false; return false; }
 	const FVector Site = Post->GetActorLocation(), Entry = T.Entry[FMath::Clamp(Post->Index, 0, 1)];
 	return Guard(Site, 1100.f, Entry, 9.f, 18.f);
 }

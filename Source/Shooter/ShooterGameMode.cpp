@@ -6,13 +6,21 @@
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerStart.h"
 #include "EngineUtils.h"
+#include "Shooter/Weapon.h"
+#include "Shooter/Levels/LevelGuns.h"
+#include "Shooter/Levels/KillHow.h"
+#include "Shooter/Weapon/SmokeCloud.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/GameState/ShooterGameState.h"
 #include "Shooter/AI/BotManagerComponent.h"
+#include "Shooter/Game/BotMatchSubsystem.h"
 #include "Shooter/PlayerStart/TeamPlayerStart.h"
 #include "MultiplayerSessionsSubsystem.h"
 #include "Shooter/Props/SmashProps.h"
+#include "Shooter/Search/SearchShop.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 namespace MatchState
@@ -23,6 +31,30 @@ AShooterGameMode::AShooterGameMode()
 {
 	bDelayedStart = true;
 	BotManager = CreateDefaultSubobject<UBotManagerComponent>(TEXT("BotManager"));
+}
+
+EBotMatchMode AShooterGameMode::GetMode() const { return EBotMatchMode::FreeForAll; }
+
+void AShooterGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+{
+	Super::InitGame(MapName, Options, ErrorMessage);
+	KeepOwnThings(GetWorld(), GetMode());
+}
+
+void AShooterGameMode::KeepOwnThings(UWorld* World, EBotMatchMode Mode)
+{
+	if (World == nullptr) return;
+	if (Mode == EBotMatchMode::SearchAndDestroy) SearchShop::ClearMap(World);
+	const FName Mine(TEXT("Only.") + StaticEnum<EBotMatchMode>()->GetNameStringByValue((int64)Mode));
+	TArray<AActor*> Others;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->Tags.Num() == 0 || It->Tags.Contains(Mine)) continue;
+		if (It->Tags.ContainsByPredicate([](const FName& Tag) { return Tag.ToString().StartsWith(TEXT("Only.")); })) Others.Add(*It);
+	}
+	// By force: the server does this before anything is announced to the clients, so they have to take away what it owns too
+	for (AActor* Each : Others) World->DestroyActor(Each, true);
+	if (Others.Num()) UE_LOG(LogTemp, Log, TEXT("[Match] %s: %d things of other modes taken away"), *Mine.ToString(), Others.Num());
 }
 
 void AShooterGameMode::BeginPlay()
@@ -70,20 +102,45 @@ void AShooterGameMode::RestartSameMatch()
 {
 	UWorld* World = GetWorld();
 	// The world's URL holds the map and every option it was opened with (game mode, bots, difficulty, listen)
-	FString Address = World->URL.Map;
+	FString Map = World->URL.Map;
+	// The maps of the mode come in turn, unless one was picked
+	const UBotMatchSubsystem* Bots = GetGameInstance() ? GetGameInstance()->GetSubsystem<UBotMatchSubsystem>() : nullptr;
+	const bool bTurn = Bots && UBotMatchSubsystem::MapsOf(GetMode()).Contains(FName(*FPackageName::GetShortName(Map)));
+	if (bTurn) Map = TEXT("/Game/Maps/") + UBotMatchSubsystem::TakeNextMap(GetMode(), Bots->GetMapChoice(GetMode(), World->GetNetMode() != NM_Standalone)).ToString();
+	FString Address = Map;
+	bool bRules = false;
 	for (const FString& Option : World->URL.Op)
 	{
 		Address += TEXT("?") + Option;
+		bRules |= Option.StartsWith(TEXT("game="));
 	}
+	if (bTurn && !bRules) Address += TEXT("?game=") + Bots->GetGameModeFor(GetMode()).ToString();   // the other map may stand for another mode
 	UE_LOG(LogTemp, Log, TEXT("[Match] Next match: %s"), *Address);
 	if (World->GetNetMode() == NM_Standalone)
 	{
-		UGameplayStatics::OpenLevel(this, FName(*World->URL.Map), true, Address.Mid(World->URL.Map.Len() + 1));
+		UGameplayStatics::OpenLevel(this, FName(*Map), true, Address.Mid(Map.Len() + 1));
 	}
 	else
 	{
+		// Seamless: nobody disconnects. A hard travel closes the host's Steam socket and opens a new one in the same frame; Steam has
+		// not let go of the old one yet, so that fails, and host and players all ended up in the main menu
+		bUseSeamlessTravel = true;
 		World->ServerTravel(Address, true);   // absolute: players come along to the same map
 	}
+}
+
+void AShooterGameMode::GetSeamlessTravelActorList(bool bToTransition, TArray<AActor*>& ActorList)
+{
+	// The bots go with this level. Off the list too: the engine walks it again on the way and meets what is left of them
+	if (GameState) GameState->PlayerArray.RemoveAll([](const APlayerState* Each) { return Each == nullptr || Each->IsABot(); });
+	Super::GetSeamlessTravelActorList(bToTransition, ActorList);
+}
+
+void AShooterGameMode::HandleSeamlessTravelPlayer(AController*& C)
+{
+	// Everybody gets a new controller, as from the lobby: AGameMode keeps the old one when the class is the same, with the last match's screens and clocks
+	AGameModeBase::HandleSeamlessTravelPlayer(C);
+	if (BotManager) BotManager->OnPlayerJoined();   // a slow one may arrive after the start: a bot makes room
 }
 
 void AShooterGameMode::OnMatchStateSet()
@@ -119,14 +176,38 @@ void AShooterGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, ACon
 
 	// A teammate is nobody's kill
 	const bool bMate = AttackerPlayerState && AttackerPlayerState->IsMateOf(VictemPlayerState);
+	uint16 How = 0;
+	if (bMatchInProgress && VictemPlayerState)
+	{
+		if (AttackerPlayerState && AttackerPlayerState != VictemPlayerState && !bMate)
+		{
+			How = HowKilled(ElimedCharacter, AttackerPlayerState, VictemPlayerState);
+			++AttackerPlayerState->Streak;
+			if (How & KillHow::Payback) AttackerPlayerState->KilledBy = nullptr;
+			VictemPlayerState->KilledBy = AttackerPlayerState;
+			bSomebodyDied = true;
+		}
+		VictemPlayerState->Streak = 0;
+	}
 	if (bMatchInProgress && AttackerPlayerState && AttackerPlayerState != VictemPlayerState && !bMate && ShooterGameState)
 	{
 		AttackerPlayerState->AddToScore(1.f);
 		ShooterGameState->UpdateTopScore(AttackerPlayerState);
 	}
+	else if (bMatchInProgress && bMate && AttackerPlayerState != VictemPlayerState && ShooterGameState)
+	{
+		AttackerPlayerState->LoseKill();
+		ShooterGameState->RecomputeTopScore(nullptr);
+		UE_LOG(LogTemp, Log, TEXT("[Kill] a teammate: %s has %.0f kills left, %d made"), *AttackerPlayerState->GetPlayerName(), AttackerPlayerState->GetScore(), AttackerPlayerState->GetKillsMade());
+	}
 	if (bMatchInProgress && VictemPlayerState)
 	{
 		VictemPlayerState->AddToDeaths(1);
+	}
+	if (VictemPlayerState)
+	{
+		VictemPlayerState->SetDown(true);
+		GiveAssists(VictemPlayerState, bMatchInProgress ? AttackerPlayerState : nullptr);
 	}
 	if (ElimedCharacter)
 	{
@@ -138,8 +219,46 @@ void AShooterGameMode::PlayerEliminated(AShooterCharacter* ElimedCharacter, ACon
 		AShooterPlayerController* ShooterPlayer = Cast<AShooterPlayerController>(*it);
 		if (ShooterPlayer && AttackerPlayerState && VictemPlayerState)
 		{
-			ShooterPlayer->BroadcastElim(AttackerPlayerState, VictemPlayerState, ElimedCharacter && ElimedCharacter->bLastHitHead, ElimedCharacter ? ElimedCharacter->LastDamageCause : AShooterCharacter::CauseNone);
+			ShooterPlayer->BroadcastElim(AttackerPlayerState, VictemPlayerState, ElimedCharacter && ElimedCharacter->bLastHitHead, ElimedCharacter ? ElimedCharacter->LastDamageCause : AShooterCharacter::CauseNone, How);
 		}
+	}
+}
+
+uint16 AShooterGameMode::HowKilled(const AShooterCharacter* Victim, const AShooterPlayerState* Killer, const AShooterPlayerState* Killed) const
+{
+	uint16 How = 0;
+	const AShooterGameState* State = GetGameState<AShooterGameState>();
+	if (!bSomebodyDied) How |= KillHow::First;
+	if (Killer->KilledBy == Killed) How |= KillHow::Payback;
+	if (State && Killed->GetScore() >= 3.f && Killed->GetScore() > Killer->GetScore() && State->TopScoringPlayers.Contains(Killed)) How |= KillHow::Leader;
+	if (State && State->IsSearch() && State->Search.Phase == ESearchPhase::Planted) How |= KillHow::Planted;
+	const AShooterCharacter* By = Killer->GetPawn<AShooterCharacter>();
+	if (By == nullptr || By->IsElimed() || Victim == nullptr) return How;   // a grenade can outlive who threw it
+	if (By->getHealth() < By->getMaxHealth() * KillHow::HurtBelow) How |= KillHow::Hurt;
+	const ELevelGun Gun = (ELevelGun)Victim->LastDamageGun;
+	if (Gun >= ELevelGun::Rocket && Victim->LastDamageCause != AShooterCharacter::CauseKnife) return How;   // where one stands says nothing about something thrown
+	const FVector Eye = By->GetPawnViewLocation(), Head = Victim->GetPawnViewLocation();
+	const float Away = FVector::Dist(Eye, Head);
+	if (Away >= KillHow::FarFrom) How |= KillHow::Far;
+	if (Away <= KillHow::CloseTo) How |= KillHow::Close;
+	if (By->IsSliding()) How |= KillHow::Slide;
+	else if (By->GetCharacterMovement()->IsFalling()) How |= KillHow::Air;
+	if (FMath::Abs(By->GetLeanAlpha()) > 0.5f) How |= KillHow::Lean;
+	if (Gun == ELevelGun::Sniper && !By->IsAimingConst()) How |= KillHow::NoScope;
+	if (ASmokeCloud::ClearView(GetWorld(), Eye, Head) < 0.25f) How |= KillHow::Smoke;
+	return How;
+}
+void AShooterGameMode::GiveAssists(AShooterPlayerState* Victim, const AShooterPlayerState* Killer)
+{
+	if (GameState == nullptr) return;
+	// A fall or their own grenade is nobody's kill, so nobody helped with it
+	const bool bKilled = Killer && Killer != Victim && Killer->GetTeam() != ETeam::ET_NoTeam;   // and in Free for All everybody plays for themselves
+	for (APlayerState* Each : GameState->PlayerArray)
+	{
+		AShooterPlayerState* Helper = Cast<AShooterPlayerState>(Each);
+		if (Helper == nullptr || Helper == Victim) continue;
+		if (bKilled && Helper != Killer && !Helper->IsMateOf(Victim) && Helper->GetHurtLately(Victim) >= AShooterPlayerState::AssistDamage) Helper->AddAssist(Victim);
+		Helper->ForgetHurt(Victim);   // their next life starts clean
 	}
 }
 void AShooterGameMode::RequestRespawn(ACharacter* ElimmedCharacter, AController* ElimmedController)
@@ -178,9 +297,18 @@ void AShooterGameMode::GenericPlayerInitialization(AController* Player)
 	if (AShooterPlayerState* State = Player ? Player->GetPlayerState<AShooterPlayerState>() : nullptr) State->bIsHost = Player->IsLocalPlayerController() && GetNetMode() == NM_ListenServer;
 }
 
+bool AShooterGameMode::IsThemselves(const FString& Address, const FUniqueNetIdRepl& UniqueId)
+{
+	const int32 At = Address.Find(TEXT("7656119"));
+	const FString Knocks = At == INDEX_NONE ? FString() : Address.Mid(At, 17), Says = UniqueId.IsValid() ? UniqueId->ToString() : FString();
+	if (Knocks.Len() != 17 || !Knocks.IsNumeric()) return true;   // no Steam address: a test over the local network
+	return Knocks == Says;
+}
+
 void AShooterGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
 	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+	if (ErrorMessage.IsEmpty() && !IsThemselves(Address, UniqueId)) ErrorMessage = TEXT("Steam could not verify your account");
 	const UMultiplayerSessionsSubsystem* Sessions = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMultiplayerSessionsSubsystem>() : nullptr;
 	if (ErrorMessage.IsEmpty() && Sessions && !Sessions->IsWelcome(Options)) ErrorMessage = TEXT("This match is private");
 }

@@ -1,4 +1,5 @@
 #include "ProjectileFlash.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -61,7 +62,9 @@ void AProjectileFlash::Destroyed()
 		if (GetNetMode() != NM_DedicatedServer)
 		{
 			World->SpawnActor<AFlashPop>(AFlashPop::StaticClass(), FTransform(At + FVector(0.f, 0.f, 10.f)));
-			if (USoundBase* Bang = LoadObject<USoundBase>(nullptr, TEXT("/Game/Sound/Interface/SW_Flash_Bang.SW_Flash_Bang")))
+			UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+			if (Audio && Audio->HasSet(TEXT("Blast_Flash"))) Audio->PlayWorld(TEXT("Blast_Flash"), At + FVector(0.f, 0.f, 60.f), 1.5f, ECarry::Blast);
+			else if (USoundBase* Bang = LoadObject<USoundBase>(nullptr, TEXT("/Game/Sound/Interface/SW_Flash_Bang.SW_Flash_Bang")))
 			{
 				USoundAttenuation* Carry = NewObject<USoundAttenuation>(GetTransientPackage());
 				Carry->Attenuation.AttenuationShapeExtents = FVector(500.f);

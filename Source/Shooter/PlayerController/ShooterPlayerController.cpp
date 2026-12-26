@@ -2,6 +2,12 @@
 
 
 #include "ShooterPlayerController.h"
+#include "Shooter/Chat/MatchChat.h"
+#include "Shooter/Search/PlayerPurse.h"
+#include "Shooter/Loadout/PlayerGuns.h"
+#include "Shooter/Levels/LevelGuns.h"
+#include "Shooter/Levels/LevelSubsystem.h"
+#include "Shooter/Input/TapHold.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "ShooterPlayerController.h"
 #include "Shooter/Announcement.h"
@@ -21,6 +27,8 @@
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/HUD/MatchBoardWidget.h"
 #include "Shooter/HUD/MatchIntro.h"
+#include "Shooter/HUD/QuietNote.h"
+#include "Shooter/Range/RangeGameMode.h"
 #include "Shooter/HUD/TeamSelectWidget.h"
 #include "Shooter/TeamsGameMode.h"
 #include "Shooter/Search/SpectateCamera.h"
@@ -29,6 +37,16 @@
 #include "Misc/ConfigCacheIni.h"
 #include "MultiplayerSessionsSubsystem.h"
 #include "TimerManager.h"
+#include "Components/AudioComponent.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundBase.h"
+
+AShooterPlayerController::AShooterPlayerController()
+{
+	CreateDefaultSubobject<UPlayerGuns>(TEXT("Guns"));
+	CreateDefaultSubobject<UMatchChat>(TEXT("Chat"));
+	CreateDefaultSubobject<UPlayerPurse>(TEXT("Purse"));
+}
 
 void AShooterPlayerController::BeginPlay()
 {
@@ -70,6 +88,7 @@ void AShooterPlayerController::BeginPlay()
 	{
 		// Server measures each connection's ping itself (the client's report can't be trusted)
 		GetWorldTimerManager().SetTimer(ServerPingTimerHandle, this, &AShooterPlayerController::ServerCheckHighPing, CheckPingFrequency, true);
+		GetWorldTimerManager().SetTimer(IdleTimer, this, &AShooterPlayerController::WatchIdle, 1.f, true);
 	}
 }
 
@@ -100,19 +119,115 @@ void AShooterPlayerController::Tick(float DeltaTime)
 	SetHudTime();
 	PollInit();
 	CheckPing(DeltaTime);
+	UpdateIdle();
 	UpdateFarWar(DeltaTime);
 }
 
 void AShooterPlayerController::UpdateFarWar(float DeltaTime)
 {
-	if (FarWarSounds.Num() == 0) return;
+	if (ARangeGameMode::Is(this)) return;   // no war near the shooting range
+	const bool bMatch = MatchState == MatchState::InProgress;
+	FarWarPlaying.RemoveAllSwap([](const FFarWarScene& Scene) { return !Scene.Sound.IsValid() || !Scene.Sound->IsPlaying(); });
+	if (!bMatch && MatchState != MatchState::WaitingToStart)
+	{
+		// The match is over (or this is no match at all): it all dies away
+		if (FarWarBedPlaying) FarWarBedPlaying->FadeOut(5.f, 0.f);
+		FarWarBedPlaying = nullptr;
+		for (const FFarWarScene& Scene : FarWarPlaying) Scene.Sound->FadeOut(3.f, 0.f);
+		FarWarPlaying.Reset();
+		return;
+	}
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (const AShooterCharacter* Me = Cast<AShooterCharacter>(GetPawn()); Me && !Me->IsElimed())
+	{
+		if (Me->getHealth() < FarWarHealth || Me->GetNearMiss() > 0.f || Now - Me->GetLastShotTime() < 0.5f) FarWarFoughtAt = Now;
+		FarWarHealth = Me->getHealth();
+	}
+	const AShooterGameState* Game = GetWorld()->GetGameState<AShooterGameState>();
+	const bool bCounts = bMatch && (Game == nullptr || !Game->IsSearch() || Game->Search.Phase == ESearchPhase::Live || Game->Search.Phase == ESearchPhase::Planted);
+	const bool bLastSeconds = bCounts && PhaseTimeLeft > 0.f && PhaseTimeLeft < 15.f;
+	const bool bHeld = bLastSeconds || Now - FarWarFoughtAt < 4.f;
+	// Steps back at once, comes back slowly
+	const float Was = FarWarLevel;
+	FarWarLevel = FMath::FInterpConstantTo(FarWarLevel, bHeld ? FarWarInFight : 1.f, DeltaTime, bHeld ? 1.f : 0.09f);
+
+	if (FarWarBed && !IsValid(FarWarBedPlaying))
+	{
+		FarWarBedPlaying = UGameplayStatics::CreateSound2D(this, FarWarBed, 1.f, 1.f, 0.f, nullptr, false, false);
+		if (FarWarBedPlaying)
+		{
+			FarWarBedPlaying->SetVolumeMultiplier(FarWarBedVolume * FarWarLevel);
+			// Anywhere in it, so no two matches begin the same
+			FarWarBedPlaying->FadeIn(6.f, 1.f, FMath::FRandRange(0.f, FMath::Max(0.f, FarWarBed->GetDuration() < 600.f ? FarWarBed->GetDuration() - 1.f : 60.f)));
+		}
+	}
+	if (FarWarLevel != Was)
+	{
+		if (IsValid(FarWarBedPlaying)) FarWarBedPlaying->SetVolumeMultiplier(FarWarBedVolume * FarWarLevel);
+		for (const FFarWarScene& Scene : FarWarPlaying) Scene.Sound->SetVolumeMultiplier(Scene.Volume * FarWarLevel);
+	}
+
+	FarWarTurn -= DeltaTime;
+	if (FarWarTurn <= 0.f || FarWarFront < 0.f)
+	{
+		if (FarWarFront >= 0.f) bFarWarBusy = !bFarWarBusy;
+		const FVector2D& Long = bFarWarBusy ? FarWarBusyTime : FarWarQuietTime;
+		if (FarWarTurn <= 0.f) FarWarTurn = FMath::FRandRange(Long.X, Long.Y);
+		// The front moves on, it does not jump
+		FarWarFront = FarWarFront < 0.f ? FMath::FRandRange(0.f, 360.f) : FMath::Fmod(FarWarFront + 360.f + FMath::FRandRange(-100.f, 100.f), 360.f);
+		if (bFarWarBusy) FarWarWait = FMath::Min(FarWarWait, FMath::FRandRange(2.f, 6.f));
+	}
+	FarWarRareWait -= DeltaTime;
 	FarWarWait -= DeltaTime;
-	if (FarWarWait > 0.f) return;
-	FarWarWait = FMath::FRandRange(FarWarSilence.X, FarWarSilence.Y);
-	int32 Pick = FMath::RandHelper(FarWarSounds.Num());
-	if (Pick == LastFarWar) Pick = (Pick + 1) % FarWarSounds.Num();
-	LastFarWar = Pick;
-	UGameplayStatics::PlaySound2D(this, FarWarSounds[Pick], FarWarVolume * FMath::FRandRange(0.5f, 1.f), FMath::FRandRange(0.92f, 1.04f));
+	if (FarWarWait > 0.f || bHeld) return;
+	const FVector2D& Silence = bFarWarBusy ? FarWarBusySilence : FarWarSilence;
+	FarWarWait = FMath::FRandRange(Silence.X, Silence.Y);
+	if (FarWarRareWait <= 0.f && FarWarRare.Num() > 0)
+	{
+		FarWarRareWait = FMath::FRandRange(FarWarRareSilence.X, FarWarRareSilence.Y);
+		PlayFarWar(FarWarRare, 180.f);
+		return;
+	}
+	const bool bScene = FarWarScenes.Num() > 0 && FMath::FRand() < (bFarWarBusy ? 0.65f : 0.15f);
+	PlayFarWar(bScene ? FarWarScenes : FarWarSounds, bFarWarBusy ? 40.f : 90.f);
+}
+
+void AShooterPlayerController::PlayFarWar(const TArray<TObjectPtr<USoundBase>>& From, float Spread)
+{
+	if (From.Num() == 0) return;
+	int32 Pick = FMath::RandHelper(From.Num());
+	if (From[Pick] == LastFarWar.Get()) Pick = (Pick + 1) % From.Num();
+	USoundBase* Sound = From[Pick];
+	if (Sound == nullptr) return;
+	LastFarWar = Sound;
+
+	constexpr float Far = 60000.f;
+	if (FarWarAir == nullptr)
+	{
+		// Only a direction: the distance is in the recordings already
+		FarWarAir = NewObject<USoundAttenuation>(this);
+		FSoundAttenuationSettings& Air = FarWarAir->Attenuation;
+		Air.bAttenuate = false;
+		Air.bSpatialize = true;
+		Air.AttenuationShape = EAttenuationShape::Sphere;
+		Air.AttenuationShapeExtents = FVector(Far * 20.f, 0.f, 0.f);
+		Air.bAttenuateWithLPF = false;
+		Air.bEnableOcclusion = false;
+		Air.bEnableReverbSend = false;
+		Air.StereoSpread = Far * 0.9f;   // about 24 degrees to each side: it is wide out there
+	}
+	FVector Eye;
+	FRotator Look;
+	GetPlayerViewPoint(Eye, Look);
+	const FVector From3D = Eye + FRotator(4.f, FarWarFront + FMath::FRandRange(-Spread, Spread), 0.f).Vector() * Far;
+	const float Volume = FarWarVolume * FMath::FRandRange(0.55f, 1.f);
+	if (UAudioComponent* Playing = UGameplayStatics::SpawnSoundAtLocation(this, Sound, From3D, FRotator::ZeroRotator, Volume * FarWarLevel, FMath::FRandRange(0.92f, 1.05f), 0.f, FarWarAir))
+	{
+		FFarWarScene& Scene = FarWarPlaying.AddDefaulted_GetRef();
+		Scene.Sound = Playing;
+		Scene.Volume = Volume;
+	}
 }
 
 void AShooterPlayerController::ServerCheckHighPing()
@@ -157,11 +272,8 @@ void AShooterPlayerController::CheckPing(float DeltaTime)
 }
 void AShooterPlayerController::ShowReturnToMainMenu()
 {
-	if (ReturnToMainMenuWidget == nullptr) return;
-	if (ReturnToMainMenu == nullptr)
-	{
-		ReturnToMainMenu = CreateWidget<UReturnToMainMenu>(this, ReturnToMainMenuWidget);
-	}
+	if (UPlayerPurse* Purse = UPlayerPurse::Of(this)) Purse->CloseMenu();
+	if (ReturnToMainMenu == nullptr) ReturnToMainMenu = CreateWidget<UReturnToMainMenu>(this);
 	if (ReturnToMainMenu)
 	{
 		// Derive open state from the widget itself (a stale flag survived level travel)
@@ -242,7 +354,9 @@ uint8 AShooterPlayerController::GetResult(const AShooterGameState* State, bool b
 			return (uint8)EMatchOutcome::Draw;
 		}
 		const ETeam Best = Green > Grey ? ETeam::ET_GreenTeam : ETeam::ET_GreyTeam;
-		OutWinner = FString::Printf(TEXT("%s team wins  %d - %d"), Green > Grey ? TEXT("Green") : TEXT("Grey"), FMath::Max(Green, Grey), FMath::Min(Green, Grey));
+		const bool bOurs = Mine && Mine->GetTeam() == Best;
+		// In Search and Destroy both teams wore both colours
+		OutWinner = FString::Printf(TEXT("%s team wins  %d - %d"), State->IsSearch() ? (bOurs ? TEXT("Your") : TEXT("The other")) : Green > Grey ? TEXT("Green") : TEXT("Grey"), FMath::Max(Green, Grey), FMath::Min(Green, Grey));
 		return (uint8)(Mine && Mine->GetTeam() == Best ? EMatchOutcome::Won : EMatchOutcome::Lost);
 	}
 	// A top player can have left without the leave menu
@@ -266,9 +380,13 @@ uint8 AShooterPlayerController::GetResult(const AShooterGameState* State, bool b
 	return (uint8)(Top.Contains(Mine) ? EMatchOutcome::Draw : EMatchOutcome::Lost);
 }
 
-void AShooterPlayerController::BroadcastElim(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause)
+void AShooterPlayerController::BroadcastElim(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause, uint16 How)
 {
-	ClientElimAnnoucement(Attacker, Victim, bHeadShot, Cause);
+	// For the levels: the gun, but only of kills that count
+	const AShooterCharacter* Body = Victim ? Victim->GetPawn<AShooterCharacter>() : nullptr;
+	const AGameState* State = GetWorld()->GetGameState<AGameState>();
+	const bool bCounts = Body && Attacker && Attacker != Victim && !Attacker->IsMateOf(Victim) && State && State->GetMatchState() == MatchState::InProgress;
+	ClientElimAnnoucement(Attacker, Victim, bHeadShot, Cause, bCounts ? Body->LastDamageGun : LevelGuns::NotCounted, Victim ? Victim->GetWorth() : 0, How, Attacker ? (uint8)FMath::Min(Attacker->Streak, 255) : 0);
 }
 void AShooterPlayerController::SetHudDamageIndicator(float Angle)
 {
@@ -282,11 +400,13 @@ void AShooterPlayerController::SetHudDamageIndicator(float Angle)
 		ShooterHUD->CharaterOverlay->DamageIndicator->SetRenderTransformAngle(Angle);
 	}
 }
-void AShooterPlayerController::ClientElimAnnoucement_Implementation(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause)
+void AShooterPlayerController::ClientElimAnnoucement_Implementation(AShooterPlayerState* Attacker, AShooterPlayerState* Victim, bool bHeadShot, uint8 Cause, uint8 Gun, uint8 Worth, uint16 How, uint8 Streak)
 {
+	if (ULevelSubsystem* Levels = UGameInstance::GetSubsystem<ULevelSubsystem>(GetGameInstance())) Levels->CountKill(GetWorld(), Attacker, bHeadShot, Gun, Worth, How, Streak);
 	APlayerState* Self = GetPlayerState<APlayerState>();
 	if (Victim && Victim == Self)
 	{
+		SideChangedAt = -100.f;
 		LastKiller = Attacker && Attacker != Self ? Attacker->GetPlayerName() : FString();
 		bLastHeadShot = bHeadShot;
 	}
@@ -312,7 +432,7 @@ void AShooterPlayerController::ClientElimAnnoucement_Implementation(AShooterPlay
 				{
 					if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Headshot_Kill"));
 				}
-				ShooterHUD->SetLastKill(Victim->GetPlayerName(), bHeadShot, bMate);
+				ShooterHUD->AddKill(Victim->GetPlayerName(), bHeadShot, bMate);
 				ShooterHUD->AddElimAnnouncement("You", Victim->GetPlayerName(), !bMate);
 				return;
 			}
@@ -429,14 +549,32 @@ void AShooterPlayerController::SetupInputComponent()
 	if (InputComponent == nullptr) return;
 
 	InputComponent->BindAction("Quit", IE_Pressed, this, &AShooterPlayerController::ShowReturnToMainMenu);
-	InputComponent->BindAction("Scoreboard", IE_Pressed,  this, &AShooterPlayerController::ShowScoreboard);
-	InputComponent->BindAction("Scoreboard", IE_Released, this, &AShooterPlayerController::HideScoreboard);
-	InputComponent->BindAction("Map", IE_Pressed, this, &AShooterPlayerController::ToggleMap);
+	// On a controller both share the View button: a tap is the map, holding it the leaderboard
+	FTapHold View;
+	View.TapAction = "Map";
+	View.HoldAction = "Scoreboard";
+	View.HoldTime = 0.18f;
+	View.Tap = [this] { ToggleMap(); };
+	View.Hold = [this] { ShowScoreboard(); };
+	View.HoldEnd = [this] { HideScoreboard(); };
+	FTapHold::Bind(*InputComponent, *this, MoveTemp(View));
+	// And these two D-pad up: a tap pings, holding it talks
+	FTapHold Voice;
+	Voice.TapAction = "Ping";
+	Voice.HoldAction = "Talk";
+	Voice.Tap = [this] { PingPressed(); };
+	Voice.Hold = [this] { if (UMatchChat* Chat = UMatchChat::Of(this)) Chat->Talk(true); };
+	Voice.HoldEnd = [this] { if (UMatchChat* Chat = UMatchChat::Of(this)) Chat->Talk(false); };
+	FTapHold::Bind(*InputComponent, *this, MoveTemp(Voice));
+	FTapHold::OnPressed(*InputComponent, *this, "Chat", [this] { if (UMatchChat* Chat = UMatchChat::Of(this)) Chat->OpenBox(); });
 }
+
+bool AShooterPlayerController::IsBoardOpen() const { return Board && Board->IsInViewport(); }
 
 void AShooterPlayerController::ShowScoreboard()
 {
 	UMatchBoardWidget* Screen = GetBoard();
+	if (Screen && Screen->IsResult()) Screen->SkipMoment();
 	if (Screen == nullptr || Screen->IsResult() || Screen->IsInViewport()) return;
 	Screen->Open();
 	Screen->AddToViewport(10);   // above the game HUD
@@ -865,7 +1003,7 @@ AShooterCharacter* AShooterPlayerController::GetWatched() const { return IsValid
 void AShooterPlayerController::OnSearchChanged(const FSearchRound& Old, const FSearchRound& New)
 {
 	if (Old.Phase == New.Phase && Old.Round == New.Round) return;
-	SearchPhaseSince = FPlatformTime::Seconds();
+	SearchPhaseSince = FApp::GetCurrentTime();
 	const AShooterPlayerState* Mine = GetPlayerState<AShooterPlayerState>();
 	const bool bMine = Mine && Mine->GetTeam() == New.Winner;
 	UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
@@ -878,16 +1016,12 @@ void AShooterPlayerController::OnSearchChanged(const FSearchRound& Old, const FS
 	case ESearchPhase::Planted: if (Audio) Audio->PlayInterface(TEXT("SW_Bomb_Planted")); break;
 	case ESearchPhase::RoundOver:
 		if (Audio && New.How == ERoundEnd::Defused) Audio->PlayInterface(TEXT("SW_Bomb_Defused"));
+		if (Audio && bMine && New.How != ERoundEnd::Exploded) Audio->PlayInterface(TEXT("SW_Round_Won"), 0.9f);   // after an explosion it would drown
 		break;
 	default: break;
 	}
 }
 
-void AShooterPlayerController::FeelBlast(const FVector& At)
-{
-	const float Away = PlayerCameraManager ? FVector::Dist(PlayerCameraManager->GetCameraLocation(), At) : 0.f;
-	BlastShake = FMath::Clamp(1.2f - Away / 9000.f, 0.12f, 1.f);
-}
 
 void AShooterPlayerController::Dazzle(float Power)
 {
@@ -923,19 +1057,26 @@ void AShooterPlayerController::PlayerTick(float DeltaTime)
 	else if (!bSideChoiceDone && IsValid(Intro) && !Intro->IsRespawn() && (MatchState == MatchState::WaitingToStart || (MatchState == MatchState::InProgress && GetPawn() == nullptr))) SideChoice = UTeamSelectWidget::Begin(this);
 	// No soldier while a round is running (joined late): somebody to watch, whatever the opening does
 	if (GetPawn() == nullptr && !IsValid(Intro) && !IsValid(Spectator) && GetWorld()->GetTimeSeconds() > 2.f && ASpectateCamera::AnybodyToWatch(this)) ASpectateCamera::Begin(this);
-	// The ground keeps trembling for a moment after the bomb
-	if (BlastShake > 0.f && PlayerCameraManager)
-	{
-		BlastShake = FMath::Max(0.f, BlastShake - DeltaTime * 0.75f);
-		const float T = GetWorld()->GetTimeSeconds(), S = FMath::Square(BlastShake);
-		AddPitchInput(FMath::Sin(T * 47.f) * S * 0.35f);
-		AddYawInput(FMath::Sin(T * 39.f + 1.f) * S * 0.3f);
-	}
+
 }
 
 void AShooterPlayerController::ServerPickSide_Implementation(ETeam Side)
 {
 	if (ATeamsGameMode* Mode = GetWorld()->GetAuthGameMode<ATeamsGameMode>()) Mode->PickSide(GetPlayerState<AShooterPlayerState>(), Side);
+}
+
+void AShooterPlayerController::ServerChangeSide_Implementation()
+{
+	if (ATeamsGameMode* Mode = GetWorld()->GetAuthGameMode<ATeamsGameMode>()) Mode->ChangeSide(GetPlayerState<AShooterPlayerState>());
+}
+
+void AShooterPlayerController::ClientSideChanged_Implementation(ETeam Side)
+{
+	Pings.Reset();   // they were for the other team
+	SideChangedAt = GetWorld()->GetTimeSeconds();
+	// Elsewhere the view from above says it, while the soldier is on the way back
+	const AShooterGameState* Rounds = GetWorld()->GetGameState<AShooterGameState>();
+	if (Rounds && Rounds->IsSearch()) if (UQuietNote* Note = GetNote()) Note->Say(TEXT("NEW TEAM"), Side == ETeam::ET_GreenTeam ? TEXT("GREEN TEAM") : TEXT("GREY TEAM"));
 }
 
 void AShooterPlayerController::ClientWarmUpChanged_Implementation(float WarmUp) { WarmUpTime = WarmUp; }
@@ -946,6 +1087,31 @@ void AShooterPlayerController::AutoManageActiveCameraTarget(AActor* SuggestedTar
 	if (IsValid(Intro) && !Intro->IsWithBody()) SetViewTarget(Intro);
 	else if (IsValid(Spectator) && !Spectator->IsWithBody()) SetViewTarget(Spectator);
 	else Super::AutoManageActiveCameraTarget(SuggestedTarget);
+}
+
+void AShooterPlayerController::SetViewTarget(AActor* NewViewTarget, FViewTargetTransitionParams Transition)
+{
+	if (HeldView.IsValid()) WaitingView = NewViewTarget;
+	else Super::SetViewTarget(NewViewTarget, Transition);
+}
+
+void AShooterPlayerController::HoldView(AActor* At)
+{
+	AActor* Before = GetViewTarget();
+	SetViewTarget(At);
+	HeldView = At;
+	WaitingView = Before;
+	// The host decides by the place of the camera what it still tells this player about: for the host it stays where the player is
+	if (PlayerCameraManager) PlayerCameraManager->bUseClientSideCameraUpdates = false;
+}
+
+void AShooterPlayerController::LetViewGo()
+{
+	AActor* Back = WaitingView.IsValid() && WaitingView != this ? WaitingView.Get() : GetPawn();
+	HeldView = WaitingView = nullptr;
+	if (PlayerCameraManager) PlayerCameraManager->bUseClientSideCameraUpdates = true;
+	if (Back) SetViewTarget(Back);
+	else AutoManageActiveCameraTarget(this);
 }
 
 void AShooterPlayerController::HighPingWarning()
@@ -989,7 +1155,7 @@ void AShooterPlayerController::ClientJoinMidGame_Implementation(FName StateOfMat
 	OnMatchStateSet(MatchState);
 	ShooterHUD = ShooterHUD == nullptr ? Cast<AShooterHud>(GetHUD()) : ShooterHUD;
 	// The level from above until the match starts; whoever joins later dives straight in
-	if (Intro == nullptr && GetWorld() && MatchState != MatchState::Cooldown) Intro = AMatchIntroCamera::Begin(this);
+	if (Intro == nullptr && GetWorld() && MatchState != MatchState::Cooldown && !ARangeGameMode::Is(this)) Intro = AMatchIntroCamera::Begin(this);
 	FadeFromBlack();
 }
 

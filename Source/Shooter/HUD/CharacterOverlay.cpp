@@ -96,6 +96,8 @@ void UCharacterOverlay::NativeConstruct()
 	// Time and team scores are painted by the match HUD
 	for (UTextBlock* Old : { MatchCountDownText, GreenTeamScore, GreyTeamScore, ScoreSpacerText }) { if (Old) Old->SetVisibility(ESlateVisibility::Collapsed); }
 
+	if (DamageIndicator) DamageIndicator->SetVisibility(ESlateVisibility::Collapsed);   // HUD/HitDirection.cpp
+
 	// The code-drawn HUD (magazine, weapon, grenades, kills / deaths) replaces these readouts. They stay bound and keep
 	// being updated by the controller, just hidden.
 	const TSet<UWidget*> Keep = { MatchCountDownText, GreenTeamScore, GreyTeamScore, ScoreSpacerText, HighPingImage, LowHealth, DamageIndicator };

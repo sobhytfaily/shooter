@@ -71,6 +71,7 @@ private:
 
 public:
 	void ToggleMap();
+	const class UMatchHudWidget* GetMatchHud() const { return MatchHud; }
 	// On screens wider than 21:9 the corner readouts move in by this much, so they stay in sight
 	static float SideInset(const FVector2D& Size) { return FMath::Max(0.f, float(Size.X - Size.Y * 2.4) * 0.5f); }
 

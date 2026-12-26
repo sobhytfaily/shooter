@@ -21,7 +21,9 @@ public:
 	// overwritten from the move flags for remote clients.
 	bool bWantsToSprint = false;
 	bool bWantsToAim = false;
+	bool bWantsKnife = false;   // the knife is in the hand (FLAG_Custom_2): a little faster, and no gun to carry
 
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual float GetMaxSpeed() const override;
 	// Falling gets heavier the faster you drop. Uses only the simulated velocity, so client prediction and the
 	// server's replay of the same move get the same gravity (a per-Tick GravityScale ramp caused corrections).
@@ -48,13 +50,20 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideCooldown = 0.7f;
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideInputGrace = 0.2f;    // crouch this soon after slowing down still slides
 
+	/** The gun in the hands is part of a jump and of a slide, as of running: known alike on the player's machine and the server */
+	virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
+	float GetSlidePush() const;
+
 	virtual bool IsMovingOnGround() const override;
 	/** A jump up stairs takes the next step as walking does, instead of stopping dead against it */
 	virtual void HandleImpact(const FHitResult& Hit, float TimeSlice = 0.f, const FVector& MoveDelta = FVector::ZeroVector) override;
 	virtual void OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity) override;
 	virtual bool CanCrouchInCurrentState() const override;
+	/** Crouched players walk off edges like standing ones. Bots keep to their roof: they crouch behind cover and sidestep there */
+	virtual bool CanWalkOffLedges() const override;
 	/** Put onto a step while still rising: the rest of the jump goes on from there */
 	float PendingRise = 0.f;
+	static constexpr float StepReach = 195.f;   // as high over the floor a jump may still take a step
 	virtual float GetMaxBrakingDeceleration() const override;
 	/** On a ladder: drawn to its middle, unless the player steps aside */
 	virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
@@ -88,10 +97,12 @@ public:
 
 		uint8 bSavedWantsToSprint : 1;
 		uint8 bSavedWantsToAim : 1;
+		uint8 bSavedWantsKnife : 1;
 
 		FSavedMove_Shooter()
 			: bSavedWantsToSprint(false)
 			, bSavedWantsToAim(false)
+			, bSavedWantsKnife(false)
 		{
 		}
 

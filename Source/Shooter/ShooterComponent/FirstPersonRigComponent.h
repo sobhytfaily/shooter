@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Shooter/Weapon/CharmSwing.h"
 #include "FirstPersonRigComponent.generated.h"
 
 class AShooterCharacter;
@@ -27,8 +28,24 @@ public:
 
 	/** True when the character has an arms mesh, so the third-person body can stay hidden in first person */
 	bool IsAvailable() const;
+	/** For tests: how far the knife hand's wrist is bent, degrees */
+	float GetKnifeWrist() const;
+	/** The own knife met a body or a wall */
+	void KnifeMet(bool bBody, bool bStab);
 	/** True while the arms and gun are on screen */
 	bool IsShowing() const { return bShowing; }
+	/** How far the wrists are bent, left and right, degrees; and how far they would be if the forearm did not follow */
+	float WristBend[2] = { 0.f, 0.f }, WristWas[2] = { 0.f, 0.f };
+	/** Something was put on or taken off this gun */
+	void GunChanged(AWeapon* Weapon) { if (GunFor.Get() == Weapon) RebuildGun(Weapon); }
+	/** How much further away than its own distance every gun is aimed with, cm */
+	static float GetAimingAway() { return GetDefault<UFirstPersonRigComponent>()->FurtherAwayAiming; }
+	/** Writes the hold of the gun in hand to the log, for docs/weapons/make_holds.py */
+	void LogHold() const;
+#if !UE_BUILD_SHIPPING
+	/** The gun as drawn and both arms on it, all in the gun's own axes, for docs/weapons/fit_fingers.js */
+	bool WriteGrip(const FString& File) const;
+#endif
 	/** 0..1: the sights are up and the gun is held normally */
 	float GetSightAlpha() const;
 	/** Where the tube sight's glass is on the screen at this moment, from the gun itself: its middle off the screen's middle and half its opening
@@ -51,7 +68,7 @@ public:
 	float FurtherAway = 11.f;
 	/** The same while aiming. Straight along the line of sight, so the sights stay on the point the shot goes to */
 	UPROPERTY(EditAnywhere, Category = "First Person")
-	float FurtherAwayAiming = 13.f;
+	float FurtherAwayAiming = 15.f;
 	/** Guns with a real scope, from the hip */
 	UPROPERTY(EditAnywhere, Category = "First Person")
 	float FurtherAwayScoped = 7.f;
@@ -83,6 +100,9 @@ private:
 	void SetShowing(bool bShow);
 	void CheckArms(AShooterCharacter* Character);
 	/** Hands as animated; shoulders fixed under the camera and elbows solved, so the arms always come in from the bottom of the view */
+	/** The sculpted hands (docs/characters/hands) have fingers of their own length; the bought gloves go by the body's */
+	bool HasRealHands() const;
+	void OwnFingers(TArray<FTransform>& Pose) const;
 	void PoseArms(const FTransform& Camera);
 	void FinishCopy(UMeshComponent* Copy, const UMeshComponent* Source);
 	void RebuildGun(AWeapon* Weapon);
@@ -91,10 +111,39 @@ private:
 	FTransform GetLeftGrip(const TArray<FTransform>& Pose, const struct FReferenceSkeleton& Skeleton) const;
 	FVector ReachForMag(const TArray<FTransform>& Pose, const struct FReferenceSkeleton& Skeleton, const FVector& Moved);
 	void PoseMag(const TArray<FTransform>& Pose, const struct FReferenceSkeleton& Skeleton);
+	// A reload led by the hand itself: grip, magazine, pouch, magazine, bolt (HandShapes.inl)
+	TSharedPtr<class FHandShapes> Shapes;
+	TSharedPtr<class FInspectHands> LookHands;   // looking the gun over (InspectMoves.inl)
+	FString GunName;            // its class, as the lists of holds and reloads know it
+	float WorkTime = -1.f;      // seconds into it, -1 = not at it
+	bool bWorkEmpty = false;
+	FTransform WorkHand = FTransform::Identity;   // the hand now, in the gun's axes
+	FVector WorkSeat = FVector::ZeroVector;       // the magazine's bone in them
+	bool bWorkPosed = false;
+	float LedLoad = -1.f, LedRate = 0.f;          // share of a reload with keys of its own, run on to its end after the clip fades out
+	// 1 while a rifle is loaded: its sleeve is a little longer then, else its end shows in the corner
+	float RifleSleeve = 0.f;
+	FVector GrenadeAt = FVector::ZeroVector;      // world, before Shift
+	bool bGrenadeHeld = false;
+	FTransform MagWay = FTransform::Identity;     // the magazine, away from its place
+	void TickWork(float DeltaTime);
+	const struct FReferenceSkeleton* OwnSkeleton() const;
+	float BodySize() const;
+	/** The knob the right hand goes to, in the gun's axes, and how far it is there */
+	float GetRack(FVector& Knob, double& Roll) const;
+	void PoseWorkParts();
+	bool PoseLookGun();
+public:
+#if !UE_BUILD_SHIPPING
+	static float HeldWork;      // holds the reload at this second, for looking at it
+	static bool bHeldEmpty;
+#endif
+private:
 	// Reload: the magazine leaves with the left hand and comes back with it
 	enum class EMagStep : uint8 { None, Waiting, Out, Fetched, Done };
 	EMagStep MagStep = EMagStep::None;
 	TWeakObjectPtr<class UPoseableMeshComponent> MagGun;
+	TWeakObjectPtr<class UPoseableMeshComponent> LookGun;   // the gun with its slide pulled, while it is looked over
 	TWeakObjectPtr<class UStaticMeshComponent> Shell;   // shotgun: one at a time
 	FTransform ShellAt = FTransform::Identity;          // world, before Shift
 	bool bShellInHand = false;
@@ -110,8 +159,14 @@ private:
 	// Laying in a belt: the gun hangs on springs between the hands. Where it is off its hold, and how fast it moves (cm; pitch, yaw, roll in degrees)
 	FVector BeltAt = FVector::ZeroVector, BeltSpeed = FVector::ZeroVector;
 	FVector BeltTurn = FVector::ZeroVector, BeltTurnSpeed = FVector::ZeroVector;
+	float InspectHeld = 0.f;   // 1 = the gun is being looked over
+	bool bKeepGrip = false;   // a pistol being loaded stays in the trigger hand exactly as it was held
+	FVector Head = FVector::ZeroVector;   // pitch, yaw, roll the eyes take from the work of the hands
+	float HeadOn = 0.f;
+	uint64 HeadFrame = 0;
 	float BeltSway = 0.f;   // 1 while it lasts: steps and strafing go through gun and free hand more
 	float MagInHand = 0.f;
+	FVector MagMoved = FVector::ZeroVector;   // how far it is out, in the axes of the gun: a magazine that was put on goes with it
 	float MagReach = 0.f;
 	float MagDistance = 0.f;   // from the hand to the magazine, before corrections
 	float MagDrop = 0.f;       // and how far above the magazine the hand is
@@ -119,6 +174,9 @@ private:
 	float MagClosest = 100.f;  // and the nearest it has come to the gun since
 	TWeakObjectPtr<AWeapon> StrapFor;
 	float StrapSwing = 1.f;
+	/** The hold measured once for every gun (FirstPersonHolds.inl): right from the first moment, also for a gun that is picked up on the run */
+	bool LoadHold(const AWeapon* Weapon, const FString& Kind);
+	static bool HasHold(const AWeapon* Weapon, const TCHAR* Kind = nullptr);
 	/** The hold of a gun that was never held normally yet, worked out from the previous gun's fingers */
 	void GuessHold(const AWeapon* Weapon);
 	UMeshComponent* MakeCopy(UMeshComponent* Source);
@@ -134,6 +192,11 @@ private:
 	UPROPERTY() TObjectPtr<class UParticleSystem> RifleFlash;   // the same flash with far less light: see docs/props/make_flash.py
 	AShooterCharacter* GetCharacter() const;
 
+	/** The knife is in the hand: its own arms, nothing of the gun's. True: this picture is done */
+	bool TickKnife(AShooterCharacter* Character, const class APlayerController* PC, float DeltaTime);
+	TSharedPtr<class FKnifeHands> KnifeHands;
+	bool bKnife = false;
+
 	/** Keeps the runtime-made components alive */
 	UPROPERTY(Transient) TArray<TObjectPtr<UMeshComponent>> Owned;
 
@@ -141,6 +204,7 @@ private:
 	TWeakObjectPtr<class USkeletalMesh> ArmsLook;
 	FCopy Grenade;
 	TArray<FCopy> GunParts;
+	FCharmSwing CharmOnScreen;
 	TWeakObjectPtr<AWeapon> GunFor;
 
 	bool bShowing = false;
@@ -151,20 +215,30 @@ private:
 	bool bHasChestView = false;
 	/** Both arms relative to the gun, taken from the normal hold. Sprint and slide clips grip the gun differently, so they use this. */
 	TMap<int32, FTransform> HeldHands;
+	bool bOwnHold = false;   // the trigger hand is measured for this gun: nothing is learned over it
+	bool bOwnLeft = false;   // the left hand is fitted as well: never learned from a clip
 	/** The left hand's grip on this gun is known: only then can it keep the gun while the other hand throws */
 	bool bLeftHoldKnown = false;
-	static TMap<TWeakObjectPtr<UClass>, TMap<int32, FTransform>>& TypeHolds();
+	/** By class of gun and by what the left hand holds on it (AWeapon::HoldKind) */
+	static TMap<TPair<TWeakObjectPtr<UClass>, FName>, TMap<int32, FTransform>>& TypeHolds();
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
-	TMap<TWeakObjectPtr<AWeapon>, TMap<int32, FTransform>> KnownHolds;   // per gun, so a gun coming up is already held right
+	FName HoldFor;   // HeldHands is this hold of the gun
+	TMap<TPair<TWeakObjectPtr<AWeapon>, FName>, TMap<int32, FTransform>> KnownHolds;   // per gun, so a gun coming up is already held right
 	/** 1 = the gun is down out of view: the old one sinks, the new one comes up */
 	float SwapLower = 0.f;
 	bool bComesUp = false;
+	// On a ladder, climbing over something, at the bomb: the own body as it really moves, with the sleeves and hands of the first person on it
+	void TickOwnBody(AShooterCharacter* Character);
+	TWeakObjectPtr<class UPoseableMeshComponent> Trunk;
+	bool bOwnBody = false;
 	float HeldAlpha = 0.f;
 	float ThrowView = 0.f;   // 1 = the grenade hand is brought into view
 	float BoltHand = 0.f;    // 1 = the right hand is on the bolt
 	float ThrowGun = 0.f;    // 1 = the left hand has the gun, lowered, while the right one throws
 	FTransform GunOnScreen = FTransform::Identity;   // world, where the gun is drawn
 	float HoldAlpha = 1.f;
+	FTransform RocketLeft;   // the launcher against its normal hold as its reload ended
+	bool bRocketLeft = false;
 	float AimAlpha = 0.f;
 	float SprintAlpha = 0.f;
 	float AirAlpha = 0.f;

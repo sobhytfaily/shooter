@@ -16,6 +16,19 @@
 #include "TwoBoneIK.h"
 #include "Animation/AnimSequence.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Engine/World.h"
+#include "Engine/HitResult.h"
+#include "HAL/IConsoleManager.h"
+
+namespace SeenHands
+{
+#if !UE_BUILD_SHIPPING
+	static TAutoConsoleVariable<int32> Switch(TEXT("anim.SeenHands"), 1, TEXT("Test: 0 = guns point as they did before (a bot's at its last shot), -1 = as other machines saw everybody then."));
+	int32 Mode() { return Switch.GetValueOnGameThread(); }
+#else
+	constexpr int32 Mode() { return 1; }
+#endif
+}
 
 bool UShooterAnimInstance::HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent)
 {
@@ -27,6 +40,25 @@ bool UShooterAnimInstance::HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent)
 		// Every foot on the ground goes through one place, which knows the surface, the pace and who is listening
 		if (ShooterCharacter && ShooterCharacter->GetWorld() && ShooterCharacter->GetWorld()->IsGameWorld()) ShooterCharacter->PlayFootstep();
 		return true;
+	}
+	if (Play->Sound->GetName().StartsWith(TEXT("SW_Grenade_")))
+	{
+		const FName Set = Play->Sound->GetName().EndsWith(TEXT("Pin")) ? TEXT("Pin") : TEXT("Throw");
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(Pawn); Audio && ShooterCharacter && Audio->HasSet(Set))
+		{
+			Audio->PlayBody(ShooterCharacter, Set, 0.7f, 0.55f, ECarry::Close);
+			return true;
+		}
+	}
+	if (AWeapon* Gun = ShooterCharacter ? ShooterCharacter->GetEqiuppedWeapon() : nullptr)
+	{
+		// The gun brings what is heard of its reload, and of being drawn
+		if (Gun->ReloadSounds.Num() > 0 && ShooterCharacter->GetReloadMontage() && Montage_IsPlaying(ShooterCharacter->GetReloadMontage())) return true;
+		if (ShooterCharacter->GetSwapMontage() && Montage_IsPlaying(ShooterCharacter->GetSwapMontage()))
+		{
+			UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(Pawn);
+			if (Audio && Audio->PlayGun(ShooterCharacter, Gun, TEXT("Draw"), 0.7f, 0.6f)) return true;
+		}
 	}
 	// Bots are locally controlled on the host and must stay in 3D
 	if (!Pawn->IsLocallyControlled() || !Pawn->IsPlayerControlled())
@@ -50,11 +82,17 @@ void FShooterAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float D
 	HandsPush = Shooter ? Shooter->GetHandsPush() : FVector::ZeroVector;
 	LoadingShare = Shooter ? Shooter->GetLoadingFist(LoadingFist) : 0.f;
 	FingerCurl = Shooter ? Shooter->GetFingerCurl() : FVector4(0., 0., 0., 0.);
+	ThumbWay = Shooter ? Shooter->GetThumbWay() : FVector::ZeroVector;
+	ReachShare = Shooter ? Shooter->GetReach(LeftHold) : 0.f;
 	StrideScale = Shooter ? Shooter->GetStrideScale() : 1.f;
 	StrideDirection = Shooter ? Shooter->GetStrideDirection() : FVector::ForwardVector;
 	LeanAngle = 0.f;
 	if (Shooter) Rungs = Shooter->GetClimb();
 	if (Shooter) Work = Shooter->GetBombWork();
+	if (Shooter) Knife = Shooter->GetKnifeWork();
+	if (Shooter) Bolt = Shooter->GetBoltWork();
+	if (Shooter) Look = Shooter->GetInspectWork();
+	if (Shooter) Room = Shooter->GetGunRoom();
 	if (const AShooterCharacter* Character = InAnimInstance ? Cast<AShooterCharacter>(InAnimInstance->TryGetPawnOwner()) : nullptr)
 	{
 		LeanAngle = FMath::DegreesToRadians(32.f) * Character->GetLeanAlpha();
@@ -135,9 +173,67 @@ void FShooterAnimInstanceProxy::CarryRocket(FPoseContext& Output) const
 	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
 }
 
+void FShooterAnimInstanceProxy::BringGunIn(FPoseContext& Output) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	static const FName Names[2][3] = { { TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l") }, { TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r") } };
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	FCompactPoseBoneIndex Index[2][3] = { { FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE) }, { FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE) } };
+	FTransform Arm[2][3];
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		for (int32 i = 0; i < 3; ++i)
+		{
+			const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Names[Side][i]);
+			if (PoseIndex == INDEX_NONE) return;
+			Index[Side][i] = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+			if (!Index[Side][i].IsValid()) return;   // dropped at this level of detail
+			Arm[Side][i] = Pose.GetComponentSpaceTransform(Index[Side][i]);
+		}
+	}
+	const FVector Hold = Arm[1][2].TransformPosition(LeftHold), Shoulder = Arm[0][0].GetLocation();
+	const double Reach = 0.975 * (FVector::Dist(Shoulder, Arm[0][1].GetLocation()) + FVector::Dist(Arm[0][1].GetLocation(), Arm[0][2].GetLocation()));
+	const FVector Missing = (Shoulder + (Hold - Shoulder).GetClampedToMaxSize(Reach) - Hold) * ReachShare;
+	// Far more than an arm can be short of is not a hold: a gun that has just changed hands
+	if (Missing.SizeSquared() < FMath::Square(0.3) || Missing.SizeSquared() > FMath::Square(25.)) return;
+
+	TArray<FBoneTransform> Moved;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const FQuat HandRotation = Arm[Side][2].GetRotation();
+		const FVector Target = Side == 0 ? FMath::Lerp(Arm[0][2].GetLocation(), Hold + Missing, (double)ReachShare) : Arm[1][2].GetLocation() + Missing;
+		AnimationCore::SolveTwoBoneIK(Arm[Side][0], Arm[Side][1], Arm[Side][2], Arm[Side][1].GetLocation(), Target, false, 1., 1.);   // the elbows stay on the side they are on
+		Arm[Side][2].SetRotation(HandRotation);
+		for (int32 i = 0; i < 3; ++i) Moved.Emplace(Index[Side][i], Arm[Side][i]);
+	}
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
+}
+
 void FShooterAnimInstanceProxy::CloseFingers(FPoseContext& Output) const
 {
 	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	if (!ThumbWay.IsNearlyZero(0.01))
+	{
+		// Round a grip that stands under the gun the thumb goes forward: straight up, as the clips have it, it came out at the top of the gun
+		static const FName Thumb[3] = { TEXT("thumb_01_l"), TEXT("thumb_02_l"), TEXT("thumb_03_l") };
+		FCompactPoseBoneIndex At[3] = { FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE), FCompactPoseBoneIndex(INDEX_NONE) };
+		bool bThere = true;
+		for (int32 i = 0; i < 3 && bThere; ++i)
+		{
+			const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Thumb[i]);
+			if (PoseIndex != INDEX_NONE) At[i] = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+			bThere = At[i].IsValid();
+		}
+		if (bThere)
+		{
+			const FTransform A = Output.Pose[At[0]], C = Output.Pose[At[2]] * Output.Pose[At[1]] * A;
+			const FQuat Turn = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenVectors(C.GetLocation() - A.GetLocation(), ThumbWay), FMath::Min(ThumbWay.Size(), 1.));
+			Output.Pose[At[0]].SetRotation((Turn * A.GetRotation()).GetNormalized());
+		}
+	}
 	static const FName Names[4][3] = {
 		{ TEXT("index_01_l"), TEXT("index_02_l"), TEXT("index_03_l") }, { TEXT("middle_01_l"), TEXT("middle_02_l"), TEXT("middle_03_l") },
 		{ TEXT("ring_01_l"), TEXT("ring_02_l"), TEXT("ring_03_l") }, { TEXT("pinky_01_l"), TEXT("pinky_02_l"), TEXT("pinky_03_l") } };
@@ -247,9 +343,15 @@ bool FShooterAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNod
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	if (!FMath::IsNearlyEqual(StrideScale, 1.f, 0.01f)) ScaleStride(Output);
 	if (!HandsPush.IsNearlyZero(0.05)) PushHands(Output);
+	if (ReachShare > 0.01f) BringGunIn(Output);
 	if (LoadingShare > 0.f) CarryRocket(Output);
 	if (!FingerCurl.IsNearlyZero3(0.1)) CloseFingers(Output);
 	if (FMath::Abs(LeanAngle) > 0.002f) LeanSideways(Output, LeanAxis, LeanAngle);
+	Carrying = FTransform::Identity;
+	RoomShift = Room.bOn ? MoveGun(Output, Room.GunOnHand, Room.Turn, Room.Move, true) : FTransform::Identity;
+	if (Bolt.Alpha > 0.f) WorkBolt(Output);
+	else if (Look.Alpha > 0.f) LookOver(Output);
+	if (Knife.Alpha > 0.f) HoldKnife(Output);
 	if (Work.Alpha > 0.f) WorkOnBomb(Output);
 	if (Rungs.Alpha > 0.f && Rungs.Clip) Climb(Output);
 
@@ -413,6 +515,12 @@ void UShooterAnimInstance::UpdateBombWork(float DeltaTime)
 	TypeAt = FMath::VInterpTo(TypeAt, Drift, DeltaTime, 14.f);
 	Work.Hand[0] = Middle + Left * (13.f + FMath::Sin(T * 1.3f)) - Work.Ahead * 9.f + FVector(0.f, 0.f, 4.f);
 	Work.Hand[1] = Middle - Left * 6.f - Work.Ahead * 13.f + FVector(0.f, 0.f, 8.f - 3.f * Work.Tap) + TypeAt;
+	// The fingers seen through the own eyes are shorter: on the case, not in front of it
+	if (ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled() && ShooterCharacter->IsInFirstPersonView())
+	{
+		Work.Hand[0] += Work.Ahead * 8.f;
+		Work.Hand[1] += Work.Ahead * 11.f - FVector(0.f, 0.f, 1.5f);
+	}
 }
 
 void FShooterAnimInstanceProxy::WorkOnBomb(FPoseContext& Output) const
@@ -471,6 +579,384 @@ void FShooterAnimInstanceProxy::WorkOnBomb(FPoseContext& Output) const
 	}
 }
 
+void UShooterAnimInstance::DropKnife()
+{
+	KnifeParts.Show(false);
+	KnifeWork.Alpha = 0.f;
+}
+
+void UShooterAnimInstance::UpdateKnife(float DeltaTime)
+{
+	using namespace KnifeChannel;
+	const UKnifeComponent* Knife = ShooterCharacter->GetKnife();
+	const USkeletalMeshComponent* Body = GetSkelMeshComponent();
+	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();   // has its own arms
+	const bool bOn = Knife && Knife->IsOut() && Body && !bElimed && !bHoldingTheFlag && !ShooterCharacter->IsClimbing() && !ShooterCharacter->IsUsingBomb();
+	KnifeWork.Alpha = FMath::FInterpConstantTo(KnifeWork.Alpha, bOn ? 1.f : 0.f, DeltaTime, bOn ? 7.f : 6.f);
+	if (bOwnFirstPerson && !bOn) KnifeWork.Alpha = 0.f;
+	const bool bSeen = bOn && !bOwnFirstPerson && KnifeWork.Alpha > 0.25f && Body->IsVisible();
+	if (!bOn)
+	{
+		KnifeParts.Show(false);
+		KnifeShown = EKnifeMove::None;
+		if (KnifeWork.Alpha <= 0.f) return;
+	}
+	const FKnifeMoves& Moves = FKnifeMoves::Get();
+	const FName Kind = Knife ? Knife->GetKnife() : NAME_None;
+	const EKnifeMove Asked = bOn ? Knife->GetMove() : EKnifeMove::None;
+	const FKnifeMoves::FMove* Playing = Moves.Find(Kind, KnifeShown);
+	// As in the player's own hands: a move that is longer than the rules need plays out while nothing else is asked for
+	if (Asked != EKnifeMove::None) { KnifeShown = Asked; KnifeTime = Knife->GetMoveTime(); }
+	else if (KnifeShown != EKnifeMove::None) { KnifeTime += DeltaTime * (KnifeShown == EKnifeMove::Draw ? KnifeRules::DrawPace : 1.f); if (Playing == nullptr || KnifeTime >= Playing->Length) KnifeShown = EKnifeMove::None; }
+	Playing = Moves.Find(Kind, KnifeShown);
+	const FKnifeMoment Goal = Moves.At(Kind, KnifeShown, KnifeTime);
+	const float Follow = 1.f - FMath::Exp(-DeltaTime * 32.f);
+	for (int32 i = 0; i < Num; ++i) KnifeNow.V[i] = FMath::Lerp(KnifeNow.V[i], Goal.V[i], Follow);
+	KnifeNow.Grasp = FKnifeGrasp::Between(KnifeNow.Grasp, Goal.Grasp, FMath::Max(Follow, 0.7f));
+
+	if (bSeen)
+	{
+		KnifeParts.Take(ShooterCharacter, Kind, Knife->GetFinish(), [Body](UStaticMeshComponent* Piece) { Piece->SetOwnerNoSee(Body->bOwnerNoSee); });
+	}
+	KnifeParts.Show(bSeen);
+
+	const FKnifeMoves::FHold& Hold = Moves.GetHold(Kind);
+	const float* V = KnifeNow.V;
+	const bool bRuns = bIsSprinting && !IsInAir;
+	FRotator Aim = ShooterCharacter->GetSeenAimRotation();
+	Aim.Pitch = FMath::ClampAngle(Aim.Pitch, -60.f, 55.f) * 0.8f;
+	Aim.Roll = 0.f;
+	KnifeWork.View = Body ? Body->GetComponentQuat().Inverse() * Aim.Quaternion() : FQuat::Identity;
+	const float Busy = FMath::Clamp(FVector(V[AtX], V[AtY], V[AtZ]).Size() / 6.f, 0.f, 1.f);
+	KnifeWork.Pump = FMath::FInterpTo(KnifeWork.Pump, bRuns ? 1.f - Busy : 0.f, DeltaTime, 8.f);
+	// From the eyes to the neck: lower and closer, and with the reach of a whole arm
+	KnifeWork.At[0] = FVector(36.f, 18.f, -18.f) + FVector(V[AtX] * 1.25f, V[AtY] * 1.45f, V[AtZ] * 1.3f) + FVector(-6.f, 3.f, -13.f) * KnifeWork.Pump;
+	KnifeWork.Fingers[0] = Hold.Fingers + FVector(V[FingX], V[FingY], V[FingZ]);
+	KnifeWork.Thumb[0] = Hold.Thumb + FVector(V[ThumX], V[ThumY], V[ThumZ]);
+	KnifeWork.At[1] = FVector(28.f, -14.f - V[AtY] * 0.2f, -19.f) + FVector(-6.f, -4.f, -12.f) * KnifeWork.Pump;
+	KnifeWork.Fingers[1] = FVector(0.62f, 0.38f, 0.68f);
+	KnifeWork.Thumb[1] = FVector(-0.62f, 0.2f, 0.75f);
+	KnifeWork.Twist = FMath::DegreesToRadians(FMath::Clamp(V[AtY] * 0.9f, -24.f, 18.f));
+	KnifeWork.Bend = FMath::DegreesToRadians(FMath::Clamp(V[AtX] * 0.7f, -6.f, 12.f));
+}
+
+void FShooterAnimInstanceProxy::HoldKnife(FPoseContext& Output)
+{
+	const float Alpha = FMath::SmoothStep(0.f, 1.f, Knife.Alpha);
+	LeanSideways(Output, FVector::UpVector, -Knife.Twist * Alpha);
+	LeanSideways(Output, Knife.View.GetAxisY(), -Knife.Bend * Alpha);
+
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	auto Find = [&](const FName& Name)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+		return PoseIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+	};
+	static const FName Names[2][4] = { { TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), TEXT("index_01_r") }, { TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), TEXT("index_01_l") } };
+	static const FName Feet[2] = { TEXT("foot_r"), TEXT("foot_l") };
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	const FCompactPoseBoneIndex Neck = Find(TEXT("neck_01")), Foot[2] = { Find(Feet[0]), Find(Feet[1]) };
+	if (!Neck.IsValid()) return;
+	const FVector From = Pose.GetComponentSpaceTransform(Neck).GetLocation();
+	// Running, each arm goes with the other side's leg
+	double Step = 0.;
+	if (Knife.Pump > 0.f && Foot[0].IsValid() && Foot[1].IsValid())
+		Step = FMath::Clamp((Pose.GetComponentSpaceTransform(Foot[1]).GetLocation() - Pose.GetComponentSpaceTransform(Foot[0]).GetLocation()) | Knife.View.GetAxisX().GetSafeNormal2D(), -60., 60.) / 60. * Knife.Pump;
+	FQuat InHand[2];   // each fist's axes as the hand bone has them
+	TArray<FBoneTransform> Moved;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const FCompactPoseBoneIndex Index[3] = { Find(Names[Side][0]), Find(Names[Side][1]), Find(Names[Side][2]) }, Finger = Find(Names[Side][3]);
+		if (!Index[0].IsValid() || !Index[1].IsValid() || !Index[2].IsValid()) return;   // dropped at this level of detail
+		FTransform Part[3], Rest = Bones.GetRefPoseTransform(Index[2]);
+		for (int32 k = 0; k < 3; ++k) Part[k] = Pose.GetComponentSpaceTransform(Index[k]);
+		for (FCompactPoseBoneIndex Bone = Bones.GetParentBoneIndex(Index[2]); Bone.IsValid(); Bone = Bones.GetParentBoneIndex(Bone)) Rest = Rest * Bones.GetRefPoseTransform(Bone);
+		const FVector Along = Finger.IsValid() ? Rest.TransformVectorNoScale(Bones.GetRefPoseTransform(Finger).GetTranslation()).GetSafeNormal() : -FVector::UpVector;
+		const FQuat Own = FRotationMatrix::MakeFromXY(Along, FVector::YAxisVector).ToQuat();   // at rest the thumb is to the front
+		FQuat Fist = Knife.View * FRotationMatrix::MakeFromXY(Knife.Fingers[Side], Knife.Thumb[Side]).ToQuat();
+		const double Out = Side == 0 ? 1. : -1., Palm = Side == 0 ? 2.75 : -2.75;
+		const FVector Middle = From + Knife.View.RotateVector(Knife.At[Side] + FVector(15., -3. * Out, 7.) * (Step * -Out) * FVector(1., 1., -Out * Step > 0. ? 1. : 0.4));
+		const FVector Wrist = Middle - Fist.RotateVector(FVector(8.7, 0., Palm));
+		const FVector Shoulder = Part[0].GetLocation(), Pole = (Shoulder + Wrist) * 0.5 + Knife.View.GetAxisY() * (26. * Out) - FVector::UpVector * 40. - Knife.View.GetAxisX() * 8.;
+		AnimationCore::SolveTwoBoneIK(Part[0], Part[1], Part[2], Pole, Wrist, false, 1., 1.);
+		// No hard angle at the wrist: here the shoulder cannot give way, so the hand does
+		const FVector Forearm = (Part[2].GetLocation() - Part[1].GetLocation()).GetSafeNormal(), Way = Fist.GetAxisX();
+		if (const double Angle = FMath::Acos(FMath::Clamp(Forearm | Way, -1., 1.)), Most = FMath::DegreesToRadians(35.); Angle > Most)
+			Fist = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(Way, Forearm), (Angle - Most) / Angle) * Fist;
+		const FTransform Was = Pose.GetComponentSpaceTransform(Index[2]);
+		Part[2].SetRotation((Fist * Own.Inverse() * Rest.GetRotation()).GetNormalized());
+		InHand[Side] = Rest.GetRotation().Inverse() * Own;
+		if (Side == 0) KnifeFist = FTransform(FQuat::Slerp(Was.GetRotation() * Rest.GetRotation().Inverse() * Own, Fist, Alpha), FMath::Lerp(Was.GetLocation(), Part[2].GetLocation(), (double)Alpha));
+		for (int32 k = 0; k < 3; ++k) Moved.Emplace(Index[k], Part[k]);
+	}
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, Alpha);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
+
+	// The pose below is made for a pistol: trigger finger out, thumb up. Round a knife both hands are fists.
+	// Where each part of a finger points, in the fist's axes: ahead, to the thumb's side, to the palm
+	static const TCHAR* const Fingers[] = { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
+	static const FVector Ways[2][3] = { { FVector(0.72, 0.1, 0.68), FVector(0.86, -0.42, 0.28), FVector(0.7, -0.66, -0.1) }, { FVector(0.5, 0., 0.86), FVector(-0.84, 0., 0.54), FVector(-0.8, 0., -0.6) } };
+	static const TArray<FName> Joints = []()
+	{
+		TArray<FName> All;
+		for (const TCHAR* Side : { TEXT("r"), TEXT("l") }) for (const TCHAR* Finger : Fingers) for (int32 k = 1; k <= 3; ++k) All.Add(*FString::Printf(TEXT("%s_0%d_%s"), Finger, k, Side));
+		return All;
+	}();
+	for (int32 i = 0; i < Joints.Num(); i += 3)
+	{
+		const int32 Side = i / 15, Kind = i % 15 == 0 ? 0 : 1;
+		const FCompactPoseBoneIndex Part[3] = { Find(Joints[i]), Find(Joints[i + 1]), Find(Joints[i + 2]) };
+		if (!Part[0].IsValid() || !Part[1].IsValid() || !Part[2].IsValid()) continue;
+		FQuat Before = FQuat::Identity;
+		for (int32 k = 0; k < 3; ++k)
+		{
+			FTransform& Bone = Output.Pose[Part[k]];
+			const FVector Along = Output.Pose[Part[FMath::Min(k + 1, 2)]].GetTranslation().GetSafeNormal();   // the last part goes on like the one before it
+			const FVector Way = InHand[Side].RotateVector((Ways[Kind][k] * FVector(1., 1., Side == 0 ? 1. : -1.)).GetSafeNormal());
+			const FQuat Now = Before * Bone.GetRotation();
+			const FQuat Then = FQuat::FindBetweenNormals(Now.RotateVector(Along), Way) * Now;
+			Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(), Before.Inverse() * Then, Alpha).GetNormalized());
+			Before = Before * Bone.GetRotation();
+		}
+	}
+}
+
+void UShooterAnimInstance::UpdateBolt(float DeltaTime)
+{
+	Bolt.Alpha = 0.f;
+	AWeapon* Gun = EquippedWeapon;
+	const float Age = Gun ? Gun->GetBoltAge() : -1.f;
+	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();   // has its own arms
+	const bool bCan = Age >= 0.f && !bOwnFirstPerson && !bElimed && !bHoldingTheFlag && !ShooterCharacter->IsClimbing() && !ShooterCharacter->IsUsingBomb()
+		&& ShooterCharacter->GetCombatState() == ECombatState::ECS_Unoccupied && !ShooterCharacter->IsPlayingHandsAction();
+	BoltAllowed = Age < 0.f || bOwnFirstPerson ? 0.f : FMath::FInterpConstantTo(BoltAllowed, bCan ? 1.f : 0.f, DeltaTime, 8.f);
+	if (BoltAllowed <= 0.f || !ShooterCharacter->GetGunOnHand(Gun, Bolt.GunOnHand)) return;
+	// The times of the bolt in the fire animation (docs/props/make_bolt.py), as in first person
+	Bolt.Alpha = BoltAllowed * FMath::SmoothStep(0.22f, 0.45f, Age) * (1.f - FMath::SmoothStep(1.09f, 1.36f, Age));
+	Bolt.Pulled = FMath::SmoothStep(0.57f, 0.73f, Age) * (1.f - FMath::SmoothStep(0.81f, 0.96f, Age));
+	Bolt.Knob = Gun->GetActorTransform().InverseTransformPosition(Gun->GetBoltKnob());
+}
+
+void FShooterAnimInstanceProxy::WorkBolt(FPoseContext& Output)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	static const FName Names[2][3] = { { TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l") }, { TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r") } };
+	auto Find = [&](const FName& Name)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+		return PoseIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+	};
+	const FCompactPoseBoneIndex Finger = Find(TEXT("index_02_r")), Thumb = Find(TEXT("thumb_03_r"));
+	if (!Finger.IsValid() || !Thumb.IsValid()) return;   // dropped at this level of detail: too far away to see
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	FCompactPoseBoneIndex Index[2][3] = { { Find(Names[0][0]), Find(Names[0][1]), Find(Names[0][2]) }, { Find(Names[1][0]), Find(Names[1][1]), Find(Names[1][2]) } };
+	FTransform Arm[2][3];
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		for (int32 i = 0; i < 3; ++i)
+		{
+			if (!Index[Side][i].IsValid()) return;
+			Arm[Side][i] = Pose.GetComponentSpaceTransform(Index[Side][i]);
+		}
+	}
+	const double A = Bolt.Alpha;
+	const FTransform Gun = Bolt.GunOnHand * Arm[1][2];
+	const FVector Barrel = Gun.GetRotation().RotateVector(FVector::YAxisVector), GunRight = -Gun.GetRotation().RotateVector(FVector::XAxisVector);
+
+	// The gun leans over so that the bolt comes up to the hand, and gives a little with the pull. The left hand goes with it
+	const FVector About = Gun.TransformPosition(FVector(0., 0., 8.));
+	const FQuat Cant(Barrel, FMath::DegreesToRadians(9. * A));
+	const FTransform Shift(Cant, About - Cant.RotateVector(About) - Barrel * 1.4 * Bolt.Pulled * A - FVector::UpVector * 0.8 * A);
+	const FTransform Carrier = Arm[1][2] * Shift;
+	const FVector Knob = Shift.TransformPosition(Gun.TransformPosition(Bolt.Knob));
+
+	// Between thumb and finger, palm turned over to the knob, on a small bow round the trigger guard
+	const FVector Pinch = Shift.TransformPosition((Pose.GetComponentSpaceTransform(Finger).GetLocation() + Pose.GetComponentSpaceTransform(Thumb).GetLocation()) * 0.5);
+	const FQuat Roll(Cant.RotateVector(Barrel), FMath::DegreesToRadians(52. * A));
+	const FVector To = FMath::Lerp(Pinch, Knob, A) + GunRight * 14. * A * (1. - A);
+	const FVector HandAt[2] = { Shift.TransformPosition(Arm[0][2].GetLocation()), To + Roll.RotateVector(Carrier.GetLocation() - Pinch) };
+	const FQuat HandTurn[2] = { Cant * Arm[0][2].GetRotation(), Roll * Carrier.GetRotation() };
+
+	TArray<FBoneTransform> Moved;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const FVector Shoulder = Arm[Side][0].GetLocation(), Middle = (Shoulder + HandAt[Side]) * 0.5;
+		// The left elbow stays as it is, the right one comes up and out behind the pull (the mesh looks along +Y, its right is -X)
+		FVector Way = (Arm[Side][1].GetLocation() - (Shoulder + Arm[Side][2].GetLocation()) * 0.5).GetSafeNormal(UE_SMALL_NUMBER, -FVector::UpVector);
+		if (Side == 1) Way = FMath::Lerp(Way, FVector(-0.9, -0.35 - 0.2 * Bolt.Pulled, 0.05), 0.85 * A).GetSafeNormal(UE_SMALL_NUMBER, -FVector::UpVector);
+		const double Reach = 0.985 * (FVector::Dist(Shoulder, Arm[Side][1].GetLocation()) + FVector::Dist(Arm[Side][1].GetLocation(), Arm[Side][2].GetLocation()));
+		const FVector Target = Shoulder + (HandAt[Side] - Shoulder).GetClampedToMaxSize(Reach);
+		AnimationCore::SolveTwoBoneIK(Arm[Side][0], Arm[Side][1], Arm[Side][2], Middle + Way * 60., Target, false, 1., 1.);
+		Arm[Side][2].SetRotation(HandTurn[Side].GetNormalized());
+		for (int32 i = 0; i < 3; ++i) Moved.Emplace(Index[Side][i], Arm[Side][i]);
+	}
+	Carrying = Carrier.GetRelativeTransform(Arm[1][2]);
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
+}
+
+void UShooterAnimInstance::UpdateInspect(float DeltaTime)
+{
+	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();
+	FVector Move, Turn;
+	// Cut short, the hands go back from wherever they are
+	const bool bLook = !bOwnFirstPerson && ShooterCharacter->GetInspect(Move, Turn, true);
+	if (bLook) { Look.Move = Move; Look.Turn = Turn; }
+	Look.Alpha = bOwnFirstPerson ? 0.f : FMath::FInterpConstantTo(Look.Alpha, bLook ? 1.f : 0.f, DeltaTime, 7.f);
+	if (!ShooterCharacter->GetGunOnHand(EquippedWeapon, Look.GunOnHand)) Look.Alpha = 0.f;
+}
+
+void FShooterAnimInstanceProxy::LookOver(FPoseContext& Output) const
+{
+	// The way the holder sees it: the mesh looks along +Y, its right is -X. Nearer to the chest than in front of the eyes
+	const FQuat View(FVector::ZAxisVector, UE_HALF_PI);
+	const FVector Turned = Look.Turn * Look.Alpha * 0.85;
+	MoveGun(Output, Look.GunOnHand, View * FRotator(Turned.X, Turned.Y, Turned.Z).Quaternion() * View.Inverse(), View.RotateVector(Look.Move * FVector(0.4, 0.8, 0.6)) * Look.Alpha);
+}
+
+FTransform FShooterAnimInstanceProxy::MoveGun(FPoseContext& Output, const FTransform& GunOnHand, const FQuat& Turn, const FVector& Move, bool bAboutHand) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	static const FName Names[2][3] = { { TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l") }, { TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r") } };
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	TArray<FCompactPoseBoneIndex> Index;
+	FTransform Arm[2][3];
+	for (int32 i = 0; i < 6; ++i)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Names[i / 3][i % 3]);
+		Index.Add(PoseIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex)));
+		if (!Index[i].IsValid()) return FTransform::Identity;
+		Arm[i / 3][i % 3] = Pose.GetComponentSpaceTransform(Index[i]);
+	}
+	const FVector Held = Arm[1][2].GetLocation(), Pivot = bAboutHand ? Held : (GunOnHand * Arm[1][2]).GetLocation();
+	const FTransform Shift(Turn, Pivot + Move - Turn.RotateVector(Pivot));
+
+	TArray<FBoneTransform> Moved;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const FVector Shoulder = Arm[Side][0].GetLocation(), Elbow = Arm[Side][1].GetLocation(), Wrist = Arm[Side][2].GetLocation();
+		const FQuat Hand = Turn * Arm[Side][2].GetRotation();
+		const FVector Way = (Elbow - (Shoulder + Wrist) * 0.5).GetSafeNormal(UE_SMALL_NUMBER, -FVector::UpVector);
+		const double Reach = 0.985 * (FVector::Dist(Shoulder, Elbow) + FVector::Dist(Elbow, Wrist));
+		const FVector Target = Shoulder + (Shift.TransformPosition(Wrist) - Shoulder).GetClampedToMaxSize(Reach);
+		AnimationCore::SolveTwoBoneIK(Arm[Side][0], Arm[Side][1], Arm[Side][2], (Shoulder + Target) * 0.5 + Way * 60., Target, false, 1., 1.);
+		Arm[Side][2].SetRotation(Hand.GetNormalized());
+		for (int32 i = 0; i < 3; ++i) Moved.Emplace(Index[Side * 3 + i], Arm[Side][i]);
+	}
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
+	// Where the gun really went: an arm at its end does not get there
+	return bAboutHand ? FTransform(Turn, Arm[1][2].GetLocation() - Turn.RotateVector(Held)) : Shift;
+}
+
+#if UE_BUILD_SHIPPING
+constexpr bool bGunRoom = true;
+#else
+static bool bGunRoom = true;
+static FAutoConsoleVariableRef CVarGunRoom(TEXT("shooter.GunRoom"), bGunRoom, TEXT("Guns come in when something solid is in front of the barrel (0 to compare)"));
+#endif
+
+void UShooterAnimInstance::UpdateGunRoom(float DeltaTime)
+{
+	const USkeletalMeshComponent* Body = GetSkelMeshComponent();
+	const UWorld* World = GetWorld();
+	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();
+	const bool bHeld = Body && World && bGunRoom && !bOwnFirstPerson && !bElimed && !bHoldingTheFlag && !(bIsSprinting && speed > 100.f) && Rungs.Alpha <= 0.f && Work.Alpha <= 0.f && Look.Alpha <= 0.f
+		&& EquippedWeapon && ShooterCharacter->GetGunOnHand(EquippedWeapon, Room.GunOnHand);
+	float Tilt = 0.f, Pull = 0.f;
+	const FRotator Aim = ShooterCharacter->GetSeenAimRotation().GetNormalized();
+	const FVector Way = Aim.Vector();
+	if (bHeld)
+	{
+		// Where the hand and the gun would be if there was no wall. The hand itself may already be on the far side
+		const FVector Grip = WithoutWall(Body->GetSocketLocation(TEXT("hand_r"))), Barrel = WithoutWall(EquippedWeapon->GetMuzzleTip().GetLocation()) - Grip
+			+ Way * (FMath::Clamp(float(ShooterCharacter->GetVelocity() | Way), 0.f, 600.f) * 0.05f);   // whoever runs at a wall lifts it a moment earlier
+		const FVector Middle(ShooterCharacter->GetActorLocation().X, ShooterCharacter->GetActorLocation().Y, Grip.Z);
+		const FQuat Yaw = FRotator(0.f, Aim.Yaw, 0.f).Quaternion();
+		FCollisionResponseParams Solid;
+		Solid.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+		Solid.CollisionResponse.SetResponse(ECC_PhysicsBody, ECR_Ignore);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(GunRoom), true, ShooterCharacter);
+		Params.AddIgnoredActor(EquippedWeapon);
+		// How much of a way is free: 1 all of it
+		const auto Free = [&](const FVector& From, const FVector& To)
+		{
+			FHitResult Hit;
+			if (World->SweepSingleByChannel(Hit, From, To, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(3.f), Params, Solid) && !Hit.bStartPenetrating) return Hit.Time;
+			return World->LineTraceSingleByChannel(Hit, From, To, ECC_Visibility, Params, Solid) ? Hit.Time : 1.f;
+		};
+		const auto Turned = [&](float Degrees) { return (Yaw * FRotator(Degrees, 0.f, 0.f).Quaternion() * Yaw.Inverse()).RotateVector(Barrel); };
+		const float ToGrip = Free(Middle, Grip), AlongBarrel = ToGrip < 1.f ? 0.f : Free(Grip, Grip + Barrel);
+		if (AlongBarrel < 1.f)
+		{
+			const float Hold = FMath::Clamp(float((Grip - Middle) | Way), 10.f, 60.f);
+			Pull = FMath::Clamp((1.f - AlongBarrel) * float(Barrel.Size()) + (1.f - ToGrip) * float((Grip - Middle).Size()), 0.f, FMath::Clamp(Hold - 14.f, 0.f, 16.f));
+			FVector Hand = Grip - Way * Pull;
+			if (const float Reach = Free(Middle, Hand); Reach < 1.f) Hand = Middle + (Hand - Middle) * FMath::Max(Reach - 0.08f, 0.f);
+			// As little as it takes, in front of the shoulder. Down when that way is shut, or the barrel points up already
+			const auto Least = [&](float Sign, float Most)
+			{
+				constexpr float Step = 9.f;
+				float Enough = -1.f;
+				for (float Try = 0.f; Try < Most + Step && Enough < 0.f; Try += Step) if (Free(Hand, Hand + Turned(Sign * FMath::Min(Try, Most))) >= 1.f) Enough = FMath::Min(Try, Most);
+				if (Enough <= 0.f) return Enough;
+				float Short = FMath::Max(Enough - Step, 0.f);
+				for (int32 i = 0; i < 3; ++i) { const float Half = (Short + Enough) * 0.5f; if (Free(Hand, Hand + Turned(Sign * Half)) >= 1.f) Enough = Half; else Short = Half; }
+				return Enough;
+			};
+			const float MostUp = FMath::Clamp(86.f - float(Aim.Pitch), 0.f, 110.f), MostDown = FMath::Clamp(80.f + float(Aim.Pitch), 0.f, 110.f);
+			const bool bWasDown = bRoomDown, bFresh = FMath::Abs(RoomTilt) < 4.f;
+			const bool bDownFirst = bFresh ? Aim.Pitch > 40.f : bWasDown;
+			Tilt = Least(bDownFirst ? -1.f : 1.f, bDownFirst ? MostDown : MostUp);
+			bRoomDown = bDownFirst;
+			if (Tilt < 0.f) if (const float Other = Least(bDownFirst ? 1.f : -1.f, bDownFirst ? MostUp : MostDown); Other >= 0.f) { Tilt = Other; bRoomDown = !bDownFirst; }
+			if (Tilt < 0.f) Tilt = bRoomDown ? MostDown : MostUp;
+			if (bRoomDown) Tilt = -Tilt;
+		}
+	}
+	const bool bIn = FMath::Abs(Tilt) + Pull > FMath::Abs(RoomTilt) + RoomPull;
+	RoomTilt = bOwnFirstPerson ? 0.f : FMath::FInterpTo(RoomTilt, Tilt, DeltaTime, bIn ? 22.f : 9.f);
+	RoomPull = bOwnFirstPerson ? 0.f : FMath::FInterpTo(RoomPull, Pull, DeltaTime, bIn ? 22.f : 9.f);
+	Room.bOn = Body && (FMath::Abs(RoomTilt) > 0.2f || RoomPull > 0.1f) && EquippedWeapon && ShooterCharacter->GetGunOnHand(EquippedWeapon, Room.GunOnHand);
+	if (!Room.bOn) return;
+	const FQuat Mesh = Body->GetComponentQuat(), Yaw = FRotator(0.f, Aim.Yaw, 0.f).Quaternion();
+	Room.Turn = Mesh.Inverse() * Yaw * FRotator(RoomTilt, 0.f, 0.f).Quaternion() * Yaw.Inverse() * Mesh;
+	Room.Move = Mesh.UnrotateVector(-Way * RoomPull);
+}
+
+FVector UShooterAnimInstance::WithoutWall(const FVector& Point) const
+{
+	const USkeletalMeshComponent* Body = GetSkelMeshComponent();
+	if (Body == nullptr || RoomShift.Equals(FTransform::Identity)) return Point;
+	const FTransform Mesh(Body->GetComponentQuat(), Body->GetComponentLocation());
+	return Mesh.TransformPositionNoScale(RoomShift.InverseTransformPositionNoScale(Mesh.InverseTransformPositionNoScale(Point)));
+}
+
+void UShooterAnimInstance::NativePostEvaluateAnimation()
+{
+	Super::NativePostEvaluateAnimation();
+	RoomShift = GetProxyOnGameThread<FShooterAnimInstanceProxy>().RoomShift;
+	if (KnifeWork.Alpha > 0.f && KnifeParts.Pieces.Num() > 0 && GetSkelMeshComponent())
+	{
+		// The same way through the hand as in first person, from where this body's fist has it
+		const FKnifeGrasp& Grasp = KnifeNow.Grasp;
+		const FKnifeGrasp& Held = FKnifeMoves::Get().GetGrasp(KnifeParts.Knife);
+		const FTransform InMesh = FTransform(Grasp.Turn, Grasp.At) * FTransform(Held.Turn, Held.At).Inverse() * FKnifeHands::GetInFist(KnifeParts.Knife) * GetProxyOnGameThread<FShooterAnimInstanceProxy>().KnifeFist;
+		KnifeParts.Place(InMesh * GetSkelMeshComponent()->GetComponentTransform(), Grasp.Joints);
+	}
+	const FTransform& Now = GetProxyOnGameThread<FShooterAnimInstanceProxy>().Carrying;
+	if (Now.Equals(FTransform::Identity) && Carrying.Equals(FTransform::Identity)) return;
+	Carrying = Now;
+	// Before the new pose goes to everything attached to it, so gun and hand change in the same frame
+	if (ShooterCharacter) ShooterCharacter->SeatGun();
+}
+
 void UShooterAnimInstance::UpdateStride(float DeltaTime, const FVector& Velocity)
 {
 	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();
@@ -506,6 +992,10 @@ void UShooterAnimInstance::UpdateHandsPush(float DeltaTime)
 	const bool bOnGun = !bOwnFirstPerson && !bElimed && bUseFabrick && EquippedWeapon;
 	FingerAlpha = bOwnFirstPerson ? 0.f : FMath::FInterpTo(FingerAlpha, bOnGun ? 1.f : 0.f, DeltaTime, 12.f);
 	FingerCurl = EquippedWeapon ? EquippedWeapon->LeftFingerCurl * FingerAlpha : FVector4(0., 0., 0., 0.);
+	ThumbWay = EquippedWeapon ? EquippedWeapon->LeftHandRotation.UnrotateVector(EquippedWeapon->LeftThumb.GetSafeNormal()) * FingerAlpha : FVector::ZeroVector;
+	// Only while both hands just hold it
+	const bool bHolds = bOnGun && !bPistol && !bReloading && !bIsSprinting && !bHoldingTheFlag;
+	ReachShare = bOwnFirstPerson ? 0.f : FMath::FInterpTo(ReachShare, bHolds ? 1.f : 0.f, DeltaTime, bReloading ? 25.f : 8.f);
 	LoadingShare = 0.f;
 	FVector Fist;
 	float Share;
@@ -515,6 +1005,23 @@ void UShooterAnimInstance::UpdateHandsPush(float DeltaTime)
 		LoadingFist = GetSkelMeshComponent()->GetComponentTransform().InverseTransformPosition(FTransform(Gun.GetRotation(), Gun.GetLocation()).TransformPositionNoScale(Fist));
 		LoadingShare = Share;
 	}
+}
+
+FVector UShooterAnimInstance::GetSeenTarget(float DeltaTime)
+{
+	FVector Start, Way;
+	ShooterCharacter->GetSeenAimLine(Start, Way);
+	// How far away it is changes slowly enough for a look every tenth of a second; the direction is new in every picture
+	SeenRangeWait -= DeltaTime;
+	if (SeenRangeWait <= 0.f && GetWorld())
+	{
+		SeenRangeWait = FMath::FRandRange(0.08f, 0.12f);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(SeenTarget), true, ShooterCharacter);
+		if (EquippedWeapon) Params.AddIgnoredActor(EquippedWeapon);
+		FHitResult Hit;
+		SeenRange = GetWorld()->LineTraceSingleByChannel(Hit, Start, Start + Way * 10000., ECC_Visibility, Params) ? Hit.Distance : 10000.f;
+	}
+	return Start + Way * SeenRange;
 }
 
 void UShooterAnimInstance::NativeInitializeAnimation()
@@ -552,6 +1059,17 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		if (!isAccerlating && speed > 20.f && !ShooterCharacter->IsPlayerControlled())
 		{
 			isAccerlating = true;
+		}
+		// The back against a wall and still going backwards: it stands, instead of running on the spot with its feet in the wall
+		// (measured by the ground it covers: blocked by a wall, the speed can still read as a full run)
+		const FVector Here = ShooterCharacter->GetActorLocation();
+		const bool bPushes = isAccerlating && !IsInAir && ShooterCharacter->GetWallShift() > 5.f && FVector::DistSquared2D(Here, StuckAt) < FMath::Square(4.f);
+		StuckFor = bPushes ? StuckFor + DeltaTime : 0.f;
+		if (!bPushes) StuckAt = Here;
+		if (StuckFor > 0.15f)
+		{
+			isAccerlating = false;
+			speed = 0.f;
 		}
 		bWeaponEquipped = ShooterCharacter->IsWeaponEquipped();
 		EquippedWeapon = ShooterCharacter->GetEqiuppedWeapon();
@@ -603,29 +1121,38 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 			LeftHandTransform = EquippedWeapon->GetLeftHandGrip(ShooterCharacter->GetLyraGripAlpha());
 			FVector OutPosition;
 			FRotator OutRotation;
-			ShooterCharacter->GetMesh()->TransformToBoneSpace(FName("hand_r"), LeftHandTransform.GetLocation(), LeftHandTransform.Rotator(), OutPosition, OutRotation);
+			// Everything about the gun is measured from the hand that carries it, also while the real one is at the bolt
+			const FTransform Carrier = Carrying * ShooterCharacter->GetMesh()->GetSocketTransform(FName("hand_r"));
+			OutPosition = Carrier.InverseTransformPosition(LeftHandTransform.GetLocation());
+			OutRotation = Carrier.InverseTransformRotation(LeftHandTransform.GetRotation()).Rotator();
 			LeftHandTransform.SetLocation(OutPosition);
 			LeftHandTransform.SetRotation(FQuat(OutRotation));
-			if (ShooterCharacter->IsLocallyControlled())
+			// Everybody's gun is turned onto what he aims at, not only the own one: the clips are made for a rifle and only roughly point there
+			const int32 SeenMode = SeenHands::Mode();
+			const bool bHuman = ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();
+			if (SeenMode < 1 && !bHuman) bLocallyControlled = false;
+			if (SeenMode > 0 ? ShooterCharacter->IsLocallyControlled() || ShooterCharacter->UsesLyraGrip() : bHuman || (SeenMode == 0 && ShooterCharacter->IsLocallyControlled()))
 			{
-				bLocallyControlled = true;
+				bLocallyControlled = true;   // all the graph takes from it: the right hand follows RightHandRotation
 				FRotator LookAtRotation;
 				if (ShooterCharacter->UsesLyraGrip())
 				{
 					// Absolute solve: barrel on the target and the gun upright, then whatever hand rotation gives that.
 					// (Nudging last frame's hand instead leaves the roll free, and the gun slowly ends up on its side.)
 					USkeletalMeshComponent* WMesh = EquippedWeapon->GetWeaponMesh();
-					const FQuat Hand = ShooterCharacter->GetMesh()->GetSocketQuaternion(FName("hand_r"));
+					const FQuat Hand = Carrier.GetRotation();
 					const FQuat HandToGun = Hand.Inverse() * WMesh->GetComponentQuat();
-					const FVector Aim = ShooterCharacter->GetBaseAimRotation().Vector();
-					FVector ToTarget = ShooterCharacter->GetHitTarget() - WMesh->GetSocketLocation(FName("MuzzleFlash"));
+					// Only the player at this machine has a crosshair point for every picture. A bot's is from its last shot, other people's never gets here
+					const bool bOwnPlayer = bHuman || SeenMode == 0;
+					const FQuat View = ShooterCharacter->GetSeenAimRotation().Quaternion();   // the exact view for the own player
+					const FVector Aim = View.GetForwardVector();
+					FVector ToTarget = (bOwnPlayer ? ShooterCharacter->GetHitTarget() : GetSeenTarget(DeltaTime)) - EquippedWeapon->GetMuzzleLocation();
 					// Very close or behind-the-muzzle targets would fold the wrist: fall back to the aim direction
 					const float Dist = ToTarget.Size();
 					ToTarget = Dist > 1.f ? ToTarget / Dist : Aim;
 					if ((ToTarget | Aim) < 0.9f) ToTarget = Aim;
 					else ToTarget = FMath::Lerp(Aim, ToTarget, FMath::GetMappedRangeValueClamped(FVector2D(100.f, 300.f), FVector2D(0.f, 1.f), Dist)).GetSafeNormal();
 					// The point under the crosshair jumps between near and far things: ease across, but never lag behind the view itself
-					const FQuat View = ShooterCharacter->GetBaseAimRotation().Quaternion();
 					AimInView = FMath::VInterpTo(AimInView, View.UnrotateVector(ToTarget), DeltaTime, 9.f);
 					ToTarget = View.RotateVector(AimInView).GetSafeNormal();
 					const FQuat Gun = FRotationMatrix::MakeFromYZ(ToTarget, FVector::UpVector).ToQuat();   // gun meshes: +Y barrel, +Z up
@@ -643,6 +1170,10 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 		UpdateHandsPush(DeltaTime);
 		UpdateClimb(DeltaTime);
 		UpdateBombWork(DeltaTime);
+		UpdateKnife(DeltaTime);
+		UpdateBolt(DeltaTime);
+		UpdateInspect(DeltaTime);
+		UpdateGunRoom(DeltaTime);
 
 		// Safe checks for Combat component access
 		ECombatState CombatState = ShooterCharacter->GetCombatState();
@@ -658,7 +1189,7 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 			bUseAimOffsets = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
 			bTransformRightHand = CombatState == ECombatState::ECS_Unoccupied && !ShooterCharacter->getDisabledGameplay();
 			// Laying in a belt: the gun stays up, the left hand goes from part to part
-			if (ShooterCharacter->GetBeltLoad() >= 0.f) bUseFabrick = bUseAimOffsets = bTransformRightHand = true;
+			if (ShooterCharacter->GetOwnReload() >= 0.f) bUseFabrick = bUseAimOffsets = bTransformRightHand = true;
 			if (ShooterCharacter->IsUsingBomb())
 			{
 				bUseFabrick = false;

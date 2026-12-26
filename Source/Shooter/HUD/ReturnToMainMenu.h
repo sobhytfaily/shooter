@@ -1,4 +1,5 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+// The menu of a match (Esc, Options): a few words in the middle of the dimmed picture. The match goes on behind it. The settings and the
+// WEAPONS page open over it and come back to it. Drawn, no Widget Blueprint; it also knows how to leave a match in good order.
 
 #pragma once
 
@@ -6,9 +7,6 @@
 #include "Blueprint/UserWidget.h"
 #include "ReturnToMainMenu.generated.h"
 
-/**
- * 
- */
 UCLASS()
 class SHOOTER_API UReturnToMainMenu : public UUserWidget
 {
@@ -20,112 +18,57 @@ public:
 
 protected:
 	virtual bool Initialize() override;
-
-	UFUNCTION()
-		void OnDestroySession(bool bWasSuccessful);
-
-	UFUNCTION()
-		void OnPlayerLeftGame();
-
-	UFUNCTION()
-		void OnSensitivityChanged(float Value);
-
-	UFUNCTION()
-		void On1080pButtonClicked();
-
-	UFUNCTION()
-		void On1440pButtonClicked();
-
-	UFUNCTION()
-		void On4KButtonClicked();
-
-	UFUNCTION()
-		void OnLowQualityButtonClicked();
-
-	UFUNCTION()
-		void OnMediumQualityButtonClicked();
-
-	UFUNCTION()
-		void OnHighQualityButtonClicked();
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Culling, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
+	virtual FReply NativeOnMouseMove(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& Geometry, const FPointerEvent& Event) override { return NativeOnMouseButtonDown(Geometry, Event); }
+	virtual FReply NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event) override { return FReply::Handled(); }
+	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FNavigationReply NativeOnNavigation(const FGeometry& Geometry, const FNavigationEvent& Event, const FNavigationReply& Default) override { return FNavigationReply::Stop(); }
 
 private:
-	UPROPERTY(meta = (BindWidget))
-		class UButton* ReturnButton;
+	enum class ELine : uint8 { Resume, Weapons, Settings, Team, Respawn, Leave, Num };
 
-	UPROPERTY(meta = (BindWidget))
-		class USlider* SensitivitySlider;
+	bool IsOffered(ELine Line) const;    // there at all in this match
+	bool IsReady(ELine Line) const;      // and can be used right now
+	bool NeedsASecond(ELine Line) const; // press again to do it
+	FString NameOf(ELine Line) const;
+	FString HintOf(ELine Line) const;
+	void Use(ELine Line);
+	void Move(int32 Step);
+	void Pick(ELine Line);
+	bool IsOver() const;                 // the match
+	bool IsAway() const;                 // another page is over it
+	void TakeInput();
+	int32 Under(const FVector2f& Screen, const FVector2f& At) const;
+	float Middle(int32 Which, const FVector2f& Screen) const;   // of a line, from above
+	TArray<ELine, TInlineAllocator<6>> Lines() const;
+	static float Scale(const FVector2f& Screen) { return FMath::Min(Screen.X / 1920.f, Screen.Y / 1080.f); }
 
-	UPROPERTY(meta = (BindWidget))
-		class UTextBlock* SensitivityText;
+	class AShooterPlayerController* Player() const;
+	const class AShooterGameState* Match() const;
+	class AShooterCharacter* Body() const;   // alive
 
-	// Resolution buttons
-	UPROPERTY(meta = (BindWidget))
-		class UButton* Resolution1080pButton;
+	ELine Chosen = ELine::Resume;
+	bool bAsked = false;                 // the chosen line has been pressed once and waits for the second time
+	float Lit[(int32)ELine::Num] = {};
+	float In = 0.f, Away = 0.f;
+	double Opened = 0.0;
+	bool bWasOver = false;               // opened when the match was over already
+	TWeakObjectPtr<class USettingsWidget> SettingsPage;
+	TWeakObjectPtr<class UWeaponsPage> WeaponsPage;
+	UPROPERTY() TObjectPtr<class UBackgroundBlur> Blur;
 
-	UPROPERTY(meta = (BindWidget))
-		class UButton* Resolution1440pButton;
-
-	UPROPERTY(meta = (BindWidget))
-		class UButton* Resolution4KButton;
-
-	UPROPERTY(meta = (BindWidget))
-		class UTextBlock* CurrentResolutionText;
-
-	// Graphics quality buttons
-	UPROPERTY(meta = (BindWidget))
-		class UButton* LowQualityButton;
-
-	UPROPERTY(meta = (BindWidget))
-		class UButton* MediumQualityButton;
-
-	UPROPERTY(meta = (BindWidget))
-		class UButton* HighQualityButton;
-
-	UPROPERTY(meta = (BindWidget))
-		class UTextBlock* CurrentQualityText;
-
-	UFUNCTION()
-		void ReturnButtonClicked();
-
-	void LoadSensitivity();
-	void SaveSensitivity(float Sensitivity);
-	void UpdateSensitivityText(float Value);
-
-	void SetResolution(int32 Width, int32 Height);
-	void UpdateResolutionText();
-	void HighlightCurrentResolution();
-
-	void SetGraphicsQuality(int32 QualityLevel);
-	void UpdateGraphicsQualityText();
-	void HighlightCurrentGraphicsQuality();
-
-	UPROPERTY()
-		class UMultiplayerSessionsSubsystem* MultiplayerSessionsSubsystem;
-
-	UPROPERTY()
-		APlayerController* PlayerController;
-
-	// Track current graphics quality level
-	int32 CurrentGraphicsQuality = 1; // Default to Medium
-
-	// Leave flow state (BUG-027 / BUG-071 / BUG-073)
+	// Leaving: the server lets the body go first, then the session ends, then the main menu loads
+	UFUNCTION() void OnDestroySession(bool bWasSuccessful);
+	UFUNCTION() void OnPlayerLeftGame();
+	void LeaveMatch();
+	void UnbindLeftGame();
+	void TravelToMainMenu();
 	bool bLeaving = false;
 	bool bDestroyIssued = false;
 	TWeakObjectPtr<class AShooterCharacter> BoundCharacter;
 	FTimerHandle LeaveFallbackTimer;
-	void UnbindLeftGame();
-	void TravelToMainMenu();
-
-
-protected:
-	virtual void NativeConstruct() override;
-
-	// Replaces the Blueprint layout with the themed two-panel layout (settings left, controls right).
-	// The bound buttons/slider/texts are moved into it, so all existing logic keeps working.
-	void BuildLayout();
-	UFUNCTION() void OnResumeClicked();
-	UFUNCTION() void OnRespawnClicked();
-	UPROPERTY() TObjectPtr<UButton> RespawnButton;
-	UPROPERTY() TObjectPtr<UButton> ResumeButton;
-	bool bLayoutBuilt = false;
+	UPROPERTY() TObjectPtr<class UMultiplayerSessionsSubsystem> Sessions;
 };

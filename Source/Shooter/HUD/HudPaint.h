@@ -23,6 +23,8 @@ namespace HudColor
 	const FLinearColor TeamGreen(0.30f, 0.80f, 0.34f, 1.f);
 	const FLinearColor TeamGrey(0.62f, 0.68f, 0.76f, 1.f);
 
+	/** Of what comes out of packs: common, rare, epic, legendary */
+	inline FLinearColor Rarity(int32 Which) { static const FLinearColor All[] = { { 0.62f, 0.68f, 0.74f }, { 0.12f, 0.46f, 1.f }, { 0.56f, 0.16f, 1.f }, { 1.f, 0.55f, 0.08f }, { 1.f, 0.06f, 0.12f } }; return All[FMath::Clamp(Which, 0, 4)]; }
 	inline FLinearColor Team(ETeam T) { return T == ETeam::ET_GreenTeam ? TeamGreen : T == ETeam::ET_GreyTeam ? TeamGrey : Amber; }
 }
 
@@ -60,8 +62,10 @@ struct FHudPaint
 	}
 	void Box(int32 L, FVector2f Pos, FVector2f Size, const FLinearColor& C, const FSlateBrush* Brush = nullptr) const
 	{
-		FSlateDrawElement::MakeBox(Out, L, G.ToPaintGeometry(Size, FSlateLayoutTransform(Pos)), Brush ? Brush : Solid(), ESlateDrawEffect::None, A(C));
+		FSlateDrawElement::MakeBox(Out, L, G.ToPaintGeometry(Size, FSlateLayoutTransform(Pos)), Brush ? Brush : Solid(), bGlides ? ESlateDrawEffect::NoPixelSnapping : ESlateDrawEffect::None, A(C));
 	}
+	/** For what is on its way: it glides instead of going from one whole pixel to the next */
+	bool bGlides = false;
 	/** Sideways fade through evenly spaced strengths, e.g. { 0, 1, 0 } glows in the middle */
 	void Fade(int32 L, FVector2f Pos, FVector2f Size, const FLinearColor& C, std::initializer_list<float> Strengths) const
 	{
@@ -109,6 +113,27 @@ struct FHudPaint
 		}
 		FSlateDrawElement::MakeCustomVerts(Out, L, Handle, Points, { 0, 1, 2, 1, 3, 2 }, nullptr, 0, 0);
 	}
+	/** Any shape of triangles, a colour for each point */
+	void Mesh(int32 L, const TArray<FVector2f>& At, const TArray<FLinearColor>& Tones, const TArray<uint32>& Corners) const
+	{
+		const FSlateResourceHandle Handle = FSlateApplication::Get().GetRenderer()->GetResourceHandle(Blank());
+		const FSlateShaderResourceProxy* Proxy = Handle.GetResourceProxy();
+		if (Proxy == nullptr || Corners.Num() == 0 || At.Num() != Tones.Num()) return;
+		const FSlateRenderTransform ToScreen = G.ToPaintGeometry().GetAccumulatedRenderTransform();
+		const FVector2f UV = Proxy->StartUV + Proxy->SizeUV * 0.5f;
+		TArray<FSlateVertex> Points;
+		Points.Reserve(At.Num());
+		for (int32 i = 0; i < At.Num(); ++i)
+		{
+			const FLinearColor C = A(Tones[i]).GetClamped();
+			const FColor Packed((uint8)FMath::RoundToInt(FMath::Sqrt(C.R) * 255.f), (uint8)FMath::RoundToInt(FMath::Sqrt(C.G) * 255.f), (uint8)FMath::RoundToInt(FMath::Sqrt(C.B) * 255.f), (uint8)FMath::RoundToInt(C.A * 255.f));
+			Points.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(ToScreen, At[i], UV, Packed));
+		}
+		TArray<SlateIndex> Order;
+		Order.Reserve(Corners.Num());
+		for (const uint32 C : Corners) Order.Add((SlateIndex)C);
+		FSlateDrawElement::MakeCustomVerts(Out, L, Handle, Points, Order, nullptr, 0, 0);
+	}
 	/** A round piece of a picture: Middle and Reach are where in the picture, 0..1 */
 	void Portrait(int32 L, FVector2f Mid, float Radius, const FSlateBrush& Picture, FVector2f Middle, float Reach, bool bMirror, float Bright = 1.f) const
 	{
@@ -141,7 +166,10 @@ struct FHudPaint
 	FVector2f Text(int32 L, FVector2f Pos, const FString& S, const FSlateFontInfo& F, const FLinearColor& C, float AlignX = 0.f, float AlignY = 0.f) const
 	{
 		const FVector2f Size = Measure(S, F);
-		FSlateDrawElement::MakeText(Out, L, G.ToPaintGeometry(Size, FSlateLayoutTransform(Pos - Size * FVector2f(AlignX, AlignY))), S, F, ESlateDrawEffect::None, A(C));
+		// The dark edge does not fade with the letters by itself
+		FSlateFontInfo Faded = F;
+		Faded.OutlineSettings.OutlineColor.A *= FMath::Clamp(C.A * Alpha, 0.f, 1.f);
+		FSlateDrawElement::MakeText(Out, L, G.ToPaintGeometry(Size, FSlateLayoutTransform(Pos - Size * FVector2f(AlignX, AlignY))), S, Faded, ESlateDrawEffect::None, A(C));
 		return Size;
 	}
 	void Line(int32 L, const TArray<FVector2f>& Points, const FLinearColor& C, float Width) const

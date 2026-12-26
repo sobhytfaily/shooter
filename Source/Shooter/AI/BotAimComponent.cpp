@@ -3,6 +3,7 @@
 #include "Shooter/AI/ShooterAIController.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/Weapon.h"
+#include "Shooter/Weapon/SmokeCloud.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -25,12 +26,17 @@ bool UBotAimComponent::IsReadyToFire() const
 	return bActive && GetWorld() && GetWorld()->GetTimeSeconds() >= ReactionEndTime;
 }
 
+bool UBotAimComponent::IsReadyForScope() const
+{
+	return bActive && GetWorld() && GetWorld()->GetTimeSeconds() >= ScopeReadyTime;
+}
+
 void UBotAimComponent::RerollOffset(float Now)
 {
 	const float Angle = FMath::FRandRange(0.f, 2.f * PI);
 	const float Radius = FMath::FRandRange(0.4f, 1.f);
 	OffsetGoal = FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius;
-	NextOffsetTime = Now + FMath::FRandRange(0.25f, 0.5f);
+	NextOffsetTime = Now + (bInScope ? FMath::FRandRange(0.5f, 0.9f) : FMath::FRandRange(0.25f, 0.5f));
 }
 
 void UBotAimComponent::AcquireTarget(AActor* NewTarget, float Now)
@@ -41,6 +47,7 @@ void UBotAimComponent::AcquireTarget(AActor* NewTarget, float Now)
 	const bool bWaiting = Owner && Owner->GetBotBrain() && Owner->GetBotBrain()->IsGuarding() && Owner->GetBotBrain()->IsAtHome() && Owner->GetPawn() && Owner->GetPawn()->GetVelocity().SizeSquared2D() < 60.f * 60.f;
 	BaseErrorDeg = Preset.InitialAimErrorDeg * (bWaiting ? 0.75f : 1.f);
 	ReactionEndTime = Now + FMath::FRandRange(Preset.ReactionTimeMin, FMath::Max(Preset.ReactionTimeMin, Preset.ReactionTimeMax)) * (bWaiting ? 0.65f : 1.f);
+	ScopeReadyTime = Now + Preset.ScopeFirstShot * FMath::FRandRange(1.f, 1.25f);   // also for one who waits with the scope up
 	bAimHead = FMath::FRand() < Preset.HeadshotChance;
 	RerollOffset(Now);
 	OffsetCurrent = OffsetGoal;
@@ -57,6 +64,10 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 		return;
 	}
 	const float Now = World->GetTimeSeconds();
+
+	const AShooterCharacter* Holder = Cast<AShooterCharacter>(MyPawn);
+	bInScope = Holder && Holder->IsScoped();
+	ScopeSway = bActive ? FMath::FInterpTo(ScopeSway, bInScope ? 1.f : 0.f, DeltaTime, 5.f) : bInScope ? 1.f : 0.f;
 
 	// New target, or the same one re-seen after a real gap: start wide again and react again
 	if (Target.Get() != VisibleTarget || (!bActive && Now - LastSeenTime > 0.75f))
@@ -93,6 +104,7 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 		const AWeapon* Gun = Me->GetEqiuppedWeapon();
 		if (Gun && Gun->bAutomatic) Effective *= 1.f + 0.2f * FMath::Clamp(Gun->FirstPersonRecoil - 1.f, 0.f, 1.5f);
 	}
+	Effective += Preset.ScopeErrorDeg * ScopeSway;
 	EffectiveErrorDeg = FMath::Min(Effective, 30.f);
 
 	// Slowly wandering offset direction so the error is not a fixed bias
@@ -100,7 +112,7 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 	{
 		RerollOffset(Now);
 	}
-	OffsetCurrent = FMath::Vector2DInterpTo(OffsetCurrent, OffsetGoal, DeltaTime, 6.f);
+	OffsetCurrent = FMath::Vector2DInterpTo(OffsetCurrent, OffsetGoal, DeltaTime, bInScope ? 2.5f : 6.f);   // in the scope a slow sway, no twitching
 
 	// Chest, or head for the lucky ones; behind cover, whatever still sticks out
 	float AimHeight = 40.f;
@@ -126,7 +138,7 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 		FVector Spot;
 		const float Head = AimHeight;
 		SpotOffset = FVector(0.f, 0.f, Head);
-		if (Shooter && Shooter->GetVisibleSpot(Eye, MyPawn, Spot, bAimHead)) SpotOffset.Z = Spot.Z - Shooter->GetActorLocation().Z;
+		if (Shooter && Shooter->GetVisibleSpot(Eye, MyPawn, Spot, bAimHead, ASmokeCloud::BotsNeed)) SpotOffset.Z = Spot.Z - Shooter->GetActorLocation().Z;
 	}
 	const FVector BasePoint = VisibleTarget->GetActorLocation() + SpotOffset;
 	const FVector ToBase = BasePoint - Eye;

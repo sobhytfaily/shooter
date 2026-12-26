@@ -3,8 +3,9 @@
 
 #include "MatchHudWidget.h"
 #include "HudPaint.h"
+#include "SightReticle.h"
 
-void UMatchHudWidget::PaintOptic(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Base, FVector2f Glass, float R, float Roll, float Alpha, const FString& Label) const
+void UMatchHudWidget::PaintOptic(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Base, FVector2f Glass, float R, float Roll, float Alpha, const FString& Label, FName Style, const FLinearColor& Tone) const
 {
 	const FHudPaint P(Geometry, Out, BaseFont, bHasFont);
 	const FVector2f S = FVector2f(Geometry.GetLocalSize()), C = S * 0.5f;   // C: where the shot goes
@@ -62,42 +63,12 @@ void UMatchHudWidget::PaintOptic(const FGeometry& Geometry, FSlateWindowElementL
 	const float Pixel = 1.f / FMath::Max(Geometry.Scale, 0.01f);
 	auto Whole = [Pixel](float Length) { return FMath::Max(1.f, FMath::RoundToFloat(Length / Pixel)) * Pixel; };
 	const float Thin = Whole(R / 210.f);
-	// Bar: along D from From to To (shares of the opening), so wide across
-	auto Bar = [&](int32 L, FVector2f D, float From, float To, float Wide, const FLinearColor& Tone, FVector2f Aside = FVector2f::ZeroVector)
-	{
-		const FVector2f A = D * From * R + Aside, B = D * To * R + Aside;
-		P.Spun(L, C + Rolled((A + B) * 0.5f), FVector2f((B - A).Size(), Wide), Roll + FMath::Atan2(D.Y, D.X), Tone);
-	};
-	// Etched in the glass: fine lines in from the rim, heavier at their outer end
-	const FLinearColor Ink(0.006f, 0.006f, 0.008f, 0.8f * Alpha);
-	const FVector2f Right(1.f, 0.f), Down(0.f, 1.f);
-	for (const FVector2f& D : { Right, -Right, Down })
-	{
-		Bar(LFill, D, 0.30f, 0.60f, Thin, Ink);
-		Bar(LFill, D, 0.60f, 0.93f, Thin * 3.f, Ink);
-	}
-	// Lit: each stroke with a soft glow under it
-	const FLinearColor Lit(1.f, 0.07f, 0.03f, Alpha), Glow(1.f, 0.05f, 0.02f, 0.20f * Alpha);
-	for (int32 Side = 0; Side < 2; ++Side)
-	{
-		// A horseshoe, open at the bottom, in two halves
-		const float From = Side == 0 ? 0.02f : 0.60f, To = Side == 0 ? 0.40f : 0.98f;
-		Arc(LFill, C, 0.150f * R, From, To, Glow, Thin * 7.f);
-		Arc(LText, C, 0.150f * R, From, To, Lit, Thin * 2.2f);
-	}
-	const float Dot = Whole(R / 85.f);
-	P.Box(LFill, C - FVector2f(Dot * 2.6f), FVector2f(Dot * 5.2f), Glow, FHudPaint::Disc());
-	P.Box(LText, C - FVector2f(Dot), FVector2f(Dot * 2.f), Lit, FHudPaint::Disc());
-	// Steps below for far targets, shorter each time, and two marks to the sides for leading
-	for (int32 i = 0; i < 3; ++i)
-	{
-		const float At = 0.235f + 0.085f * i, Half = 0.055f - 0.014f * i;
-		Bar(LFill, Right, -Half, Half, Thin * 4.f, Glow, Down * At * R);
-		Bar(LText, Right, -Half, Half, Thin * 1.6f, Lit, Down * At * R);
-	}
-	for (const float Way : { -1.f, 1.f })
-	{
-		Bar(LText, Right * Way, 0.185f, 0.235f, Thin * 1.6f, Lit);
-	}
-	if (!Label.IsEmpty()) P.Text(LRim + 1, Glass + Rolled(FVector2f(0.60f, 0.60f) * R * 0.92f), Label, FHudPaint::Plain(FMath::Clamp(FMath::RoundToInt(R / 26.f), 8, 16)), FLinearColor(1.f, 0.16f, 0.08f, 0.75f * Alpha), 0.5f, 0.5f);
+	// Etched in the glass: fine lines in from the rim
+	FHudPaint Light(Geometry, Out, BaseFont, bHasFont);
+	Light.Alpha = Alpha;
+	FSightReticle::PaintPosts(Light, LFill, C, R, Thin, Style, Roll);
+	const FLinearColor Lit(Tone.R, Tone.G, Tone.B, Alpha);
+	// The design of this glass. Behind a magnifier: that of the sight in front of it, bigger
+	FSightReticle::Paint(Light, LText, C, R / 150.f, Style.IsNone() ? FName(TEXT("ScopeHorseshoe")) : Style, Tone, Roll);
+	if (!Label.IsEmpty()) P.Text(LRim + 1, Glass + Rolled(FVector2f(0.60f, 0.60f) * R * 0.92f), Label, FHudPaint::Plain(FMath::Clamp(FMath::RoundToInt(R / 26.f), 8, 16)), Lit * FLinearColor(1.f, 1.f, 1.f, 0.75f), 0.5f, 0.5f);
 }

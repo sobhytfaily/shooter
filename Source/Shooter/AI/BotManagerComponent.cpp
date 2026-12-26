@@ -3,6 +3,7 @@
 #include "BotManagerComponent.h"
 #include "Shooter/Search/SearchGameMode.h"
 #include "Shooter/Game/BotMatchSubsystem.h"
+#include "Shooter/Range/RangeGameMode.h"
 #include "Shooter/ShooterGameMode.h"
 #include "Shooter/TeamsGameMode.h"
 #include "Shooter/ShooterCharacter.h"
@@ -42,6 +43,7 @@ void UBotManagerComponent::OnMatchStateChanged(FName NewState)
 
 void UBotManagerComponent::StartBots()
 {
+	if (ARangeGameMode::Is(this)) return;   // the range has its own targets
 	UWorld* World = GetWorld();
 	UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
 	UBotMatchSubsystem* BotMatch = GameInstance ? GameInstance->GetSubsystem<UBotMatchSubsystem>() : nullptr;
@@ -76,7 +78,7 @@ int32 UBotManagerComponent::GetTargetBotCount() const
 	{
 		int32 Humans = 0;
 		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It) ++Humans;
-		return FMath::Clamp(BotMatch->GetOnlineSize() - Humans, 0, UBotMatchSubsystem::MaxBots);
+		return FMath::Clamp(FMath::Min(BotMatch->GetOnlineSize() - Humans, BotMatch->GetOnlineBots()), 0, UBotMatchSubsystem::MaxBots);
 	}
 #if !UE_BUILD_SHIPPING
 	int32 Forced = 0;
@@ -112,9 +114,11 @@ void UBotManagerComponent::TopUpBots()
 		}
 	}
 
+	const bool bMayLeave = GameMode->MayBotsLeave();
+	if (bEvenLater && bMayLeave) { bEvenLater = false; EvenOut(); }
 	if (Bots.Num() > GetTargetBotCount())
 	{
-		RemoveBot();
+		if (bMayLeave) RemoveBot();   // else it plays the round to its end
 	}
 	else if (Bots.Num() < GetTargetBotCount())
 	{
@@ -129,20 +133,31 @@ void UBotManagerComponent::OnPlayerJoined()
 
 void UBotManagerComponent::EvenOut()
 {
+	const AShooterGameMode* GameMode = Cast<AShooterGameMode>(GetOwner());
+	if (GameMode && !GameMode->MayBotsLeave()) { bEvenLater = true; return; }
 	const AShooterGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AShooterGameState>() : nullptr;
 	if (GameState && Bots.Num() > 0 && FMath::Abs(GameState->RedTeam.Num() - GameState->BlueTeam.Num()) > 1) RemoveBot();
 }
 
-void UBotManagerComponent::RemoveBot()
+void UBotManagerComponent::SendAcross(int32 Green)
 {
-	UWorld* World = GetWorld();
-	const AShooterGameState* GameState = World ? World->GetGameState<AShooterGameState>() : nullptr;
-	// In team modes it leaves from the bigger team
-	ETeam Bigger = ETeam::ET_NoTeam;
-	if (GameState && Cast<ATeamsGameMode>(GetOwner()) && GameState->RedTeam.Num() != GameState->BlueTeam.Num())
+	ATeamsGameMode* Mode = Cast<ATeamsGameMode>(GetOwner());
+	const AShooterGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AShooterGameState>() : nullptr;
+	if (Mode == nullptr || GameState == nullptr) return;
+	// RedTeam array = Green team, BlueTeam array = Grey team
+	for (int32 i = Bots.Num(); i > 0 && GameState->RedTeam.Num() != Green; --i)
 	{
-		Bigger = GameState->RedTeam.Num() > GameState->BlueTeam.Num() ? ETeam::ET_GreenTeam : ETeam::ET_GreyTeam;
+		const ETeam Bigger = GameState->RedTeam.Num() > Green ? ETeam::ET_GreenTeam : ETeam::ET_GreyTeam;
+		const AShooterAIController* Bot = FindLeastMissed(Bigger);
+		AShooterPlayerState* State = Bot ? Bot->GetPlayerState<AShooterPlayerState>() : nullptr;
+		if (State == nullptr || State->GetTeam() != Bigger) return;
+		Mode->PutAcross(State);
 	}
+}
+
+AShooterAIController* UBotManagerComponent::FindLeastMissed(ETeam From) const
+{
+	const UWorld* World = GetWorld();
 	AShooterAIController* Best = nullptr;
 	float BestScore = -1.f;
 	for (const TWeakObjectPtr<AShooterAIController>& Weak : Bots)
@@ -150,7 +165,6 @@ void UBotManagerComponent::RemoveBot()
 		AShooterAIController* Bot = Weak.Get();
 		if (Bot == nullptr) continue;
 		const AShooterCharacter* Pawn = Cast<AShooterCharacter>(Bot->GetPawn());
-		// The one nobody misses: dead, or as far as possible from every player
 		float Score = 1.e7f;
 		if (Pawn && !Pawn->IsElimed())
 		{
@@ -160,14 +174,28 @@ void UBotManagerComponent::RemoveBot()
 				if (Human) Score = FMath::Min(Score, (float)FVector::Dist(Human->GetActorLocation(), Pawn->GetActorLocation()));
 			}
 		}
+		if (Pawn && Pawn->IsHoldingTheFlag()) Score *= 0.01f;
 		const AShooterPlayerState* State = Bot->GetPlayerState<AShooterPlayerState>();
-		if (Bigger != ETeam::ET_NoTeam && State && State->GetTeam() == Bigger) Score += 1.e8f;
+		if (From != ETeam::ET_NoTeam && State && State->GetTeam() == From) Score += 1.e8f;
 		if (Score > BestScore)
 		{
 			BestScore = Score;
 			Best = Bot;
 		}
 	}
+	return Best;
+}
+
+void UBotManagerComponent::RemoveBot()
+{
+	const AShooterGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AShooterGameState>() : nullptr;
+	// In team modes it leaves from the bigger team
+	ETeam Bigger = ETeam::ET_NoTeam;
+	if (GameState && Cast<ATeamsGameMode>(GetOwner()) && GameState->RedTeam.Num() != GameState->BlueTeam.Num())
+	{
+		Bigger = GameState->RedTeam.Num() > GameState->BlueTeam.Num() ? ETeam::ET_GreenTeam : ETeam::ET_GreyTeam;
+	}
+	AShooterAIController* Best = FindLeastMissed(Bigger);
 	if (Best == nullptr) return;
 	Bots.Remove(Best);
 	if (AShooterGameMode* GameMode = Cast<AShooterGameMode>(GetOwner()))
@@ -255,6 +283,7 @@ bool UBotManagerComponent::SpawnBot()
 		// After the team: a mix is dealt out per side
 		const EBotDifficulty Skill = BotMatch->GetBotSkill();
 		Bot->SetBotDifficulty(Skill == EBotDifficulty::Mixed ? PickMixedSkill(Bot) : Skill);
+		if (AShooterPlayerState* Its = Bot->GetPlayerState<AShooterPlayerState>()) Its->SetWorth(1 + FMath::Clamp((int32)Bot->GetBotDifficulty(), 0, 3));   // what killing it counts for the levels
 		UE_LOG(LogTemp, Log, TEXT("[Bots] %s team=%d skill=%s"), *GetNameSafe(Bot->PlayerState), Bot->GetPlayerState<AShooterPlayerState>() ? (int32)Bot->GetPlayerState<AShooterPlayerState>()->GetTeam() : -1, *UEnum::GetValueAsString(Bot->GetBotDifficulty()));
 	}
 	Bots.Add(Bot);

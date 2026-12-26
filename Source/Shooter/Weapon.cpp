@@ -2,26 +2,34 @@
 
 
 #include "Weapon.h"
+#include "Shooter/Search/SearchShop.h"
 #include "Animation/AnimSequence.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Components/StaticMeshComponent.h"
 #include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
+#include "EngineUtils.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/WidgetComponent.h" 
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/ShooterAnimInstance.h"
 #include "Shooter/Flag.h"
+#include "Shooter/Loadout/GunPaint.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimationAsset.h"
 #include "Weapon/BulletShell.h"
+#include "Weapon/LaserBeam.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"	
 #include "Shooter/PlayerController/ShooterPlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Perception/AISense_Hearing.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundAttenuation.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 
 // Sets default values
 AWeapon::AWeapon()
@@ -62,8 +70,13 @@ void AWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(AWeapon, WeaponState);
+	DOREPLIFETIME(AWeapon, Attached);
+	DOREPLIFETIME(AWeapon, Camo);
+	DOREPLIFETIME(AWeapon, CamoOf);
+	DOREPLIFETIME(AWeapon, CamoDamage);
 	DOREPLIFETIME_CONDITION(AWeapon, bUseServerSideRewind, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AWeapon, Ammo, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AWeapon, WorldSize, COND_InitialOnly);
 }
 
 
@@ -90,46 +103,206 @@ namespace
 				Att->AddToRoot();   // shared by every map; must not be reloaded without these values
 				Att->Attenuation.NonSpatializedRadiusStart = FMath::Max(Att->Attenuation.NonSpatializedRadiusStart, 600.f);
 				Att->Attenuation.NonSpatializedRadiusEnd = FMath::Max(Att->Attenuation.NonSpatializedRadiusEnd, 380.f);
+				// Duller from behind a house, never gone
+				Att->Attenuation.bEnableOcclusion = true;
+				Att->Attenuation.OcclusionTraceChannel = ECC_Visibility;
+				Att->Attenuation.OcclusionLowPassFilterFrequency = 3200.f;
+				Att->Attenuation.OcclusionVolumeAttenuation = 0.8f;
+				Att->Attenuation.OcclusionInterpolationTime = 0.12f;
+				Att->Attenuation.ReverbWetLevelMax = FMath::Min(Att->Attenuation.ReverbWetLevelMax, 0.35f);
+				Att->Attenuation.ReverbWetLevelMin = FMath::Min(Att->Attenuation.ReverbWetLevelMin, 0.16f);
 			}
 		}
 	}
 }
 
+float AWeapon::GetRackDone() const
+{
+	if (HasOwnReload()) return WeaponType == EWeaponType::EWT_Pistol ? 1.66f : 0.f;   // the Glock fired while the left hand was still on its way back
+	switch (WeaponType)   // the "rack" and "part" lines of HandShapes.inl
+	{
+	case EWeaponType::EWT_AssualtRifle:   return GetClass()->GetName().StartsWith(TEXT("BP_AK")) ? 2.24f : 2.12f;
+	case EWeaponType::EWT_SMG:            return 1.62f;
+	case EWeaponType::EWT_Pistol:         return 1.66f;
+	case EWeaponType::EWT_SniperRifle:    return 2.50f;
+	default:                              return 0.f;
+	}
+}
+
+float AWeapon::GetHeft() const
+{
+	switch (WeaponType)
+	{
+	case EWeaponType::EWT_Pistol:         return HasOwnReload() ? 0.55f : 0.65f;   // polymer, steel
+	case EWeaponType::EWT_SMG:            return 0.8f;
+	case EWeaponType::EWT_AssualtRifle:   return GetClass()->GetName().StartsWith(TEXT("BP_AK")) ? 1.12f : 1.f;
+	case EWeaponType::EWT_ShotGun:        return 1.12f;
+	case EWeaponType::EWT_GranadeLuncher: return 1.25f;
+	case EWeaponType::EWT_SniperRifle:    return 1.35f;
+	case EWeaponType::EWT_RocketLuncher:
+	case EWeaponType::EWT_LMG:            return 1.6f;
+	default:                              return 1.f;
+	}
+}
+
+void AWeapon::KeepStrap(float Swing)
+{
+	const USkeletalMesh* Asset = WeaponType == EWeaponType::EWT_SMG && WeaponMesh ? WeaponMesh->GetSkeletalMeshAsset() : nullptr;
+	if (Asset == nullptr || GetWorld() == nullptr) return;
+	const FReferenceSkeleton& Bones = Asset->GetRefSkeleton();
+	const TArray<FTransform>& Pose = WeaponMesh->GetComponentSpaceTransforms();
+	static const FName Links[] = { TEXT("b_gun_rem01"), TEXT("b_gun_rem02"), TEXT("b_gun_rem03"), TEXT("b_gun_rem04"), TEXT("b_gun_rem05"), TEXT("b_gun_rem06") };
+	double Much = 0.;
+	for (const FName& Link : Links)
+	{
+		const int32 Bone = Bones.FindBoneIndex(Link), Parent = Bone == INDEX_NONE ? INDEX_NONE : Bones.GetParentIndex(Bone);
+		if (!Pose.IsValidIndex(Bone) || !Pose.IsValidIndex(Parent)) continue;
+		Much = FMath::Max(Much, FVector::Dist(Pose[Bone].GetLocation(), Pose[Parent].GetLocation()) - Bones.GetRefBonePose()[Bone].GetTranslation().Size());
+	}
+	if (Much < 1.2) return;   // cm longer than it is
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - StrapFreedAt > 3.) StrapFreed = 0;
+	StrapFreedAt = Now;
+	const bool bAgain = ++StrapFreed <= 3;
+	if (bAgain) WeaponMesh->RecreatePhysicsState();
+	WeaponMesh->SetAllBodiesPhysicsBlendWeight(bAgain ? Swing : 0.f);   // still not free: it hangs still
+	UE_LOG(LogTemp, Log, TEXT("[Strap] %s was %.1f cm too long, put back (%d)"), *GetName(), Much, StrapFreed);
+}
+
 float AWeapon::ShowReload(float Load)
 {
-	if (!LoadsBelt() || WeaponMesh == nullptr) return 0.f;
+	if (!HasOwnReload() || WeaponMesh == nullptr) return 0.f;
 	if (Load < 0.f)
 	{
-		if (ReloadShown < 0.f) return 0.f;
+		if (ReloadShown < 0.f)
+		{
+			// Rounds came in and the slide still stands open: it goes home
+			UAnimSingleNodeInstance* Open = LastFireAnimation && ReloadMotion && !IsEmpty() ? WeaponMesh->GetSingleNodeInstance() : nullptr;
+			if (Open && Open->GetCurrentAsset() == LastFireAnimation)
+			{
+				WeaponMesh->PlayAnimation(ReloadMotion, false);
+				WeaponMesh->Stop();
+				WeaponMesh->SetPosition(ReloadMotion->GetPlayLength(), false);
+				UE_LOG(LogTemp, Verbose, TEXT("[Slide] %s closed by its rounds"), *GetName());
+			}
+			return 0.f;
+		}
+		// Only the owner and the server are told the rounds: for everybody else a finished reload fills it
+		const APawn* Holder = Cast<APawn>(GetOwner());
+		if (ReloadShown > 0.9f && !HasAuthority() && !(Holder && Holder->IsLocallyControlled())) Ammo = MagCapacity;
+		// The clip is over a moment before the rounds are counted: a reload that got this far has closed the slide
+		const bool bDone = ReloadShown > 0.9f;
 		ReloadShown = -1.f;
-		WeaponMesh->SetPosition(ReloadMotion->GetPlayLength(), false);   // everything back in its place, also when it was broken off
+		UAnimSequence* Rest = GetReloadMotion();   // everything back in its place, also when it was broken off
+		UE_LOG(LogTemp, Verbose, TEXT("[Slide] %s reload over, done %d, empty %d"), *GetName(), bDone, IsEmpty());
+		if (LastFireAnimation && IsEmpty() && !bDone)
+		{
+			Rest = LastFireAnimation;
+			WeaponMesh->PlayAnimation(Rest, false);
+			WeaponMesh->Stop();
+		}
+		// A shot fired in the last moments of the reload has its own animation running by now
+		UAnimSingleNodeInstance* Playing = WeaponMesh->GetSingleNodeInstance();
+		if (Playing && Playing->GetCurrentAsset() == Rest) WeaponMesh->SetPosition(Rest->GetPlayLength(), false);
 		return 0.f;
 	}
-	if (ReloadShown < 0.f || WeaponMesh->GetSingleNodeInstance() == nullptr || WeaponMesh->GetSingleNodeInstance()->GetCurrentAsset() != ReloadMotion)
+	if (ReloadShown < 0.f) bEmptyReload = IsEmpty();
+	UAnimSequence* Motion = GetReloadMotion();
+	if (ReloadShown < 0.f || WeaponMesh->GetSingleNodeInstance() == nullptr || WeaponMesh->GetSingleNodeInstance()->GetCurrentAsset() != Motion)
 	{
-		WeaponMesh->PlayAnimation(ReloadMotion, false);
+		WeaponMesh->PlayAnimation(Motion, false);
 		WeaponMesh->Stop();
 	}
-	WeaponMesh->SetPosition(Load * ReloadMotion->GetPlayLength(), false);
+	WeaponMesh->SetPosition(Load * Motion->GetPlayLength(), false);
 	float Jolt = 0.f;
 	for (const FReloadCue& Cue : ReloadCues)
 	{
-		if (Cue.At > Load || Cue.At <= ReloadShown) continue;
+		if (Cue.At > Load || Cue.At <= ReloadShown || (Cue.bEmptyOnly && !bEmptyReload)) continue;
 		Jolt += Cue.Jolt;
-		if (Cue.Sound && GetNetMode() != NM_DedicatedServer) UGameplayStatics::SpawnSoundAttached(Cue.Sound, WeaponMesh, NAME_None, FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, Cue.Volume, FMath::FRandRange(0.98f, 1.02f));
+		PlayHandling(Cue.Sound, Cue.Volume, LoadsShells() ? FMath::FRandRange(0.94f, 1.05f) : FMath::FRandRange(0.98f, 1.02f));
 	}
 	ReloadShown = Load;
 	return Jolt;
 }
 
+bool AWeapon::HasShellInHand(float Load, float& OutIn) const
+{
+	for (const FVector2D& Held : ReloadShells)
+	{
+		if (Load < Held.X || Load >= Held.Y) continue;
+		OutIn = FMath::SmoothStep(float(Held.Y) - 0.045f, float(Held.Y), Load);
+		return true;
+	}
+	return false;
+}
+
 FReloadKey AWeapon::GetReloadHand(float Load) const
 {
+	return OnSlide(HandAt(ReloadHand, Load));
+}
+
+FReloadKey AWeapon::OnSlide(FReloadKey Key) const
+{
+	if (Key.Slide > 0.f) Key.Wrist += GetSlideShift() * Key.Slide;
+	return Key;
+}
+
+FVector AWeapon::GetSlideShift() const
+{
+	const int32 Slide = WeaponMesh && WeaponMesh->GetSkeletalMeshAsset() ? WeaponMesh->GetBoneIndex(TEXT("Slide_Bone")) : INDEX_NONE;
+	if (Slide == INDEX_NONE) return FVector::ZeroVector;
+	const FReferenceSkeleton& Bones = WeaponMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
+	FTransform Rest = FTransform::Identity;
+	for (int32 Bone = Slide; Bone != INDEX_NONE; Bone = Bones.GetParentIndex(Bone)) Rest = Rest * Bones.GetRefBonePose()[Bone];
+	const FTransform& Gun = WeaponMesh->GetComponentTransform();
+	return (Gun.InverseTransformPosition(WeaponMesh->GetBoneTransform(Slide).GetLocation()) - Rest.GetLocation()) * Gun.GetScale3D();
+}
+
+void AWeapon::ShowInspect(float Time, bool bOver)
+{
+	if (WeaponMesh == nullptr || (Time < 0.f && InspectShown < 0.f)) return;
+	UAnimSequence* Motion = (Time < 0.f ? bInspectShownOver : bOver) ? InspectMotionOver : InspectMotion;
+	UAnimSingleNodeInstance* Playing = WeaponMesh->GetSingleNodeInstance();
+	const bool bPlaying = Playing && Playing->GetCurrentAsset() == Motion;
+	if (Time < 0.f)
+	{
+		// Everything back in its place, unless a shot or a reload has taken over
+		InspectShown = -1.f;
+		InspectLast = OnSlide(InspectLast);   // the hand lets go here, it does not fly along with the slide
+		InspectLast.Slide = 0.f;
+		InspectEndedAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		if (bPlaying) WeaponMesh->SetPosition(0.f, false);
+		return;
+	}
+	if (!bPlaying)
+	{
+		WeaponMesh->PlayAnimation(Motion, false);
+		WeaponMesh->Stop();
+	}
+	WeaponMesh->SetPosition(FMath::Min(Time, Motion->GetPlayLength()), false);
+	InspectShown = Time;
+	bInspectShownOver = bOver;
+	InspectLast = HandAt(bOver ? InspectHandOver : InspectHand, Time);
+}
+
+float AWeapon::GetInspectHand(FReloadKey& Key) const
+{
+	const TArray<FReloadKey>& Hand = bInspectShownOver ? InspectHandOver : InspectHand;
+	if (Hand.Num() < 2 || GetWorld() == nullptr) return 0.f;
+	const float Left = InspectShown >= 0.f ? 1.f : 1.f - FMath::SmoothStep(0.f, 0.14f, float(GetWorld()->GetTimeSeconds() - InspectEndedAt));
+	if (Left <= 0.f) return 0.f;
+	Key = OnSlide(InspectLast);
+	return Left * FMath::SmoothStep(0.f, 5.f, (float)FVector::Dist(InspectLast.Wrist, Hand[0].Wrist));
+}
+
+FReloadKey AWeapon::HandAt(const TArray<FReloadKey>& Hand, float Load)
+{
 	int32 Next = 0;
-	while (Next < ReloadHand.Num() && ReloadHand[Next].At <= Load) ++Next;
-	if (Next == 0) return ReloadHand[0];
-	if (Next >= ReloadHand.Num()) return ReloadHand.Last();
-	const FReloadKey& A = ReloadHand[Next - 1];
-	const FReloadKey& B = ReloadHand[Next];
+	while (Next < Hand.Num() && Hand[Next].At <= Load) ++Next;
+	if (Next == 0) return Hand[0];
+	if (Next >= Hand.Num()) return Hand.Last();
+	const FReloadKey& A = Hand[Next - 1];
+	const FReloadKey& B = Hand[Next];
 	const double T = (Load - A.At) / FMath::Max(B.At - A.At, 0.001f);   // the keys lie close together, the easing is in them
 	FReloadKey Out;
 	Out.At = Load;
@@ -137,6 +310,7 @@ FReloadKey AWeapon::GetReloadHand(float Load) const
 	Out.Fingers = FMath::Lerp(A.Fingers, B.Fingers, T).GetSafeNormal();
 	Out.Thumb = FMath::Lerp(A.Thumb, B.Thumb, T).GetSafeNormal();
 	Out.Open = FMath::Lerp(A.Open, B.Open, (float)T);
+	Out.Slide = FMath::Lerp(A.Slide, B.Slide, (float)T);
 	return Out;
 }
 
@@ -145,6 +319,8 @@ void AWeapon::PlayDryClick()
 	const double Now = FPlatformTime::Seconds();
 	if (DryClick == nullptr || WeaponType == EWeaponType::EWT_Flag || Now - DryClickedAt < 0.1) return;
 	DryClickedAt = Now;
+	UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+	if (Audio && Audio->PlayGun(Cast<AShooterCharacter>(GetOwner()), this, TEXT("Dry"), 0.7f, 0.8f)) return;
 	// The same snap, lower on big guns and higher on small ones
 	float Pitch = 1.f;
 	switch (WeaponType)
@@ -162,9 +338,52 @@ void AWeapon::PlayDryClick()
 	UE_LOG(LogTemp, Log, TEXT("[Dry] click %s"), *GetClass()->GetName());
 }
 
+void AWeapon::PlayAfterShot()
+{
+	UE_LOG(LogTemp, Verbose, TEXT("[Heard] %s after shot"), *GetName());
+	if (WeaponState == EWeaponState::EWS_Equipped) PlayHandling(AfterShotSound);
+}
+
 void AWeapon::PlayTail()
 {
 	if (BurstTail && WeaponState == EWeaponState::EWS_Equipped && GetNetMode() != NM_DedicatedServer) PlayShotSound(BurstTail, ShotVolume, FMath::FRandRange(0.97f, 1.03f));
+}
+
+FName AWeapon::GetVoice() const
+{
+	if (!Voice.IsNone()) return Voice;
+	switch (WeaponType)
+	{
+	case EWeaponType::EWT_AssualtRifle:   return TEXT("AR");
+	case EWeaponType::EWT_LMG:            return TEXT("LMG");
+	case EWeaponType::EWT_SMG:            return TEXT("SMG");
+	case EWeaponType::EWT_ShotGun:        return TEXT("Shotgun");
+	case EWeaponType::EWT_SniperRifle:    return TEXT("Sniper");
+	case EWeaponType::EWT_RocketLuncher:  return TEXT("Rocket");
+	case EWeaponType::EWT_GranadeLuncher: return TEXT("Launcher");
+	default:                              return TEXT("Pistol");
+	}
+}
+
+const TCHAR* AWeapon::GetVoiceFamily() const
+{
+	switch (WeaponType)
+	{
+	case EWeaponType::EWT_AssualtRifle:
+	case EWeaponType::EWT_LMG:    return TEXT("Rifle");
+	case EWeaponType::EWT_SMG:
+	case EWeaponType::EWT_Pistol: return TEXT("Small");
+	default:                      return TEXT("Big");
+	}
+}
+
+void AWeapon::PlayHandling(USoundBase* Sound, float Volume, float Pitch)
+{
+	if (Sound == nullptr || GetNetMode() == NM_DedicatedServer) return;
+	const APawn* Holder = Cast<APawn>(GetOwner());
+	// The own hands are as near in third person as they are in first person. Bots are locally controlled on the host and stay in 3D
+	if (Holder && Holder->IsLocallyControlled() && Holder->IsPlayerControlled()) UGameplayStatics::PlaySound2D(this, Sound, Volume, Pitch);
+	else UGameplayStatics::SpawnSoundAttached(Sound, WeaponMesh, NAME_None, FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, Volume, Pitch);
 }
 
 void AWeapon::PlayShotSound(USoundBase* Sound, float Volume, float Pitch)
@@ -202,6 +421,7 @@ void AWeapon::BeginPlay()
 		}
 	}
 	if (GetNetMode() != NM_DedicatedServer) CentreCloseSounds();
+	if (bHasLaser) LaserOn = ALaserBeam::Attach(this);
 
 	// Attachments are part of the gun: ride on the gun mesh (so they drop, hide and highlight with it)
 	// and never collide (they must not block shots or push the player)
@@ -216,6 +436,8 @@ void AWeapon::BeginPlay()
 		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 	EnableCustomDepth(WeaponMesh && WeaponMesh->bRenderCustomDepth);
+	ApplyAttachments();   // told by the server before this ran
+	OnRep_Camo();
 
 	if(AreaSphere)
 	{
@@ -240,7 +462,19 @@ void AWeapon::BeginPlay()
 		// Default/starting weapons also begin in EWS_intial but are flagged bDestroyWeapon before equip and are skipped.
 		SpawnTransform = GetActorTransform();
 		bPlacedInWorld = (WeaponState == EWeaponState::EWS_intial);
+		WorldSize = GetActorScale3D();
 	}
+	else if (GetAttachParentActor() == nullptr && (WeaponState == EWeaponState::EWS_intial || WeaponState == EWeaponState::EWS_Dropped))
+	{
+		if (WorldSize.IsNearlyZero()) WorldSize = GetActorScale3D();   // one of the map's own: the server has not said a word about it yet
+		TakeWorldSize();
+	}
+}
+
+void AWeapon::TakeWorldSize()
+{
+	if (WeaponMesh == nullptr || WeaponType == EWeaponType::EWT_Flag || WorldSize.IsNearlyZero()) return;
+	if (!WeaponMesh->GetComponentScale().Equals(WorldSize, 0.001)) WeaponMesh->SetWorldScale3D(WorldSize);
 }
 
 void AWeapon::ScheduleRespawn()
@@ -261,6 +495,8 @@ void AWeapon::ScheduleRespawn()
 		{
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			// The transform has the gun's whole size in it already. Left alone, the engine takes that times the blueprint's own: a rifle of 0.9 came back at 0.81, then 0.73, ...
+			Params.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
 			World->SpawnActor<AWeapon>(WeaponClass, RespawnTransform, Params);
 		}),
 		FMath::Max(RespawnDelay, 0.1f),
@@ -342,6 +578,7 @@ void AWeapon::SpendRound()
 	else
 	{
 		Sequence++;
+		PredictedAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	}
 
 	// Log and notify if weapon is now empty after firing
@@ -355,9 +592,20 @@ void AWeapon::SpendRound()
 void AWeapon::ClientUpdateAmmo_Implementation(int32 ServerAmmo)
 {
 	if (HasAuthority()) return;
-	Ammo = ServerAmmo;
-	Sequence--;
-	Ammo -= Sequence;
+	Sequence = FMath::Max(Sequence - 1, 0);
+	SetAmmoFromServer(ServerAmmo);
+}
+void AWeapon::SetAmmoFromServer(int32 ServerAmmo)
+{
+	// A shot that was never answered (the guns were being swapped just then) must not be missing in the magazine for good
+	if (GetWorld() && GetWorld()->GetTimeSeconds() - PredictedAt > 1.5) Sequence = 0;
+	Ammo = FMath::Clamp(ServerAmmo - Sequence, 0, MagCapacity);
+	SetHudAmmo();
+}
+void AWeapon::PredictAmmo(int32 Rounds)
+{
+	if (HasAuthority() || Rounds <= 0) return;
+	Ammo = FMath::Clamp(Ammo + Rounds, 0, MagCapacity);
 	SetHudAmmo();
 }
 void AWeapon::AddAmmo(int32 AmmoToAdd)
@@ -369,7 +617,7 @@ void AWeapon::AddAmmo(int32 AmmoToAdd)
 	Ammo = FMath::Clamp(Ammo + AmmoToAdd, 0, MagCapacity);
 
 	SetHudAmmo();
-	ClientAddAmmo(AmmoToAdd);
+	ClientAddAmmo(Ammo);
 
 	// Handle empty-to-full transition (weapon went from empty to having ammo)
 	if (bWasEmpty && Ammo > 0)
@@ -403,14 +651,15 @@ void AWeapon::AddAmmo(int32 AmmoToAdd)
 		UE_LOG(LogTemp, Verbose, TEXT("Weapon %s has %d/%d rounds"), *GetName(), Ammo, MagCapacity);
 	}
 }
-void AWeapon::ClientAddAmmo_Implementation(int32 AmmoToAdd)
+void AWeapon::ClientAddAmmo_Implementation(int32 ServerAmmo)
 {
 	if (HasAuthority()) return;
 
 	// Check if weapon was empty before adding ammo
 	bool bWasEmpty = IsEmpty();
 
-	Ammo = FMath::Clamp(Ammo + AmmoToAdd, 0, MagCapacity);
+	// The whole count, not what was added: the owner has put its magazine in already
+	SetAmmoFromServer(ServerAmmo);
 
 	AActor* OwnerActor = GetOwner();
 	if (!OwnerActor) return;
@@ -425,8 +674,8 @@ void AWeapon::ClientAddAmmo_Implementation(int32 AmmoToAdd)
 			// Combat component can trigger reload based on this state change
 		}
 
-		// If magazine is now full, trigger end animation (e.g., for shotgun reload)
-		if (IsFull())
+		// If magazine is now full, trigger end animation (shotgun only: a rifle's clip, all but over, jumped to the shotgun's part)
+		if (IsFull() && WeaponType == EWeaponType::EWT_ShotGun)
 		{
 			PlayerCharacter->getCombatComponent()->JumpToShotgunEnd();
 		}
@@ -495,6 +744,7 @@ float AWeapon::CalculateDamageWithFalloff(float Distance, float BaseDamage) cons
 		return BaseDamage;
 	}
 
+	Distance /= Sum.Reach;
 	// No falloff if within min distance
 	if (Distance <= MinDamageDistance)
 	{
@@ -519,15 +769,11 @@ float AWeapon::CalculateDamageWithFalloff(float Distance, float BaseDamage) cons
 void AWeapon::OnRep_Owner()
 {
 	Super::OnRep_Owner();
-	if (Owner == nullptr)
-	{
-		PlayerCharacter = nullptr;
-		PlayerController = nullptr;
-	}
-	else
-	{
-		SetHudAmmo();
-	}
+	// From hand to hand between two updates a client never sees it lie on the ground: the last holder must not get the hit marks of the next
+	PlayerCharacter = nullptr;
+	PlayerController = nullptr;
+	Sequence = 0;
+	if (Owner) SetHudAmmo();
 }
 
 
@@ -605,7 +851,10 @@ void AWeapon::OnWeaponStateSet()
 
 void AWeapon::OnPingTooHigh(bool bPingTooHigh)
 {
-	bUseServerSideRewind = bWantsServerSideRewind && !bPingTooHigh;
+	// The warning comes at 120 ms, rewinding works far beyond that. Without it the shooter's hits are judged a whole trip late and most of them miss
+	const APawn* Holder = Cast<APawn>(GetOwner());
+	const APlayerState* State = Holder ? Holder->GetPlayerState() : nullptr;
+	bUseServerSideRewind = bWantsServerSideRewind && !(bPingTooHigh && State && State->GetPingInMilliseconds() > MaxRewindPing);
 }
 
 
@@ -617,8 +866,8 @@ void AWeapon::OnRep_WeaponState()
 
 void AWeapon::OnRep_Ammo()
 {
-	// Update HUD when ammo is replicated from server
-	SetHudAmmo();
+	// The number that came knows nothing of the shots still on their way: taken as it is, rounds came back for a moment in every burst
+	SetAmmoFromServer(Ammo);
 
 	// Handle ammo state changes
 	AActor* OwnerActor = GetOwner();
@@ -689,6 +938,7 @@ void AWeapon::OnEquippedSecondary()
 
 void AWeapon::OnWeaponEquipped()
 {
+	HeldSince = GetWorld()->GetTimeSeconds();
 	GetWorldTimerManager().ClearTimer(DestroyWeaponTimer);
 	ScheduleRespawn();
 	ShowPickUpWidget(false);
@@ -756,9 +1006,11 @@ void AWeapon::OnWeaponEquipped()
 
 void AWeapon::OnWeaponDropped()
 {
+	TakeWorldSize();
 	if (HasAuthority())
 	{
 		AreaSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		bUseServerSideRewind = bWantsServerSideRewind;   // the ping was the last holder's
 	}
 	WeaponMesh->SetSimulatePhysics(true);
 	WeaponMesh->SetEnableGravity(true);
@@ -782,7 +1034,7 @@ void AWeapon::OnWeaponDropped()
 			PlayerController->HighPingDelegate.RemoveDynamic(this, &AWeapon::OnPingTooHigh);
 		}
 	}
-	GetWorldTimerManager().SetTimer(DestroyWeaponTimer,
+	if (!SearchShop::IsHere(GetWorld())) GetWorldTimerManager().SetTimer(DestroyWeaponTimer,   // there it lies until the round is over
 		this,
 		&AWeapon::DestroyWeapon,
 		DestroyWeaponTime);
@@ -808,7 +1060,7 @@ void AWeapon::ShowPickUpWidget(bool bShowWidget)
 void AWeapon::PullBolt()
 {
 	if (WeaponMesh == nullptr || WeaponState != EWeaponState::EWS_Equipped) return;   // put away in the meantime
-	if (BoltSound && GetNetMode() != NM_DedicatedServer) UGameplayStatics::SpawnSoundAttached(BoltSound, WeaponMesh, NAME_None, FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, BoltVolume, FMath::FRandRange(0.97f, 1.03f));
+	PlayHandling(BoltSound, BoltVolume, FMath::FRandRange(0.97f, 1.03f));
 	GetWorldTimerManager().SetTimer(ShellTimer, this, &AWeapon::EjectShell, 0.1f, false);
 }
 
@@ -830,7 +1082,7 @@ float AWeapon::GetBoltAge() const
 
 FVector AWeapon::GetBoltKnob() const
 {
-	const FVector Knob = LoadsBelt() ? FVector(-6., 12.5, 12.4) : FVector(-5.05, 3.35, 11.05);   // at rest, mesh space
+	const FVector Knob = GetBoltKnobAtRest();
 	const int32 Bolt = WeaponMesh ? WeaponMesh->GetBoneIndex(LoadsBelt() ? TEXT("Slide_Bone") : TEXT("Ammo")) : INDEX_NONE;
 	if (Bolt == INDEX_NONE || WeaponMesh->GetSkeletalMeshAsset() == nullptr) return GetActorLocation();
 	const FReferenceSkeleton& Bones = WeaponMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
@@ -845,15 +1097,26 @@ void AWeapon::Fire(const FVector& HitTarget)
 	{
 		WeaponMesh->PlayAnimation(FireAnimation, false);
 	}
-	if (ShotSounds.Num() > 0)
+	if (GetNetMode() != NM_DedicatedServer && (FlashShare < 1.f || !MuzzleShift.IsZero())) TidyFlash(GetWorld()->GetTimeSeconds() + 0.15f);
+	if (SilentShots.Shots.Num() > 0)
+	{
+		int32 Pick = FMath::RandHelper(SilentShots.Shots.Num());
+		if (Pick == LastShotSound) Pick = (Pick + 1) % SilentShots.Shots.Num();
+		LastShotSound = Pick;
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayShot(this, SilentShots.Shots[Pick], SilentShots.Volume * FMath::FRandRange(0.93f, 1.f), FMath::FRandRange(0.97f, 1.03f));
+	}
+	else if (ShotSounds.Num() > 0)
 	{
 		int32 Pick = FMath::RandHelper(ShotSounds.Num());
 		if (Pick == LastShotSound) Pick = (Pick + 1) % ShotSounds.Num();
 		LastShotSound = Pick;
-		PlayShotSound(ShotSounds[Pick], ShotVolume * FMath::FRandRange(0.93f, 1.f), ShotPitch * FMath::FRandRange(0.97f, 1.03f));
+		const float Loud = ShotVolume * FMath::FRandRange(0.93f, 1.f), Tone = ShotPitch * FMath::FRandRange(0.97f, 1.03f);
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayShot(this, ShotSounds[Pick], Loud, Tone);
+		else PlayShotSound(ShotSounds[Pick], Loud, Tone);
 	}
 	FiredAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
-	if (BurstTail) GetWorldTimerManager().SetTimer(TailTimer, this, &AWeapon::PlayTail, FireDelay * 1.5f, false);
+	if (Paint) Paint->Shot();
+	if (BurstTail && !IsSilenced()) GetWorldTimerManager().SetTimer(TailTimer, this, &AWeapon::PlayTail, FireDelay * 1.5f, false);
 	// With a bolt the empty case comes out when it is pulled back
 	if (HasBolt()) GetWorldTimerManager().SetTimer(ShellTimer, this, &AWeapon::PullBolt, 0.56f, false);
 	else EjectShell();
@@ -869,16 +1132,32 @@ void AWeapon::Fire(const FVector& HitTarget)
 		}
 	}
 	SpendRound();
+	// The last rounds of a magazine ring hollow: the shooter hears it running out
+	if (AShooterCharacter* Mine = Cast<AShooterCharacter>(GetOwner()); Mine && Mine->IsLocallyControlled() && Mine->IsPlayerControlled() && MagCapacity >= 6)
+	{
+		const float Left = (float)Ammo / MagCapacity;
+		constexpr float From = 0.24f;
+		if (UShooterAudioSubsystem* Audio = Left < From ? UShooterAudioSubsystem::Get(this) : nullptr) Audio->PlayGun(Mine, this, TEXT("Low"), 0.f, FMath::Lerp(0.85f, 0.25f, Left / From), FMath::Lerp(1.05f, 0.97f, Left / From));
+	}
+	if (LastFireAnimation && IsEmpty())
+	{
+		WeaponMesh->PlayAnimation(LastFireAnimation, false);   // the slide stays open
+		PlayHandling(SlideOpenSound);
+	}
+	if (IsEmpty()) UE_LOG(LogTemp, Verbose, TEXT("[Heard] %s last round"), *GetName());
+	if (!LastFireAnimation && IsEmpty()) PlayHandling(SlideOpenSound);
+	if (AfterShotSound && GetNetMode() != NM_DedicatedServer) GetWorldTimerManager().SetTimer(AfterShotTimer, this, &AWeapon::PlayAfterShot, AfterShotDelay, false);
 	// Bot hearing (T-0021): gunshots are loud and carry far. Server only; AI runs on the server.
 	if (HasAuthority())
 	{
-		UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 2.f, GetOwner(), 0.f, FName("Gunshot"));
+		UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 2.f * HeardShare, GetOwner(), 0.f, FName("Gunshot"));
 	}
 }
 
 void AWeapon::Dropped()
 {
 	SetWeaponState(EWeaponState::EWS_Dropped);
+	CamoDamage = 0;
 	FDetachmentTransformRules DetachRules(EDetachmentRule::KeepWorld, true);
 	WeaponMesh->DetachFromComponent(DetachRules);
 	SetOwner(nullptr);
@@ -887,28 +1166,50 @@ void AWeapon::Dropped()
 }
 
 
+void AWeapon::Throw(const FVector& From, const FVector& Velocity, const FVector& Spin)
+{
+	if (WeaponMesh == nullptr || WeaponState != EWeaponState::EWS_Dropped) return;
+	WeaponMesh->SetAllUseCCD(true);   // thin walls
+	SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
+	WeaponMesh->SetAllPhysicsLinearVelocity(Velocity);
+	WeaponMesh->SetAllPhysicsAngularVelocityInDegrees(Spin);
+	ForceNetUpdate();
+}
+
 // ============================================================ Recoil
 
-FVector2D AWeapon::TakeRecoil(float Now, float& OutReturn)
+FVector AWeapon::GetRecoilTuning() const
 {
-	// Per type: up, sideways (degrees from the hip), share that comes back
-	float Up = 0.f, Side = 0.f;
-	OutReturn = 1.f;
+	// Per type: up, sideways (degrees from the hip), share that comes back. What is fired in a row climbs and stays
+	// up there: pulling it down is the player's work. Only the big single kicks settle a part of the way.
+	float Up = 0.f, Side = 0.f, OutReturn = 1.f;
 	switch (WeaponType)
 	{
-	case EWeaponType::EWT_AssualtRifle:     Up = 0.62f; Side = 0.24f; OutReturn = 0.65f; break;
-	case EWeaponType::EWT_LMG:              Up = 0.55f; Side = 0.36f; OutReturn = 0.6f; break;
-	case EWeaponType::EWT_SMG:              Up = 0.45f; Side = 0.34f; OutReturn = 0.7f; break;
-	case EWeaponType::EWT_Pistol:           Up = 1.5f;  Side = 0.45f; OutReturn = 0.9f; break;
-	case EWeaponType::EWT_ShotGun:          Up = 5.f;   Side = 1.1f;  OutReturn = 0.9f; break;
+	case EWeaponType::EWT_AssualtRifle:     Up = 0.62f; Side = 0.24f; OutReturn = 0.f; break;
+	case EWeaponType::EWT_LMG:              Up = 0.55f; Side = 0.36f; OutReturn = 0.f; break;
+	case EWeaponType::EWT_SMG:              Up = 0.45f; Side = 0.34f; OutReturn = 0.f; break;
+	case EWeaponType::EWT_Pistol:           Up = 1.5f;  Side = 0.45f; OutReturn = 0.f; break;
+	case EWeaponType::EWT_ShotGun:          Up = 5.f;   Side = 1.1f;  OutReturn = 0.5f; break;
 	case EWeaponType::EWT_SniperRifle:      Up = 6.f;   Side = 1.2f;  OutReturn = 0.9f; break;
-	case EWeaponType::EWT_RocketLuncher:    Up = 3.5f;  Side = 1.f;   OutReturn = 0.95f; break;
-	case EWeaponType::EWT_GranadeLuncher:   Up = 3.f;   Side = 0.8f;  OutReturn = 0.95f; break;
-	default: return FVector2D::ZeroVector;
+	case EWeaponType::EWT_RocketLuncher:    Up = 3.5f;  Side = 1.f;   OutReturn = 0.5f; break;
+	case EWeaponType::EWT_GranadeLuncher:   Up = 3.f;   Side = 0.8f;  OutReturn = 0.5f; break;
+	default: return FVector::ZeroVector;
 	}
 	if (RecoilUpDeg >= 0.f) Up = RecoilUpDeg;
 	if (RecoilSideDeg >= 0.f) Side = RecoilSideDeg;
 	if (RecoilReturn >= 0.f) OutReturn = RecoilReturn;
+	return FVector(Up, Side, OutReturn);
+}
+
+FVector2D AWeapon::TakeRecoil(float Now, float& OutReturn)
+{
+	const FVector Kick = GetRecoilTuning();
+	OutReturn = Kick.Z;
+	if (Kick.X == 0. && Kick.Y == 0.) return FVector2D::ZeroVector;
+	// A bipod only holds it when it stands on something
+	const ACharacter* Holder = Cast<ACharacter>(GetOwner());
+	const float Rest = Holder && Holder->bIsCrouched && Sum.CrouchRecoil != 1.f && Holder->GetVelocity().SizeSquared2D() < 900. ? Sum.CrouchRecoil : 1.f;
+	const float Up = Kick.X * Sum.Recoil * Rest, Side = Kick.Y * Sum.SideRecoil * Rest;
 
 	if (Now - LastRecoilShot > FireDelay + 0.22f)
 	{
@@ -994,12 +1295,26 @@ FTransform AWeapon::GetLeftHandGrip(float OffsetAlpha) const
 {
 	if (WeaponMesh == nullptr) return GetActorTransform();
 	const FQuat Gun = WeaponMesh->GetComponentQuat();
-	if (ReloadShown >= 0.f && LoadsBelt())
+	if (ReloadShown >= 0.f && HasOwnReload())
 	{
 		// LeftHandRotation is the hold of the first key: turned by as much as the hand has turned since
 		const FReloadKey Now = GetReloadHand(ReloadShown), Start = GetReloadHand(0.f);
 		const FQuat Turn = FRotationMatrix::MakeFromXY(Now.Fingers, Now.Thumb).ToQuat() * FRotationMatrix::MakeFromXY(Start.Fingers, Start.Thumb).ToQuat().Inverse();
-		return FTransform(Gun * Turn * LeftHandRotation.Quaternion(), FTransform(Gun, WeaponMesh->GetComponentLocation()).TransformPositionNoScale(Now.Wrist));
+		const FVector Wrist = FTransform(Gun, WeaponMesh->GetComponentLocation()).TransformPositionNoScale(Now.Wrist);
+		if (LoadsBelt()) return FTransform(Gun * Turn * LeftHandRotation.Quaternion(), Wrist);
+		// The keys start and end at the first-person hold; the hold everybody else sees is a little different
+		const FVector Held = WeaponMesh->GetSocketLocation(FName("LeftHandSocket")) + Gun.RotateVector(LeftHandOffset) * OffsetAlpha;
+		const float Off = FMath::SmoothStep(0.f, 0.08f, ReloadShown) * (1.f - FMath::SmoothStep(0.88f, 0.97f, ReloadShown));
+		return FTransform(Gun * Turn * LeftHandRotation.Quaternion(), FMath::Lerp(Held, Wrist, (double)Off));
+	}
+	FReloadKey Now;
+	if (const float Off = GetInspectHand(Now); Off > 0.f)
+	{
+		const FReloadKey& Start = (bInspectShownOver ? InspectHandOver : InspectHand)[0];
+		const FQuat Turn = FRotationMatrix::MakeFromXY(Now.Fingers, Now.Thumb).ToQuat() * FRotationMatrix::MakeFromXY(Start.Fingers, Start.Thumb).ToQuat().Inverse();
+		const FVector Wrist = FTransform(Gun, WeaponMesh->GetComponentLocation()).TransformPositionNoScale(Now.Wrist);
+		const FVector Held = WeaponMesh->GetSocketLocation(FName("LeftHandSocket")) + Gun.RotateVector(LeftHandOffset) * OffsetAlpha;
+		return FTransform(Gun * FQuat::Slerp(FQuat::Identity, Turn, Off) * LeftHandRotation.Quaternion(), FMath::Lerp(Held, Wrist, (double)Off));
 	}
 	return FTransform(Gun * LeftHandRotation.Quaternion(), WeaponMesh->GetSocketLocation(FName("LeftHandSocket")) + Gun.RotateVector(LeftHandOffset) * OffsetAlpha);
 }
@@ -1007,7 +1322,44 @@ FTransform AWeapon::GetLeftHandGrip(float OffsetAlpha) const
 FVector AWeapon::GetMuzzleLocation() const
 {
 	const USkeletalMeshSocket* MuzzleFlashSocket = GetWeaponMesh() ? GetWeaponMesh()->GetSocketByName("MuzzleFlash") : nullptr;
-	return MuzzleFlashSocket ? MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh()).GetLocation() : GetActorLocation();
+	const FVector Tip = MuzzleFlashSocket ? MuzzleFlashSocket->GetSocketTransform(GetWeaponMesh()).GetLocation() : GetActorLocation();
+	// In front of a wall the barrel is taken aside (see UpdateGunRoom). Shots still come from where it points
+	const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner());
+	const UShooterAnimInstance* Anim = Holder && Holder->GetMesh() ? Cast<UShooterAnimInstance>(Holder->GetMesh()->GetAnimInstance()) : nullptr;
+	return Anim ? Anim->WithoutWall(Tip) : Tip;
+}
+
+FVector AWeapon::KeepOnOwnSide(const FVector& Point) const
+{
+	const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner());
+	if (Holder == nullptr || GetWorld() == nullptr) return Point;
+	const FVector Eye = Holder->GetShotEye();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShotSide), true, this);
+	Params.AddIgnoredActor(Holder);
+	FCollisionResponseParams Solid;
+	Solid.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+	Solid.CollisionResponse.SetResponse(ECC_PhysicsBody, ECR_Ignore);
+	FHitResult Wall;
+	if (!GetWorld()->LineTraceSingleByChannel(Wall, Eye, Point, ECC_Visibility, Params, Solid) || Wall.bStartPenetrating) return KeepBeforeBodies(Point);
+	return KeepBeforeBodies(Wall.ImpactPoint + (Eye - Wall.ImpactPoint).GetClampedToMaxSize(6.));
+}
+
+FVector AWeapon::KeepBeforeBodies(const FVector& Point, const FVector* From) const
+{
+	const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner());
+	if (Holder == nullptr || GetWorld() == nullptr) return Point;
+	const FVector Eye = From ? *From : Holder->GetShotEye();
+	const double Length = FVector::Dist(Eye, Point);
+	if (Length < 1.) return Point;
+	for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+	{
+		if (*It == Holder || It->IsElimed() || FVector::DistSquared(It->GetActorLocation(), Eye) > FMath::Square(Length + 200.)) continue;
+		FHitResult Hit;
+		// The hull stops a bullet, an arm or a pack may reach out of it. From the eye, not from just in front of them: that close the point aimed at is beside the start
+		if (It->GetCapsuleComponent()->SweepComponent(Hit, Eye, Point, FQuat::Identity, FCollisionShape::MakeSphere(5.f), false)
+			|| (It->GetMesh() && It->GetMesh()->LineTraceComponent(Hit, Eye, Point, FCollisionQueryParams(SCENE_QUERY_STAT(ShotBody), false)))) return Eye;
+	}
+	return Point;
 }
 
 FVector AWeapon::GetShotOrigin() const
@@ -1015,17 +1367,17 @@ FVector AWeapon::GetShotOrigin() const
 	const FVector Muzzle = GetMuzzleLocation();
 	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
 	const APlayerController* PC = OwnerPawn ? Cast<APlayerController>(OwnerPawn->GetController()) : nullptr;
-	if (PC == nullptr || !PC->IsLocalController() || MaxShotOriginShift <= 0.f || GetWorld() == nullptr) return Muzzle;
+	if (PC == nullptr || !PC->IsLocalController() || MaxShotOriginShift <= 0.f || GetWorld() == nullptr) return KeepOnOwnSide(Muzzle);
 	// Without server-side rewind the server traces from its own muzzle; a shifted client start would show hits
 	// the server then drops at cover edges. Only the host's own shots are traced where they're fired.
-	if (!bUseServerSideRewind && !OwnerPawn->HasAuthority()) return Muzzle;
+	if (!bUseServerSideRewind && !OwnerPawn->HasAuthority()) return KeepOnOwnSide(Muzzle);
 
 	FVector CamLoc;
 	FRotator CamRot;
 	PC->GetPlayerViewPoint(CamLoc, CamRot);
 	const FVector OnAimLine = FMath::ClosestPointOnInfiniteLine(CamLoc, CamLoc + CamRot.Vector(), Muzzle);
 	const FVector Shift = (OnAimLine - Muzzle).GetClampedToMaxSize(MaxShotOriginShift);
-	if (Shift.SizeSquared() < 1.f) return Muzzle;
+	if (Shift.SizeSquared() < 1.f) return KeepOnOwnSide(Muzzle);
 	const FVector Candidate = Muzzle + Shift;
 
 	// Never start a shot through a wall: the gun and the player's eyes (what the server checks) must reach it
@@ -1035,9 +1387,12 @@ FVector AWeapon::GetShotOrigin() const
 	// In first person the gun on screen is not where the real one is: only the eye's line counts, or a clear view would hit a corner
 	const AShooterCharacter* Holder = Cast<AShooterCharacter>(OwnerPawn);
 	const bool bFirstPerson = Holder && Holder->IsInFirstPersonView();
-	if (!bFirstPerson && GetWorld()->LineTraceSingleByChannel(Hit, Muzzle, Candidate, ECC_Visibility, Params)) return Muzzle;
-	if (GetWorld()->LineTraceSingleByChannel(Hit, OwnerPawn->GetPawnViewLocation(), Candidate, ECC_Visibility, Params)) return Muzzle;
-	return Candidate;
+	// Somebody at the barrel: from the camera itself, so the shot hits what the crosshair is on. The body's eye is a hand's width beside it
+	if (bFirstPerson && KeepBeforeBodies(Candidate, &CamLoc) == CamLoc) return CamLoc;
+	if (!bFirstPerson && GetWorld()->LineTraceSingleByChannel(Hit, Muzzle, Candidate, ECC_Visibility, Params)) return KeepOnOwnSide(Muzzle);
+	// With the muzzle itself on the far side of a wall, a shot from there went right through it
+	if (GetWorld()->LineTraceSingleByChannel(Hit, OwnerPawn->GetPawnViewLocation(), Candidate, ECC_Visibility, Params)) return KeepOnOwnSide(Muzzle);
+	return KeepBeforeBodies(Candidate);
 }
 
 FVector AWeapon::TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg) const

@@ -4,6 +4,7 @@
 #include "ElimAnnouncement.h"
 #include "CharacterOverlay.h"
 #include "HudPaint.h"
+#include "MatchBoardWidget.h"
 #include "ShooterUITheme.h"
 #include "Components/TextBlock.h"
 #include "Components/CanvasPanelSlot.h"
@@ -14,6 +15,9 @@
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Engine/Texture2D.h"
+#include "Misc/PackageName.h"
+#include "Shooter/ShooterCharacter.h"
 
 namespace ElimFeed
 {
@@ -27,9 +31,17 @@ namespace ElimFeed
 		return In == EFeedSide::Friend ? HudColor::Friend : In == EFeedSide::Enemy ? FLinearColor(1.f, 0.16f, 0.12f, 1.f) : Otherwise;
 	}
 	constexpr float NameGap = 12.f;
+	constexpr float KnifeW = 46.f, KnifeH = 15.f;
 	constexpr float PadX = 12.f;
 	constexpr float SlideIn = 0.18f;
 	constexpr float FadeOut = 0.45f;
+}
+
+void UElimAnnouncement::SetCause(uint8 Cause)
+{
+	bKnife = Cause == AShooterCharacter::CauseKnife;
+	const TCHAR* const Package = TEXT("/Game/BluePrints/HUD/WeaponIcons/T_Gun_Knife_Field");
+	if (bKnife && FPackageName::DoesPackageExist(Package)) KnifePicture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/BluePrints/HUD/WeaponIcons/T_Gun_Knife_Field.T_Gun_Knife_Field"));
 }
 
 static FString UpperName(const FString& In)
@@ -136,17 +148,28 @@ int32 UElimAnnouncement::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	FVector2f KS, VS;
 	const FSlateFontInfo HeadFont = FHudPaint::Plain(9);
 	const float HeadW = bHeadShot ? (float)M->Measure(FString(TEXT("HEADSHOT")), HeadFont).X : 0.f;
-	const float MarkerW = 16.f + (bHeadShot ? 6.f + HeadW : 0.f);
+	const float MarkerW = bKnife ? KnifeW : 16.f + (bHeadShot ? 6.f + HeadW : 0.f);
+	// While the leaderboard is open, long names are cut so that the row stays beside it
+	const float BoardEnd = UMatchBoardWidget::RightEdge();
+	const float Room = BoardEnd > 0.f ? FMath::Max(BoxTL.X + BoxSize.X - PadX - 3.f - BoardEnd - 8.f - (bIsKill ? NameGap * 2.f + MarkerW : 0.f), 60.f) : MAX_flt;
+	FString KillerText = bIsKill ? Killer : FreeText, VictimText = bIsKill ? Victim : FString();
+	while (Measure(KillerText).X + Measure(VictimText).X > Room)
+	{
+		FString& Longer = KillerText.Len() > VictimText.Len() ? KillerText : VictimText;
+		if (Longer.Len() < 4) break;
+		Longer.LeftChopInline(Longer.EndsWith(TEXT("..")) ? 3 : 1);
+		Longer += TEXT("..");
+	}
 	if (bIsKill)
 	{
-		KS = Measure(Killer);
-		VS = Measure(Victim);
+		KS = Measure(KillerText);
+		VS = Measure(VictimText);
 		ContentW = KS.X + NameGap + MarkerW + NameGap + VS.X;
 		RowH = FMath::Max(KS.Y, VS.Y) + 6.f;
 	}
 	else
 	{
-		KS = Measure(FreeText);
+		KS = Measure(KillerText);
 		ContentW = KS.X;
 		RowH = KS.Y + 6.f;
 	}
@@ -173,13 +196,13 @@ int32 UElimAnnouncement::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	const float TextY = Top + 3.f;
 	if (!bIsKill)
 	{
-		Text(LText, FVector2f(X - KS.X, TextY), FreeText, Grey);
+		Text(LText, FVector2f(X - KS.X, TextY), KillerText, Grey);
 		return LText;
 	}
 
 	// Victim (right), marker, killer (left)
 	X -= VS.X;
-	Text(LText, FVector2f(X, TextY), Victim, bLocalVictim ? (VictimSide == EFeedSide::None ? Red : Amber) : Side(VictimSide, Grey));
+	Text(LText, FVector2f(X, TextY), VictimText, bLocalVictim ? (VictimSide == EFeedSide::None ? Red : Amber) : Side(VictimSide, Grey));
 	X -= NameGap + MarkerW;
 
 	// Skull between the names; a headshot turns it red and says so
@@ -187,11 +210,31 @@ int32 UElimAnnouncement::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 		FHudPaint P(AllottedGeometry, OutDrawElements, RowFont);
 		P.Alpha = Alpha;
 		const FLinearColor C = bHeadShot ? HudColor::Red : bLocalKiller ? Amber : ElimFeed::White;
-		P.Skull(LMark, FVector2f(X, Top + (RowH - 17.f) * 0.5f), 17.f, C);
+		const float Middle = Top + RowH * 0.5f;
+		if (bKnife && KnifePicture)
+		{
+			// As big as the space allows, in its own shape
+			const FVector2f Of((float)KnifePicture->GetSizeX(), (float)KnifePicture->GetSizeY());
+			const FVector2f Size = Of * FMath::Min(KnifeW / FMath::Max(Of.X, 1.f), KnifeH / FMath::Max(Of.Y, 1.f));
+			FSlateBrush Brush;
+			Brush.SetResourceObject(KnifePicture);
+			Brush.DrawAs = ESlateBrushDrawType::Image;
+			FSlateDrawElement::MakeBox(OutDrawElements, LMark, AllottedGeometry.ToPaintGeometry(Size, FSlateLayoutTransform(FVector2f(X + (KnifeW - Size.X) * 0.5f, Middle - Size.Y * 0.5f))), &Brush, ESlateDrawEffect::None, A(C));
+		}
+		else if (bKnife)
+		{
+			// A plain blade: handle, guard, edge that runs out to a point
+			static const FSlateRoundedBoxBrush Grip(FLinearColor::White, FVector4(2.5f, 1.f, 1.f, 2.5f));
+			static const FSlateRoundedBoxBrush Blade(FLinearColor::White, FVector4(1.f, 1.f, 6.f, 0.f));
+			P.Box(LMark, FVector2f(X + 3.f, Middle - 2.5f), FVector2f(14.f, 5.f), C * FLinearColor(0.7f, 0.7f, 0.7f, 1.f), &Grip);
+			P.Box(LMark, FVector2f(X + 17.f, Middle - 4.5f), FVector2f(2.f, 9.f), C);
+			P.Box(LMark, FVector2f(X + 19.f, Middle - 3.f), FVector2f(24.f, 6.f), C, &Blade);
+		}
+		else P.Skull(LMark, FVector2f(X, Top + (RowH - 17.f) * 0.5f), 17.f, C);
 		if (bHeadShot) P.Text(LText, FVector2f(X + 22.f, Top + RowH * 0.5f), TEXT("HEADSHOT"), HeadFont, FLinearColor(1.f, 0.35f, 0.3f), 0.f, 0.5f);
 	}
 
 	X -= NameGap + KS.X;
-	Text(LText, FVector2f(X, TextY), Killer, bLocalKiller ? Amber : Side(KillerSide, ElimFeed::White));
+	Text(LText, FVector2f(X, TextY), KillerText, bLocalKiller ? Amber : Side(KillerSide, ElimFeed::White));
 	return LText;
 }

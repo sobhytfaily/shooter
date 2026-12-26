@@ -3,6 +3,7 @@
 
 #include "ProjectileRocket.h"
 #include "Kismet/GameplayStatics.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "NiagaraFunctionLibrary.h"
 #include "Sound/SoundCue.h"
 #include "Components/BoxComponent.h"
@@ -69,18 +70,15 @@ void AProjectileRocket::OnHit(UPrimitiveComponent* HitCom, AActor* OtherActor, U
 		return;
 	}
 	bExploded = true;
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) bBlastHeard = Audio->PlayBlast(GetActorLocation(), TEXT("Rocket"));
 
 	ExplodeDamage(); // authority-checked internally
 	if (HasAuthority())
 	{
 		StartDestroyTimer();
 	}
-	if (ImpactParticles)
-	{
-		UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), ImpactParticles, GetActorTransform());
-
-	}
-	if (ImpactSound)
+	ShowBlast();
+	if (ImpactSound && !bBlastHeard)
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, ImpactSound, GetActorLocation());
 	}
@@ -105,17 +103,20 @@ void AProjectileRocket::OnHit(UPrimitiveComponent* HitCom, AActor* OtherActor, U
 		ProjectileLoopComponent->Stop();
 	}
 }
+void AProjectileRocket::ShowBlast()
+{
+	if (ImpactParticles) UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), ImpactParticles, FTransform(GetActorQuat(), GetActorLocation(), GetActorScale3D() * BlastSize));
+}
+
 void AProjectileRocket::Destroyed()
 {
 	// Impact FX/sound are played in OnHit on every machine; skip AProjectile::Destroyed so they don't play twice.
 	// Fallback: a client that never registered the hit locally still gets the explosion here.
 	if (!bExploded && GetNetMode() != NM_DedicatedServer)
 	{
-		if (ImpactParticles)
-		{
-			UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), ImpactParticles, GetActorTransform());
-		}
-		if (ImpactSound)
+		ShowBlast();
+		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+		if (ImpactSound && !(Audio && Audio->PlayBlast(GetActorLocation(), TEXT("Rocket"))))
 		{
 			UGameplayStatics::PlaySoundAtLocation(this, ImpactSound, GetActorLocation());
 		}

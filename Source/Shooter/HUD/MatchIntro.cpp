@@ -32,9 +32,9 @@ namespace MatchIntro
 
 	FString Goal(const FString& Mode)
 	{
-		if (Mode.Contains(TEXT("DESTROY"))) return TEXT("One bomb, two sites, one life a round. Your shots hurt teammates too");
+		if (Mode.Contains(TEXT("DESTROY"))) return TEXT("First to 6. One life per round. Friendly fire is on");
 		if (Mode.Contains(TEXT("FLAG"))) return TEXT("Steal the enemy flag and bring it to your base");
-		return Mode.Contains(TEXT("TEAM")) ? TEXT("The team with the most kills wins") : TEXT("The most kills wins");
+		return TEXT("Most kills wins");
 	}
 	float Smooth(float T) { T = FMath::Clamp(T, 0.f, 1.f); return T * T * T * (T * (T * 6.f - 15.f) + 10.f); }
 }
@@ -95,6 +95,24 @@ void AMatchIntroCamera::FrameTown()
 		Distance = 17000.f;
 		LookPitch = -55.f;
 		LookYaw = 180.f;
+		return;
+	}
+	if (UGameplayStatics::GetCurrentLevelName(this, true) == TEXT("BlackIce"))
+	{
+		// Flat enough for the mountains and the sky behind the station
+		Middle = FVector(0.f, -300.f, 0.f);
+		Distance = 15500.f;
+		LookPitch = -38.f;
+		LookYaw = 180.f;
+		return;
+	}
+	if (UGameplayStatics::GetCurrentLevelName(this, true) == TEXT("LaunchSite"))
+	{
+		// From the south, over the pad to the rail line
+		Middle = FVector(4400.f, 3600.f, 0.f);
+		Distance = 18500.f;
+		LookPitch = -40.f;
+		LookYaw = 0.f;
 		return;
 	}
 	// With flags to steal, both bases belong in the picture
@@ -169,7 +187,7 @@ void AMatchIntroCamera::Tick(float DeltaTime)
 		const int32 Left = FMath::CeilToInt(bRespawn ? GetRespawnLeft() : Player->GetPhaseTimeLeft());
 		if (!bRespawn && Left != LastBeep && Left > 0 && Left <= 3)
 		{
-			if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"));
+			if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Round_Count"), 1.15f - 0.15f * Left);
 		}
 		LastBeep = Left;
 		AShooterCharacter* Mine = Cast<AShooterCharacter>(Player->GetPawn());
@@ -260,7 +278,7 @@ void AMatchIntroCamera::StartDive(APawn* Pawn)
 	FromRotation = GetActorRotation();
 	FromFov = GetCameraComponent()->FieldOfView;
 	Pawn->DisableInput(Player);
-	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Dive"), 0.28f, 1.7f / DiveLength);
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(bRespawn ? TEXT("SW_Dive") : TEXT("SW_Round_Drop"), bRespawn ? 0.28f : 0.7f, 1.7f / DiveLength);
 }
 
 void AMatchIntroCamera::Finish()
@@ -405,9 +423,10 @@ int32 UMatchIntroWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	const bool bPlaying = Phase == nullptr || Phase->GetMatchState() == MatchState::InProgress;
 	const float Slide = (1.f - In) * -40.f - (1.f - Out) * 60.f;
 	P.Alpha = In * Out;
-	P.Box(L + 1, FVector2f(Side + Slide, S.Y - 158.f), FVector2f(4.f, 92.f * In), bRespawn ? Red : Amber);
-	const FString Title = bRespawn ? (PC->GetLastKiller().IsEmpty() ? FString(TEXT("YOU DIED")) : PC->GetLastKiller().ToUpper()) : Mode;
-	const FString Line = !bRespawn ? MatchIntro::Goal(Mode) : PC->GetLastKiller().IsEmpty() ? FString(TEXT("No enemy needed")) : PC->WasLastHeadShot() ? FString(TEXT("Took you out with a headshot")) : FString(TEXT("Took you out"));
+	P.Box(L + 1, FVector2f(Side + Slide, S.Y - 158.f), FVector2f(4.f, 92.f * In), bRespawn && !(PC->HasJustChangedSide() && MyTeam != ETeam::ET_NoTeam) ? Red : Amber);
+	const bool bNewTeam = bRespawn && PC->HasJustChangedSide() && MyTeam != ETeam::ET_NoTeam;
+	const FString Title = bNewTeam ? FString(MyTeam == ETeam::ET_GreenTeam ? TEXT("GREEN TEAM") : TEXT("GREY TEAM")) : bRespawn ? (PC->GetLastKiller().IsEmpty() ? FString(TEXT("YOU DIED")) : PC->GetLastKiller().ToUpper()) : Mode;
+	const FString Line = bNewTeam ? FString(TEXT("You changed teams")) : !bRespawn ? MatchIntro::Goal(Mode) : PC->GetLastKiller().IsEmpty() ? FString(TEXT("")) : PC->WasLastHeadShot() ? FString(TEXT("Headshot")) : FString(TEXT(""));
 	P.Text(L + 2, FVector2f(Side + 22.f + Slide, S.Y - 134.f), Title, P.Font(40), White, 0.f, 0.5f);
 	P.Text(L + 2, FVector2f(Side + 23.f + Slide, S.Y - 86.f), Line, FHudPaint::Plain(15, false), FLinearColor(0.85f, 0.84f, 0.82f), 0.f, 0.5f);
 
@@ -424,7 +443,7 @@ int32 UMatchIntroWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 		const float NumW = P.Measure(TEXT("00"), P.Font(62)).X;
 		P.Text(L + 2, FVector2f(X - NumW - 18.f, S.Y - 128.f), bRespawn ? TEXT("RESPAWN IN") : TEXT("MATCH STARTS IN"), FHudPaint::Plain(14), White, 1.f, 0.5f);
 		const int32 Count = GS->PlayerArray.Num();
-		if (bRespawn) P.Text(L + 2, FVector2f(X - NumW - 18.f, S.Y - 103.f), TEXT("Jump skips the dive"), FHudPaint::Plain(12, false), Muted, 1.f, 0.5f);
+		if (bRespawn) P.Text(L + 2, FVector2f(X - NumW - 18.f, S.Y - 103.f), TEXT("Jump to skip"), FHudPaint::Plain(12, false), Muted, 1.f, 0.5f);
 		else if (GetWorld()->GetNetMode() != NM_Standalone) P.Text(L + 2, FVector2f(X - NumW - 18.f, S.Y - 103.f), Count == 1 ? FString(TEXT("1 player here")) : FString::Printf(TEXT("%d players here"), Count), FHudPaint::Plain(12, false), Muted, 1.f, 0.5f);
 	}
 	// Arrived in the middle of a round: with one life each there is no way in before the next
@@ -432,7 +451,7 @@ int32 UMatchIntroWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	{
 		P.Alpha = In;
 		P.Text(L + 2, FVector2f(S.X - Side, S.Y - 128.f), TEXT("ROUND IN PROGRESS"), P.Font(26), Amber, 1.f, 0.5f);
-		P.Text(L + 2, FVector2f(S.X - Side, S.Y - 98.f), TEXT("You are in from the next one"), FHudPaint::Plain(14), White, 1.f, 0.5f);
+		P.Text(L + 2, FVector2f(S.X - Side, S.Y - 98.f), TEXT("You join next round"), FHudPaint::Plain(14), White, 1.f, 0.5f);
 	}
 	// ---- the dive: rings close in on the player's soldier ----
 	else if (const APawn* Soldier = Cam->IsDiving() ? PC->GetPawn() : nullptr)

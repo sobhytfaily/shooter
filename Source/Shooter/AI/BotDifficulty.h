@@ -62,6 +62,22 @@ struct FBotDifficultyPreset
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty")
 	float PauseMax = 0.7f;
 
+	// ---- Aiming down sights ----
+	// How often they aim where it makes sense (a scoped rifle always does), how long they take to think of it (seconds),
+	// and how long they hold still in the scope before the shot
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty|Sights", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float SightsChance = 0.9f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty|Sights")
+	float SightsDelay = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty|Sights")
+	float ScopeSettle = 0.9f;
+	// Through a scope the gun has no spread at all: this is how far they sway off in it (degrees, on top of the aim error), and the
+	// least time from seeing somebody to the first scoped shot at him (seconds). Fitted together: docs/systems/combat.md
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty|Sights")
+	float ScopeErrorDeg = 2.7f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty|Sights")
+	float ScopeFirstShot = 1.25f;
+
 	// ---- Items and grenades (T-0025) ----
 	// How far (path-free distance, uu) a bot will go out of its way for a weapon or ammo pickup
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty|Items")

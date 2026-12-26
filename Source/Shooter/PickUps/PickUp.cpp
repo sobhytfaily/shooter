@@ -4,9 +4,11 @@
 #include "PickUp.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundCue.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/Weapon/WeaponTypes.h"
 #include "Components/SphereComponent.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerState.h"
 APickUp::APickUp()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -28,10 +30,33 @@ APickUp::APickUp()
 void APickUp::Destroyed()
 {
 	Super::Destroyed();
-	if (PickUpSound)
+	if (!bTakenEarly) PlayPickSound();
+}
+
+void APickUp::PlayPickSound()
+{
+	if (GetWorld() == nullptr || GetWorld()->bIsTearingDown || GetNetMode() == NM_DedicatedServer) return;
+	const FName Set = *FString::Printf(TEXT("Pick_%s"), GetPickSound());
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this); Audio && Audio->HasSet(Set)) Audio->PlayWorld(Set, GetActorLocation(), 0.9f, ECarry::Close);
+	else if (PickUpSound)
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, PickUpSound, GetActorLocation());
 	}
+}
+
+void APickUp::TakeEarly(APawn* By)
+{
+	bConsumed = bTakenEarly = true;
+	SetActorHiddenInGame(true);
+	PlayPickSound();
+	const APlayerState* State = By ? By->GetPlayerState() : nullptr;
+	GetWorldTimerManager().SetTimer(GiveBackTimer, this, &APickUp::GiveBack, 1.f + (State ? State->GetPingInMilliseconds() * 0.002f : 0.f));
+}
+
+void APickUp::GiveBack()
+{
+	bConsumed = bTakenEarly = false;
+	SetActorHiddenInGame(false);
 }
 
 void APickUp::BotTouch(AActor* Toucher)
@@ -43,10 +68,7 @@ void APickUp::BotTouch(AActor* Toucher)
 void APickUp::BeginPlay()
 {
 	Super::BeginPlay();
-	if (HasAuthority())
-	{
-		GetWorldTimerManager().SetTimer(BindOverlapTimer, this, &APickUp::BindOverlapTimerFinished, BindOverlapTime);
-	}
+	GetWorldTimerManager().SetTimer(BindOverlapTimer, this, &APickUp::BindOverlapTimerFinished, BindOverlapTime);
 }
 
 void APickUp::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)

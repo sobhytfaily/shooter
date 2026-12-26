@@ -32,6 +32,11 @@ protected:
 
 	UPROPERTY(VisibleAnywhere)
 	class URocketMovementComponent* RocketMovementComponent;
+
+	/** How much bigger than its effect the explosion is drawn: about as far as it kills */
+	UPROPERTY(EditAnywhere)
+	float BlastSize = 1.7f;
+	void ShowBlast();
 private:
 	// Guards against running the impact logic twice (cosmetic hit on clients, authoritative hit on server)
 	bool bExploded = false;

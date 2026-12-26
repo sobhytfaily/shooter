@@ -28,6 +28,11 @@ protected:
 		int32 OtherBodyIndex,
 		bool bFromSweep,
 		const FHitResult& SweepResult);
+	/** SW_Pick_<this>_1 and so on in /Game/Sound/Pro */
+	virtual const TCHAR* GetPickSound() const { return TEXT("Gear"); }
+	/** The player's own machine: gone at the touch, without waiting for the server's word. It comes back should the server not give it */
+	void TakeEarly(APawn* By);
+	virtual void GiveBack();
 private:
 	UPROPERTY(EditAnywhere)
 		class USphereComponent* OverlapSphere;
@@ -38,6 +43,9 @@ private:
 	FTimerHandle BindOverlapTimer;
 	float BindOverlapTime = 0.25f;
 	void BindOverlapTimerFinished();
+	void PlayPickSound();
+	FTimerHandle GiveBackTimer;
+	bool bTakenEarly = false;
 protected:
 	// Set once consumed so a second overlap can't use the pickup again
 	bool bConsumed = false;

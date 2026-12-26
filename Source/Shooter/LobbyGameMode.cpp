@@ -2,9 +2,13 @@
 
 
 #include "LobbyGameMode.h"
+#include "ShooterGameMode.h"
 #include "GameFramework/GameStateBase.h"
 #include "MultiplayerSessionsSubsystem.h"
+#include "Shooter/Game/BotMatchSubsystem.h"
 #include "TimerManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 ALobbyGameMode::ALobbyGameMode()
 {
@@ -14,6 +18,15 @@ ALobbyGameMode::ALobbyGameMode()
 void ALobbyGameMode::StartMatch()
 {
 	Super::StartMatch();
+#if !UE_BUILD_SHIPPING
+	// Tests: -PlaytestLobbyWait=12 keeps the host in the lobby, so somebody can travel along
+	float Wait = 0.f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("-PlaytestLobbyWait="), Wait) && Wait > 0.f)
+	{
+		GetWorldTimerManager().SetTimer(LobbyTimerHandle, this, &ALobbyGameMode::StartTravelToMatch, Wait, false);
+		return;
+	}
+#endif
 	// 0.1.0 behaviour (restored in 0.2.1): the host goes straight to the match map; others join mid-match.
 	StartTravelToMatch();
 }
@@ -36,6 +49,7 @@ void ALobbyGameMode::PreLogin(const FString& Options, const FString& Address, co
 {
 	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
 	const UMultiplayerSessionsSubsystem* Sessions = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMultiplayerSessionsSubsystem>() : nullptr;
+	if (ErrorMessage.IsEmpty() && !AShooterGameMode::IsThemselves(Address, UniqueId)) ErrorMessage = TEXT("Steam could not verify your account");
 	if (ErrorMessage.IsEmpty() && Sessions && !Sessions->IsWelcome(Options)) ErrorMessage = TEXT("This match is private");
 }
 
@@ -78,26 +92,21 @@ void ALobbyGameMode::StartTravelToMatch()
 	{
 		MatchType = Subsystem->DesiredMatchType;
 	}
+#if !UE_BUILD_SHIPPING
+	// Tests: -PlaytestMatch=Teams goes through the lobby like a hosted match, without the menu
+	FParse::Value(FCommandLine::Get(), TEXT("-PlaytestMatch="), MatchType);
+#endif
 
 	bMatchStarted = true;
 	bUseSeamlessTravel = true;
 
 	// Keep advertising the session: the host travels at once, so players join the match in progress (0.1.0 design).
 
-	if (MatchType == "Teams")
-	{
-		world->ServerTravel(FString("/Game/Maps/Teams?listen"));
-	}
-	else if (MatchType == "SearchAndDestroy")
-	{
-		world->ServerTravel(FString("/Game/Maps/OilTown?listen?game=/Game/BluePrints/GameModes/BP_SearchGameMode.BP_SearchGameMode_C"));
-	}
-	else if (MatchType == "CaptureTheFlag")
-	{
-		world->ServerTravel(FString("/Game/Maps/CaptureTheFlag?listen"));
-	}
-	else
-	{
-		world->ServerTravel(FString("/Game/Maps/ShooterMap?listen"));
-	}
+	// Every address names its rules: a map can stand for one mode only
+	const EBotMatchMode Mode = MatchType == TEXT("Teams") ? EBotMatchMode::Teams : MatchType == TEXT("SearchAndDestroy") ? EBotMatchMode::SearchAndDestroy
+		: MatchType == TEXT("CaptureTheFlag") ? EBotMatchMode::CaptureTheFlag : EBotMatchMode::FreeForAll;
+	const UBotMatchSubsystem* Bots = GameInstance ? GameInstance->GetSubsystem<UBotMatchSubsystem>() : nullptr;
+	if (Bots == nullptr) return;
+	const FName Map = UBotMatchSubsystem::TakeNextMap(Mode, Bots->GetMapChoice(Mode, true));
+	world->ServerTravel(FString::Printf(TEXT("/Game/Maps/%s?listen?game=%s"), *Map.ToString(), *Bots->GetGameModeFor(Mode).ToString()));
 }

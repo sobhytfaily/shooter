@@ -60,6 +60,7 @@ void AShooterNavLinkProxy::HandleSmartLinkReached(AActor* MovingActor, const FVe
 	{
 		const FVector Here = Character->GetActorLocation();
 		FLadder::FindNear(GetWorld(), FVector(Here.Z < DestinationPoint.Z ? Here : DestinationPoint), Ladder);
+		Ladder.FindWay(Character);
 	}
 	FClimb Climb;
 	Climb.Destination = DestinationPoint;
@@ -68,7 +69,8 @@ void AShooterNavLinkProxy::HandleSmartLinkReached(AActor* MovingActor, const FVe
 	const float Half = Character->GetCapsuleComponent() ? Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.f;
 	Climb.TopFeet = FMath::Max(Character->GetActorLocation().Z - Half, DestinationPoint.Z);
 	Climb.LastLocation = Character->GetActorLocation();
-	Climb.LastTime = Climb.StartTime;
+	Climb.LastTime = Climb.MarkTime = Climb.StartTime;
+	Climb.MarkLocation = Climb.LastLocation;
 	Climbers.Add(Character, Climb);
 	UE_LOG(LogTemp, Log, TEXT("[Climb] %s starts %s on %s"), *GetNameSafe(Character->GetPlayerState()), Climb.bGoingUp ? TEXT("up") : TEXT("down"), *GetName());
 
@@ -98,7 +100,11 @@ void AShooterNavLinkProxy::UpdateClimbers()
 		FClimb& Climb = Pair.Value;
 		if (Character == nullptr || Character->IsElimed())
 		{
-			if (Character) Character->bLinkClimb = false;
+			if (Character)
+			{
+				Character->bLinkClimb = Character->bLinkOver = false;
+				if (UCharacterMovementComponent* Move = Character->GetCharacterMovement()) Move->SetComponentTickEnabled(true);
+			}
 			Done.Add(Pair.Key);
 			continue;
 		}
@@ -130,11 +136,20 @@ void AShooterNavLinkProxy::UpdateClimbers()
 		}
 		// Not moving although pushed: a brace of the tower, a railing or the floor of the deck above holds the capsule
 		const float Step = float(Now - Climb.LastTime);
-		Climb.Stalled = FVector::DistSquared(Location, Climb.LastLocation) < FMath::Square(40.f * Step) ? Climb.Stalled + Step : 0.f;
+		// (measured over a while: held under the deck edge a soldier trembles, which from one update to the next looks like moving)
+		if (Now - Climb.MarkTime > 0.45)
+		{
+			Climb.bStalled = FVector::DistSquared(Location, Climb.MarkLocation) < FMath::Square(30.f);
+			Climb.MarkLocation = Location;
+			Climb.MarkTime = Now;
+		}
 		Climb.LastLocation = Location;
 		Climb.LastTime = Now;
-		const bool bStuck = Climb.Stalled > 0.4f;
-		const float Over = FMath::Min(Ladder.bValid ? FMath::Max(Climb.bGoingUp ? Climb.Destination.Z + TopOvershoot : 0.f, Ladder.Top + Ladder.Edge) : Climb.Destination.Z + TopOvershoot, Ceiling);
+		// Going down, the rungs are two seconds away: longer than that and something holds it, whatever it looks like
+		const bool bStuck = Climb.bStalled || (!Climb.bGoingUp && !Climb.bAtLadder && Now - Climb.StartTime > 3.);
+		float Over = FMath::Min(Ladder.bValid ? FMath::Max(Climb.bGoingUp ? Climb.Destination.Z + TopOvershoot : 0.f, Ladder.Top + Ladder.Edge) : Climb.Destination.Z + TopOvershoot, Ceiling);
+		// Where the way was tried out, that height is the one that fits (a little less: a climber comes to rest some cm higher)
+		if (Ladder.bValid && Ladder.bWay && FMath::Abs(Ladder.Floor - Climb.TopFeet) < 100.f) Over = FMath::Min(Ladder.Over - 5.f, Ceiling);
 		Character->SetIsOnLadder(true);
 		bool bDone = false;
 		if (Climb.bGoingUp)
@@ -145,11 +160,7 @@ void AShooterNavLinkProxy::UpdateClimbers()
 			if (bStuck && !Climb.bLed && !Climb.bAtHeight && Ladder.bValid)
 			{
 				Climb.bLed = true;
-				if (UCharacterMovementComponent* Move = Character->GetCharacterMovement())
-				{
-					Move->StopMovementImmediately();
-					Move->DisableMovement();
-				}
+				StartLeading(Character);
 			}
 			if (Climb.bLed)
 			{
@@ -167,7 +178,13 @@ void AShooterNavLinkProxy::UpdateClimbers()
 				}
 				continue;
 			}
-			if (!Climb.bAtHeight) Character->AddMovementInput(FVector::UpVector, 1.f);
+			if (!Climb.bAtHeight)
+			{
+				// Onto the rungs first: who rose beside them (a bot came round the ladder's side) was held under the deck of the watch tower
+				const FVector Aside = Ladder.bValid && FeetZ < Ladder.Top ? (Ladder.Stand() - Location) * FVector(1., 1., 0.) : FVector::ZeroVector;
+				const float Off = Aside.Size();
+				Character->AddMovementInput(Off > 8.f ? (Aside / Off + FVector::UpVector * (Off > 25.f ? 0.4f : 2.f)).GetSafeNormal() : FVector::UpVector, 1.f);
+			}
 			// Over the top with floor under the feet: walk the rest with gravity, never float across the deck
 			else if (HasFloor(Character, Location, HalfHeight)) bDone = true;
 			else if (FlatDistance > ArriveRadius) Character->AddMovementInput(ToDestFlat.GetSafeNormal(), 1.f);
@@ -184,11 +201,7 @@ void AShooterNavLinkProxy::UpdateClimbers()
 			if (bStuck && !Climb.bLed && Ladder.bValid)
 			{
 				Climb.bLed = true;
-				if (UCharacterMovementComponent* Move = Character->GetCharacterMovement())
-				{
-					Move->StopMovementImmediately();
-					Move->DisableMovement();
-				}
+				StartLeading(Character);
 			}
 			if (Climb.bLed)
 			{
@@ -231,6 +244,17 @@ void AShooterNavLinkProxy::UpdateClimbers()
 	}
 }
 
+void AShooterNavLinkProxy::StartLeading(AShooterCharacter* Character) const
+{
+	// Its own movement rests, but the mode stays the one of a ladder (flying). Switched off altogether (MOVE_None) the soldier counted as
+	// no climber on any machine: it slid down the whole tower standing, gun in hand
+	if (UCharacterMovementComponent* Move = Character->GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+		Move->SetComponentTickEnabled(false);
+	}
+}
+
 void AShooterNavLinkProxy::LeadTo(AShooterCharacter* Character, const FVector& To) const
 {
 	const FVector From = Character->GetActorLocation();
@@ -254,8 +278,12 @@ void AShooterNavLinkProxy::FinishClimb(AShooterCharacter* Character)
 	if (Character == nullptr) return;
 	if (UCapsuleComponent* Capsule = Character->GetCapsuleComponent()) Capsule->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
 	Character->bLinkClimb = Character->bLinkOver = false;
-	// A soldier led down by the link had its movement switched off
-	if (UCharacterMovementComponent* Move = Character->GetCharacterMovement(); Move && Move->MovementMode == MOVE_None) Move->SetMovementMode(MOVE_Falling);
+	// A soldier led by the link moves by itself again
+	if (UCharacterMovementComponent* Move = Character->GetCharacterMovement(); Move && !Move->IsComponentTickEnabled())
+	{
+		Move->SetComponentTickEnabled(true);
+		Move->StopMovementImmediately();
+	}
 	Character->SetIsOnLadder(false); // back to walking; BP_Ladder's end-overlap then finds nothing to change
 	ResumePathFollowing(Character);
 }

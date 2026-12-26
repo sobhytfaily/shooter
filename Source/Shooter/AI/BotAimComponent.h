@@ -31,6 +31,8 @@ public:
 	FVector GetAimPoint() const { return AimPoint; }
 	// Reaction delay on the current target has elapsed
 	bool IsReadyToFire() const;
+	// Through a scope the first shot takes longer: whoever has just come into view gets a moment
+	bool IsReadyForScope() const;
 	// Current effective error in degrees (0 when no target)
 	float GetErrorDegrees() const { return bActive ? EffectiveErrorDeg : 0.f; }
 
@@ -41,6 +43,9 @@ private:
 	TWeakObjectPtr<AActor> Target;
 	float LastSeenTime = -1000.f;
 	float ReactionEndTime = 0.f;
+	float ScopeReadyTime = 0.f;
+	bool bInScope = false;
+	float ScopeSway = 0.f;   // 0..1: how much of ScopeErrorDeg is in the aim
 	float BaseErrorDeg = 0.f;
 	float EffectiveErrorDeg = 0.f;
 	bool bAimHead = false;

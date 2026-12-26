@@ -14,6 +14,7 @@ class SHOOTER_API ACaptureTheFlagGameMode : public ATeamsGameMode
 {
 	GENERATED_BODY()
 public:
+	virtual EBotMatchMode GetMode() const override;
 	// Controllers may be player or AI controllers (bots); either may be null
 	virtual void PlayerEliminated(class AShooterCharacter* ElimedCharacter,
 		AController* VictemController,

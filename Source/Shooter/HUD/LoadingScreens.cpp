@@ -18,6 +18,7 @@
 #include "MultiplayerSessionsSubsystem.h"
 #include "PipelineStateCache.h"
 #include "Shooter/Game/BotMatchSubsystem.h"
+#include "Shooter/ShooterGameMode.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Widgets/SLeafWidget.h"
 
@@ -25,15 +26,15 @@ namespace LoadingScreens
 {
 	const TCHAR* Tips[] =
 	{
-		TEXT("Lean round a corner with Q and E before you walk into it."),
-		TEXT("Short bursts stay on target. Press B to change how the rifle fires."),
-		TEXT("Smoke hides you. A flashbang blinds whoever looks at it, you included."),
-		TEXT("A crouched shooter holds steadier, and is harder to hit."),
-		TEXT("Roofs and towers have ladders. The view from up there is worth the climb."),
-		TEXT("Swapping to the pistol is faster than reloading."),
-		TEXT("Footsteps carry. Crouch when somebody might be listening."),
-		TEXT("Hold the bomb key to plant. You cannot shoot until it is done or you let go."),
-		TEXT("Health comes back when you stay out of the fight for a moment."),
+		TEXT("Lean to peek. You show less of yourself."),
+		TEXT("Short bursts stay on target."),
+		TEXT("Your own flashbang blinds you too."),
+		TEXT("Crouching steadies your aim."),
+		TEXT("Roofs and towers have ladders."),
+		TEXT("Switching to your pistol is faster than reloading."),
+		TEXT("Crouch to keep your footsteps quiet."),
+		TEXT("You can't shoot while planting or defusing."),
+		TEXT("Health comes back when you stay out of the fight."),
 	};
 
 	class SLoadingScreen : public SLeafWidget
@@ -259,12 +260,22 @@ void ULoadingScreens::Begin(const FString& Map, const FString& Options)
 	const UMultiplayerSessionsSubsystem* Sessions = GetGameInstance()->GetSubsystem<UMultiplayerSessionsSubsystem>();
 	if (Mode.IsEmpty() && Bots && Bots->IsStartingOrInBotMatch()) Mode = UEnum::GetValueAsString(Bots->GetSettings().Mode);
 	else if (Mode.IsEmpty() && Sessions && GetGameInstance()->GetWorld() && GetGameInstance()->GetWorld()->GetNetMode() == NM_ListenServer) Mode = Sessions->DesiredMatchType;
-	if (bMenu) { Look.Title = TEXT("BACK TO BASE"); Look.Line = TEXT("Returning to the main menu"); }
-	else if (bLobby) { Look.Title = TEXT("GATHERING"); Look.Line = TEXT("Everybody meets here before the match"); }
-	else if (Mode.Contains(TEXT("Search")) || Name.Contains(TEXT("OilTown"))) { Look.Picture = Pictures.Num() - 1; Look.Title = TEXT("SEARCH AND DESTROY"); Look.Line = TEXT("Plant the bomb or stop it. One life a round"); }
+	// Along with the host, or on to the next match: the rules stay the ones of the match that ends
+	if (Mode.IsEmpty() && !bMenu && !bLobby)
+	{
+		const UWorld* World = GetGameInstance()->GetWorld();
+		const AGameStateBase* GS = World ? World->GetGameState() : nullptr;
+		if (GS && GS->GameModeClass && GS->GameModeClass->IsChildOf(AShooterGameMode::StaticClass())) Mode = GS->GameModeClass->GetName();
+	}
+	if (bMenu) { Look.Title = TEXT("BACK TO BASE"); Look.Line = TEXT(""); }
+	else if (bLobby) { Look.Title = TEXT("GATHERING"); Look.Line = TEXT(""); }
+	else if (Name.Contains(TEXT("ShootingRange"))) { Look.Title = TEXT("SHOOTING RANGE"); Look.Line = TEXT(""); }   // before the modes: the rules may still name the last bot match
+	else if (Mode.Contains(TEXT("Search")) || Name.Contains(TEXT("OilTown"))) { Look.Picture = Pictures.Num() - 1; Look.Title = TEXT("SEARCH AND DESTROY"); Look.Line = TEXT("First to 6. One life per round"); }
 	else if (Mode.Contains(TEXT("Flag")) || Mode.Contains(TEXT("CTF")) || Name.Contains(TEXT("Flag"))) { Look.Title = TEXT("CAPTURE THE FLAG"); Look.Line = TEXT("Steal the enemy flag and bring it home"); }
-	else if (Mode.Contains(TEXT("Teams")) || Name.Contains(TEXT("Teams"))) { Look.Title = TEXT("TEAM DEATHMATCH"); Look.Line = TEXT("Two teams. The one with more kills wins"); }
-	else { Look.Title = TEXT("FREE FOR ALL"); Look.Line = TEXT("Everybody for themselves"); }
+	else if (Mode.Contains(TEXT("Teams")) || Name.Contains(TEXT("Teams"))) { Look.Title = TEXT("TEAM DEATHMATCH"); Look.Line = TEXT("Most kills wins"); }
+	else if (Mode.IsEmpty() && Name.Contains(TEXT("BlackIce"))) { Look.Title = TEXT("BLACK ICE"); Look.Line = TEXT(""); }   // along from the lobby: this map can be any mode
+	else if (Mode.IsEmpty() && Name.Contains(TEXT("LaunchSite"))) { Look.Title = TEXT("LAUNCH SITE"); Look.Line = TEXT(""); }
+	else { Look.Title = TEXT("FREE FOR ALL"); Look.Line = TEXT("Most kills wins"); }
 }
 
 void ULoadingScreens::OnPreLoadMap(const FString& Map)
