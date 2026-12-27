@@ -89,6 +89,7 @@ FName UMainMenuWidget::TurnMap(EBotMatchMode Mode, FName Map, int32 Step)
 FString UMainMenuWidget::MapHint(EBotMatchMode Mode, FName Map)
 {
 	const TArray<FName>& Maps = UBotMatchSubsystem::MapsOf(Mode);
+	if (const int32 Most = FHostSettings::MostOn(Map.ToString()); !Map.IsNone() && Most > FHostSettings::MaxPlayers) return FString::Printf(TEXT("Up to %d players"), Most);
 	if (!Map.IsNone() || Maps.Num() < 2) return TEXT("");
 	auto Name = [](FName Of) { FString N = FString(UBotMatchSubsystem::NameOfMap(Of)).ToLower(); for (int32 i = 0; i < N.Len(); ++i) if (i == 0 || N[i - 1] == TEXT(' ')) N[i] = FChar::ToUpper(N[i]); return N; };
 	FString All = Name(Maps[0]);
@@ -225,7 +226,7 @@ void UMainMenuWidget::Use(ELine Line, int32 Step)
 		do Bots.Mode = (EBotMatchMode)Turn((int32)Bots.Mode, 4); while (!UBotMatchSubsystem::IsModeOffered(Bots.Mode));
 		break;
 	case ELine::BotMap: Bots.MapChoice = TurnMap(Bots.Mode, Bots.MapChoice, Step); break;
-	case ELine::BotCount: Bots.BotCount = FMath::Clamp(Bots.BotCount + Step, UBotMatchSubsystem::MinBots, UBotMatchSubsystem::MaxBots); break;
+	case ELine::BotCount: Bots.BotCount = FMath::Clamp(Bots.BotCount + Step, UBotMatchSubsystem::MinBots, UBotMatchSubsystem::MostBotsOn(Bots.MapChoice)); break;
 	case ELine::BotSkill: Bots.Difficulty = (EBotDifficulty)Turn((int32)Bots.Difficulty, 5); break;
 	case ELine::BotEven: Bots.bFillTeams = !Bots.bFillTeams; break;
 	case ELine::BotStart: if (Sub) { Sub->SetSettings(Bots); Sub->StartBotMatch(); } return;
@@ -243,7 +244,7 @@ void UMainMenuWidget::Use(ELine Line, int32 Step)
 	case ELine::HostPlayers:
 	{
 		const bool bAll = Mine.Bots >= Mine.Players - 1;   // bots in every empty place: still so with more places
-		Mine.Players = FMath::Clamp(Mine.Players + Step, FHostSettings::MinPlayers, FHostSettings::MaxPlayers);
+		Mine.Players = FMath::Clamp(Mine.Players + Step, FHostSettings::MinPlayers, FHostSettings::MostOn(Mine.Map));
 		if (bAll) Mine.Bots = Mine.Players - 1;
 		break;
 	}
@@ -369,7 +370,7 @@ void UMainMenuWidget::TurnCamera(float DeltaTime)
 		PC->GetPlayerViewPoint(At, Look);
 		FVector Shift(200.f, -60.f, 10.f);
 		float DustFrom = 5000.f;
-		FRotator Turn(0.f, -20.f, 0.f);   // past the iron cross, with the fight right of the writing
+		FRotator Turn(4.6f, -20.f, 0.f);   // the soldier in front stands right of the writing
 #if !UE_BUILD_SHIPPING
 		FString Try;
 		if (FParse::Value(FCommandLine::Get(), TEXT("-MenuShift="), Try)) Shift.InitFromString(Try);
@@ -405,7 +406,7 @@ void UMainMenuWidget::TurnCamera(float DeltaTime)
 		}
 #endif
 		Camera->GetCameraComponent()->SetConstraintAspectRatio(false);
-		Camera->GetCameraComponent()->SetFieldOfView(PC->PlayerCameraManager->GetFOVAngle());
+		AMenuActor::Lens(Camera->GetCameraComponent());
 		PC->SetViewTarget(Camera);
 	}
 	Lean += (Mouse - Lean) * FMath::Clamp(DeltaTime * 2.2f, 0.f, 1.f);
@@ -416,7 +417,7 @@ void UMainMenuWidget::TurnCamera(float DeltaTime)
 	if (bSurvey)
 	{
 		Lean = FVector2f(FMath::RandBool() ? 1.f : -1.f, FMath::RandBool() ? 1.f : -1.f);
-		Camera->GetCameraComponent()->SetFieldOfView(PC->PlayerCameraManager->GetFOVAngle() * 0.f + 104.f);
+		Camera->GetCameraComponent()->SetFieldOfView(76.f);
 		if (Now > 16.f && Now < 1000.f)
 		{
 			for (TActorIterator<AActor> It(GetWorld()); It; ++It)
@@ -431,7 +432,7 @@ void UMainMenuWidget::TurnCamera(float DeltaTime)
 	}
 #endif
 	const FVector Side = FRotationMatrix(CameraLook).GetScaledAxis(EAxis::Y);
-	const FVector Drift = Side * (FMath::Sin(Now * 0.17f) * 16.f + Lean.X * 14.f) + FVector(0.f, 0.f, FMath::Sin(Now * 0.23f) * 5.f - Lean.Y * 7.f);
+	const FVector Drift = Side * (FMath::Sin(Now * 0.17f) * 9.f + Lean.X * 9.f) + FVector(0.f, 0.f, FMath::Sin(Now * 0.23f) * 3.f - Lean.Y * 4.f);
 	const FRotator Sway(FMath::Sin(Now * 0.31f) * 0.18f - Lean.Y * 0.5f, FMath::Sin(Now * 0.19f) * 0.35f + Lean.X * 0.9f, FMath::Sin(Now * 0.13f) * 0.12f);
 	Camera->SetActorLocationAndRotation(CameraAt + Drift, CameraLook + Sway);
 }

@@ -1,4 +1,5 @@
 #include "ShooterEditorUtils.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
@@ -17,6 +18,8 @@
 #include "EngineUtils.h"
 #include "NavigationSystem.h"
 #include "NavMesh/RecastNavMesh.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Engine/Level.h"
 #include "StaticMeshCompiler.h"
 #include "AnimGraphNode_AssetPlayerBase.h"
 #include "AnimGraphNode_Fabrik.h"
@@ -1039,6 +1042,87 @@ int32 UShooterEditorUtils::BuildNavigation()
 	for (TActorIterator<ARecastNavMesh> It(World); It; ++It) { It->MarkPackageDirty(); Tiles += It->GetNavMeshTilesCount(); }
 #endif
 	return Tiles;
+}
+
+bool UShooterEditorUtils::ForgetBakedLight()
+{
+#if WITH_EDITOR
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (World == nullptr) return false;
+	World->PersistentLevel->Modify();
+	World->PersistentLevel->MapBuildData = nullptr;
+	World->PersistentLevel->MarkPackageDirty();
+	return true;
+#else
+	return false;
+#endif
+}
+
+int32 UShooterEditorUtils::WakeCollision()
+{
+	int32 Made = 0;
+#if WITH_EDITOR
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (World == nullptr) return 0;
+	FStaticMeshCompilingManager::Get().FinishAllCompilation();
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		TInlineComponentArray<UPrimitiveComponent*> All(*It);
+		for (UPrimitiveComponent* Each : All)
+		{
+			if (!Each->IsRegistered()) Each->RegisterComponent();
+			if (!Each->IsPhysicsStateCreated()) { Each->RecreatePhysicsState(); Made += Each->IsPhysicsStateCreated(); }
+		}
+	}
+	UE_LOG(LogTemp, Display, TEXT("[Wake] physics scene %d, made %d"), World->GetPhysicsScene() != nullptr, Made);
+#endif
+	return Made;
+}
+
+bool UShooterEditorUtils::DropOldHull(UStaticMesh* Mesh)
+{
+#if WITH_EDITOR
+	UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
+	if (Body == nullptr || Body->CollisionTraceFlag != CTF_UseComplexAsSimple) return false;
+	Body->Modify();
+	Body->RemoveSimpleCollision();
+	Body->InvalidatePhysicsData();
+	Body->CreatePhysicsMeshes();
+	Mesh->CreateNavCollision(true);
+	Mesh->MarkPackageDirty();
+	return Body->AggGeom.GetElementCount() == 0;
+#else
+	return false;
+#endif
+}
+
+AActor* UShooterEditorUtils::PlantMany(UStaticMesh* Mesh, const TArray<FTransform>& Where, UMaterialInterface* Look, float FarStart, float FarEnd, bool bShadow, bool bThin)
+{
+#if WITH_EDITOR
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (World == nullptr || Mesh == nullptr || Where.Num() == 0) return nullptr;
+	AActor* Bed = World->SpawnActor<AActor>();
+	UHierarchicalInstancedStaticMeshComponent* All = NewObject<UHierarchicalInstancedStaticMeshComponent>(Bed, TEXT("All"), RF_Transactional);
+	Bed->SetRootComponent(All);
+	Bed->AddInstanceComponent(All);
+	All->SetMobility(EComponentMobility::Static);
+	All->SetStaticMesh(Mesh);
+	if (Look) for (int32 i = 0; i < Mesh->GetStaticMaterials().Num(); ++i) All->SetMaterial(i, Look);
+	All->SetCollisionProfileName(TEXT("NoCollision"));
+	All->SetCanEverAffectNavigation(false);
+	All->SetCastShadow(bShadow);
+	All->bAffectDistanceFieldLighting = false;
+	All->bAffectDynamicIndirectLighting = false;
+	All->bEnableDensityScaling = bThin;
+	All->SetCullDistances(FMath::RoundToInt32(FarStart), FMath::RoundToInt32(FarEnd));
+	All->RegisterComponent();
+	All->AddInstances(Where, false, true);
+	All->BuildTreeIfOutdated(false, true);
+	Bed->MarkPackageDirty();
+	return Bed;
+#else
+	return nullptr;
+#endif
 }
 
 bool UShooterEditorUtils::AddMontageNotify(UAnimMontage* Montage, FName Section, const FString& Like, float At, bool bFirst)

@@ -23,6 +23,9 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	/** Smoke: seconds from touching the ground to going off, however long it was in the air. 0 = the clock runs from the throw */
+	float FuseOnGround = 0.f;
+	bool bBounced = false;
 	UFUNCTION()
 	void OnBounce(const FHitResult& ImpactResult, const FVector& ImpactVelocity);
 private:
@@ -55,7 +58,7 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Launcher")
 	bool bTumbleAfterBounce = false;
 
-	bool bBounced = false;
 	FTimerHandle FuseTimerHandle;
+	bool bOnGround = false;
 
 };

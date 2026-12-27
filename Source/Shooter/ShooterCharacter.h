@@ -34,6 +34,9 @@ struct FTeamLook
 	TObjectPtr<class USkeletalMesh> Arms;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
 	TObjectPtr<class UMaterialInterface> Clothes;
+	/** For clothes with a picture of their own; empty: the usual one */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
+	TObjectPtr<class UStaticMesh> Holster;
 };
 
 UCLASS()
@@ -85,6 +88,19 @@ public:
 	FTeamLook OwnLook;
 	/** The sleeves seen in first person, matching the body */
 	USkeletalMesh* GetFirstPersonArms() const;
+	/** What the sleeves are painted with */
+	class UMaterialInterface* GetFirstPersonClothes() const;
+	/** The own body on a ladder or over the bomb, and its clothes: the serious soldier once his sleeves are there, or the upper arm would not go with the forearm */
+	USkeletalMesh* GetFirstPersonBody() const;
+	class UMaterialInterface* GetFirstPersonBodyClothes() const;
+	/** The serious soldier worn now, if he has sleeves of his own (Game/SoldierWardrobe.h) */
+	const FTeamLook* GetNewSleeves() const;
+	/** The sleeves while the drone prints the soldier */
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInterface> ArrivingSleeves;
+	/** New soldiers for old ones */
+	UPROPERTY()
+	TObjectPtr<class USoldierWardrobe> Wardrobe;
 	virtual void Destroyed() override;
 	virtual void CalcCamera(float DeltaTime, struct FMinimalViewInfo& OutResult) override;
 
@@ -106,6 +122,10 @@ public:
 	bool IsFirstPersonOnly() const;
 	UStaticMeshComponent* GetHeadwear() const { return MaskMesh; }
 	ETeam GetLookTeam() const { return LookTeam; }
+	/** As set in the blueprint, the map or the range */
+	const FTeamLook* GetTeamLook(ETeam Team) const;
+	/** The same soldier out of the wardrobe, if it has him */
+	const FTeamLook* GetWornLook(ETeam Team, bool* bOutNew = nullptr) const;
 	bool IsScoped() const;
 	/** Reload, grenade throw, weapon swap or elimination is playing on the arms */
 	bool IsPlayingHandsAction() const;
@@ -864,7 +884,6 @@ private:
 	TArray<FTeamLook> GreenTeamLooks;
 	UPROPERTY(EditDefaultsOnly, Category = "Team Skins")
 	TArray<FTeamLook> GreyTeamLooks;
-	const FTeamLook* GetTeamLook(ETeam Team) const;
 	ETeam LookTeam = ETeam::ET_MAX;
 
 	//ElimBot

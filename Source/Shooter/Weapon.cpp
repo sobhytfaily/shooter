@@ -27,6 +27,9 @@
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Perception/AISense_Hearing.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "PhysicsEngine/BodyInstance.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundAttenuation.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
@@ -911,12 +914,7 @@ void AWeapon::OnEquippedSecondary()
 		PickupWidget->SetVisibility(false);
 	}
 
-	if (WeaponType == EWeaponType::EWT_SMG)
-	{
-		WeaponMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-		WeaponMesh->SetEnableGravity(true);
-		WeaponMesh->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Ignore);
-	}
+	// No physics while it is carried, not even for the strap of the submachine gun: a piece of it stayed behind and was drawn out across the map
 	EnableCustomDepth(false);
 
 	AActor* OwnerActor = GetOwner();
@@ -957,12 +955,7 @@ void AWeapon::OnWeaponEquipped()
 		PickupWidget->SetVisibility(false);
 	}
 
-	if (WeaponType == EWeaponType::EWT_SMG)
-	{
-		WeaponMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-		WeaponMesh->SetEnableGravity(true);
-		WeaponMesh->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Ignore);
-	}
+	// No physics while it is carried, not even for the strap of the submachine gun: a piece of it stayed behind and was drawn out across the map
 	EnableCustomDepth(false);
 
 	AActor* OwnerActor = GetOwner();
@@ -1012,12 +1005,28 @@ void AWeapon::OnWeaponDropped()
 		AreaSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		bUseServerSideRewind = bWantsServerSideRewind;   // the ping was the last holder's
 	}
-	WeaponMesh->SetSimulatePhysics(true);
-	WeaponMesh->SetEnableGravity(true);
 	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	if (WeaponMesh->Bodies.Num() > 1) WeaponMesh->RecreatePhysicsState();   // a strap starts from where the gun is now, not from where it was last let go
+	WeaponMesh->SetSimulatePhysics(true);
+	// One solid thing: the pieces of a strap got caught on the way down and were drawn out
+	if (WeaponMesh->Bodies.Num() > 1)
+	{
+		TArray<FName> Loose;
+		int32 Root = MAX_int32;
+		FName RootBone;
+		for (const FBodyInstance* Each : WeaponMesh->Bodies)
+		{
+			if (Each == nullptr || Each->BodySetup == nullptr) continue;
+			Loose.Add(Each->BodySetup->BoneName);
+			if (Each->InstanceBoneIndex < Root) { Root = Each->InstanceBoneIndex; RootBone = Loose.Last(); }
+		}
+		for (const FName& Bone : Loose) if (Bone != RootBone) WeaponMesh->TermBodiesBelow(Bone);
+	}
+	WeaponMesh->SetEnableGravity(true);
 	WeaponMesh->SetCollisionResponseToAllChannels(ECollisionResponse::ECR_Block);
 	WeaponMesh->SetCollisionResponseToChannel(ECollisionChannel::ECC_Pawn, ECollisionResponse::ECR_Ignore);
 	WeaponMesh->SetCollisionResponseToChannel(ECollisionChannel::ECC_Camera, ECollisionResponse::ECR_Ignore);
+	SetGrip(false);
 	WeaponMesh->SetCustomDepthStencilValue(CUSTOM_DEPTH_BLUE);
 	WeaponMesh->MarkRenderStateDirty();
 	EnableCustomDepth(true);
@@ -1038,6 +1047,78 @@ void AWeapon::OnWeaponDropped()
 		this,
 		&AWeapon::DestroyWeapon,
 		DestroyWeaponTime);
+}
+
+#if !UE_BUILD_SHIPPING
+static TAutoConsoleVariable<int32> CVarGunGrip(TEXT("gun.Grip"), 1, TEXT("Test: 0 lets dropped guns slide and tumble as before"));
+#endif
+
+void AWeapon::SetGrip(bool bLanded)
+{
+	bHasLanded = bLanded;
+#if !UE_BUILD_SHIPPING
+	if (CVarGunGrip.GetValueOnGameThread() == 0) return;
+#endif
+	if (!bLanded)
+	{
+		if (Grip == nullptr)
+		{
+			Grip = NewObject<UPhysicalMaterial>(this);
+			Grip->Friction = Grip->StaticFriction = 2.f;
+			Grip->Restitution = 0.f;
+			Grip->bOverrideFrictionCombineMode = Grip->bOverrideRestitutionCombineMode = true;
+			Grip->FrictionCombineMode = EFrictionCombineMode::Max;
+			Grip->RestitutionCombineMode = EFrictionCombineMode::Min;
+		}
+		WeaponMesh->SetPhysMaterialOverride(Grip);
+	}
+	for (FBodyInstance* Each : WeaponMesh->Bodies)
+	{
+		if (Each == nullptr) continue;
+		Each->LinearDamping = bLanded ? 3.f : 0.01f;
+		Each->AngularDamping = bLanded ? 9.f : 0.f;
+		Each->UpdateDampingProperties();
+	}
+	RestAt = FVector(UE_BIG_NUMBER);
+	if (bLanded) GetWorldTimerManager().SetTimer(RestTimer, this, &AWeapon::ComeToRest, 0.25f, true, 0.3f);
+	else
+	{
+		FallAt = 0.;
+		FTimerManagerTimerParameters Often;
+		Often.bLoop = Often.bMaxOncePerFrame = true;
+		GetWorldTimerManager().SetTimer(RestTimer, this, &AWeapon::WatchFall, 1.f / 60.f, Often);
+	}
+}
+
+void AWeapon::ComeToRest()
+{
+	if (WeaponState != EWeaponState::EWS_Dropped || !WeaponMesh->IsSimulatingPhysics()) { GetWorldTimerManager().ClearTimer(RestTimer); return; }
+	// Over the edge of a crate: free again until the next touch
+	if (WeaponMesh->GetPhysicsLinearVelocity().Z < -170.) { SetGrip(false); return; }
+	const FVector At = WeaponMesh->GetCenterOfMass();
+	if (FVector::DistSquared(At, RestAt) < FMath::Square(2.5))
+	{
+		WeaponMesh->SetAllPhysicsLinearVelocity(FVector::ZeroVector);
+		WeaponMesh->SetAllPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		WeaponMesh->PutAllRigidBodiesToSleep();
+		GetWorldTimerManager().ClearTimer(RestTimer);
+	}
+	RestAt = At;
+}
+
+void AWeapon::WatchFall()
+{
+	if (WeaponState != EWeaponState::EWS_Dropped || !WeaponMesh->IsSimulatingPhysics()) { GetWorldTimerManager().ClearTimer(RestTimer); return; }
+	// In the air it only ever gets faster downwards. Something that takes that away is ground; a wall does not
+	const FVector Speed = WeaponMesh->GetPhysicsLinearVelocity();
+	const double Now = GetWorld()->GetTimeSeconds(), Pull = -GetWorld()->GetGravityZ() * (Now - FallAt), Pushed = Speed.Z - FallSpeed + Pull;
+	const bool bFirst = FallAt <= 0.;
+	FallAt = Now;
+	FallSpeed = Speed.Z;
+	if (bFirst || Pushed < FMath::Max(Pull * 0.7, 8.)) return;
+	SetGrip(true);
+	WeaponMesh->SetAllPhysicsLinearVelocity(FVector(Speed.X * 0.2, Speed.Y * 0.2, FMath::Min(Speed.Z, 0.)));
+	WeaponMesh->SetAllPhysicsAngularVelocityInDegrees(WeaponMesh->GetPhysicsAngularVelocityInDegrees() * 0.2);
 }
 
 void AWeapon::DestroyWeapon()

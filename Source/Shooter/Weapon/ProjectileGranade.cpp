@@ -137,6 +137,12 @@ void AProjectileGranade::OnBounce(const FHitResult& ImpactResult, const FVector&
 		Destroy();   // Destroyed deals the damage
 		return;
 	}
+	if (HasAuthority() && FuseOnGround > 0.f && !bOnGround)
+	{
+		// A wall or a soldier only sends it down; should it stay hanging somewhere, it goes off there
+		bOnGround = ImpactResult.ImpactNormal.Z > 0.6f;
+		if (bOnGround || !bBounced) GetWorldTimerManager().SetTimer(FuseTimerHandle, this, &AProjectileGranade::DestroyTimerFinshed, bOnGround ? FuseOnGround : 4.f);
+	}
 	if (!bBounced)
 	{
 		bBounced = true;

@@ -229,6 +229,9 @@ private:
 	bool bComesUp = false;
 	// On a ladder, climbing over something, at the bomb: the own body as it really moves, with the sleeves and hands of the first person on it
 	void TickOwnBody(AShooterCharacter* Character);
+	/** The own shadow moves as the arms and the gun on the screen do (OwnShadow.h) */
+	void TickOwnShadow(AShooterCharacter* Character);
+	TSharedPtr<class FOwnShadow> OwnShadow;
 	TWeakObjectPtr<class UPoseableMeshComponent> Trunk;
 	bool bOwnBody = false;
 	float HeldAlpha = 0.f;

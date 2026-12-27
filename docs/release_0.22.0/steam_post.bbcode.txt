@@ -1,0 +1,30 @@
+A new map for up to 20 players, a rebuilt Airfield, new soldiers and new movement.
+[h2]Maps[/h2]
+[list]
+[*][b]Launch Site:[/b] New map on Mars for Team Deathmatch and Free for All. Up to 20 players or 19 bots.
+[*][b]Airfield:[/b] Rebuilt from the ground up. It replaces the old one in both modes.
+[/list]
+[h2]Soldiers[/h2]
+[list]
+[*][b]New Look:[/b] All soldiers have new clothes, camouflage and gear. Your own sleeves and gloves match.
+[*][b]Movement:[/b] Running, strafing, turning and landing are new in third person, with smooth changes between them.
+[*][b]Your Shadow:[/b] In first person it now shows the gun or knife the way you hold it.
+[/list]
+[h2]Guns and Throwables[/h2]
+[list]
+[*][b]Smoke:[/b] The cloud opens when the grenade touches the ground. It flows over edges and down walls.
+[*][b]Dropped Guns:[/b] They stay where they land instead of sliding away.
+[*][b]M4A1:[/b] The magazine and the bolt are dark metal.
+[/list]
+[h2]Menu[/h2]
+[list]
+[*][b]Main Menu:[/b] New scene with the new soldiers.
+[*][b]Loading Screens:[/b] New picture for every map.
+[/list]
+[h2]Bug Fixes[/h2]
+[list]
+[*][b]Knife Only:[/b] Without a gun you run, jump and throw with the right animations.
+[*][b]Running With a Knife:[/b] The hands no longer shake up and down in third person.
+[*][b]Grenades:[/b] You no longer see a second grenade when you look down while throwing.
+[*][b]MAC-10:[/b] The strap no longer stretches across the map.
+[/list]

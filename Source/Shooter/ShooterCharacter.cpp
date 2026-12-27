@@ -2,6 +2,7 @@
 
 
 #include "ShooterCharacter.h"
+#include "Shooter/Game/SoldierWardrobe.h"
 #include "Components/PostProcessComponent.h"
 #include "Shooter/Loadout/PlayerGuns.h"
 #include "Shooter/Levels/LevelGuns.h"
@@ -144,6 +145,8 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 	MaskMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MaskMesh"));
 	MaskMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	MaskMesh->SetupAttachment(GetMesh(), FName("headSocket"));
+	static ConstructorHelpers::FObjectFinderOptional<USoldierWardrobe> NewClothes(TEXT("/Game/BluePrints/Characters/Renovated/DA_Wardrobe"));
+	Wardrobe = NewClothes.Get();
 	MaskMesh->SetVisibility(true);
 
 	//HitBoxies for server side rewind
@@ -573,10 +576,7 @@ void AShooterCharacter::Tick(float DeltaTime)
 						GetComponents<UStaticMeshComponent>(StaticMeshComps);
 						for (UStaticMeshComponent* StaticComp : StaticMeshComps)
 						{
-							if (StaticComp != AttachedGernade)
-							{
-								StaticComp->SetOwnerNoSee(true);
-							}
+							StaticComp->SetOwnerNoSee(true);
 						}
 
 						APlayerController* PC = Cast<APlayerController>(GetController());
@@ -614,10 +614,7 @@ void AShooterCharacter::Tick(float DeltaTime)
 				GetComponents<UStaticMeshComponent>(StaticMeshComps);
 				for (UStaticMeshComponent* StaticComp : StaticMeshComps)
 				{
-					if (StaticComp != AttachedGernade)
-					{
-						StaticComp->SetOwnerNoSee(false);
-					}
+					StaticComp->SetOwnerNoSee(false);
 				}
 
 				APlayerController* PC = Cast<APlayerController>(GetController());
@@ -1890,6 +1887,7 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 		if (MaskMesh)
 		{
 			MaskMesh->SetVisibility(bFromAbove);
+			MaskMesh->SetCastHiddenShadow(true);   // the face is part of it: without this the own shadow had no head
 		}
 		return; // Don't do the distance-based hiding in first person
 	}
@@ -2163,7 +2161,9 @@ void AShooterCharacter::OnRep_OverlappingWeapon(AWeapon* LastWeapon)
 }
 bool AShooterCharacter::IsWeaponEquipped()
 {
-	return (Combat && Combat->EquippedWeapon) || (Knife && Knife->IsOut());   // armed either way
+	if ((Combat && Combat->EquippedWeapon) || (Knife && Knife->IsOut())) return true;   // armed either way
+	// Nothing but a knife, and that is away for a throw: still a soldier's walk, not the bare-handed run
+	return Knife && Combat && !Combat->bHoldingTheFlag && !bElimed;
 }
 bool AShooterCharacter::IsAiming()
 {
@@ -2510,6 +2510,7 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame, FVect
 	}
 	if (MaskMesh)
 	{
+		MaskMesh->SetCastHiddenShadow(false);
 		MaskMesh->SetVisibility(bFalls);   // the helmet stays on and goes with the body
 	}
 	ElimedAt = GetWorld()->GetTimeSeconds();
@@ -2547,6 +2548,19 @@ const FTeamLook* AShooterCharacter::GetTeamLook(ETeam Team) const
 	return &Looks[Id % Looks.Num()];
 }
 
+const FTeamLook* AShooterCharacter::GetWornLook(ETeam Team, bool* bOutNew) const
+{
+	if (bOutNew) *bOutNew = false;
+	const FTeamLook* Look = GetTeamLook(Team);
+	if (Wardrobe == nullptr || Team == ETeam::ET_MAX || !USoldierWardrobe::Wanted()) return Look;
+	const AShooterCharacter* Defaults = GetClass()->GetDefaultObject<AShooterCharacter>();
+	const FTeamLook* New = Wardrobe->Find(Look && Look->Body ? Look->Body.Get() : Defaults->GetMesh()->GetSkeletalMeshAsset(),
+		Look && Look->Headwear ? Look->Headwear.Get() : Defaults->MaskMesh ? Defaults->MaskMesh->GetStaticMesh().Get() : nullptr, Look ? Look->Clothes.Get() : nullptr);
+	if (New == nullptr) return Look;
+	if (bOutNew) *bOutNew = true;
+	return New;
+}
+
 void AShooterCharacter::SetTeamColor(ETeam Team)
 {
 	if (GetMesh() == nullptr || Team == ETeam::ET_MAX || bElimed) return;
@@ -2555,7 +2569,7 @@ void AShooterCharacter::SetTeamColor(ETeam Team)
 	LookTeam = Team;
 
 	const AShooterCharacter* Defaults = GetClass()->GetDefaultObject<AShooterCharacter>();
-	const FTeamLook* Look = GetTeamLook(Team);
+	const FTeamLook* Look = GetWornLook(Team);
 	USkeletalMesh* Body = Look && Look->Body ? Look->Body.Get() : Defaults->GetMesh()->GetSkeletalMeshAsset();
 	UStaticMesh* Headwear = Look && Look->Headwear ? Look->Headwear.Get() : Defaults->MaskMesh ? Defaults->MaskMesh->GetStaticMesh().Get() : nullptr;
 	UMaterialInterface* Clothes = Look && Look->Clothes ? Look->Clothes.Get() : Cast<UMaterialInterface>(Team == ETeam::ET_GreyTeam ? GreyMaterial : GreenMaterial);
@@ -2570,10 +2584,46 @@ void AShooterCharacter::SetTeamColor(ETeam Team)
 	}
 }
 
+const FTeamLook* AShooterCharacter::GetNewSleeves() const
+{
+	bool bNew = false;
+	const FTeamLook* New = GetWornLook(LookTeam, &bNew);
+	return bNew && New->Arms ? New : nullptr;
+}
+
 USkeletalMesh* AShooterCharacter::GetFirstPersonArms() const
 {
+	if (const FTeamLook* New = GetNewSleeves()) return New->Arms;
 	const FTeamLook* Look = GetTeamLook(LookTeam);
 	return Look && Look->Arms ? Look->Arms.Get() : FirstPersonArmsMesh.Get();
+}
+
+UMaterialInterface* AShooterCharacter::GetFirstPersonClothes() const
+{
+	if (ArrivingSleeves) return ArrivingSleeves;
+	if (const FTeamLook* New = GetNewSleeves()) return New->Arms->GetMaterials().Num() ? New->Arms->GetMaterials()[0].MaterialInterface.Get() : nullptr;
+	bool bNew = false;
+	GetWornLook(LookTeam, &bNew);
+	if (!bNew) return GetMesh()->GetMaterial(0);
+	const FTeamLook* Look = GetTeamLook(LookTeam);
+	if (Look && Look->Clothes) return Look->Clothes;
+	if (UMaterialInterface* Colour = Cast<UMaterialInterface>(LookTeam == ETeam::ET_GreyTeam ? GreyMaterial : GreenMaterial)) return Colour;
+	return GetClass()->GetDefaultObject<AShooterCharacter>()->GetMesh()->GetMaterial(0);
+}
+
+UMaterialInterface* AShooterCharacter::GetFirstPersonBodyClothes() const
+{
+	return GetNewSleeves() ? GetMesh()->GetMaterial(0) : GetFirstPersonClothes();
+}
+
+USkeletalMesh* AShooterCharacter::GetFirstPersonBody() const
+{
+	if (GetNewSleeves()) return GetMesh()->GetSkeletalMeshAsset();
+	bool bNew = false;
+	GetWornLook(LookTeam, &bNew);
+	if (!bNew) return GetMesh()->GetSkeletalMeshAsset();
+	const FTeamLook* Look = GetTeamLook(LookTeam);
+	return Look && Look->Body ? Look->Body.Get() : GetClass()->GetDefaultObject<AShooterCharacter>()->GetMesh()->GetSkeletalMeshAsset();
 }
 void AShooterCharacter::Destroyed()
 {
@@ -3573,7 +3623,8 @@ void AShooterCharacter::StopSlideEffects()
 	bSlideFxActive = false;
 	if (UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
 	{
-		Anim->StopSlotAnimation(0.2f, SlideSlotName);
+		// Seen from outside, getting up takes a little longer than the own hands do
+		Anim->StopSlotAnimation(inFirst && IsLocallyControlled() && IsPlayerControlled() ? 0.2f : 0.3f, SlideSlotName);
 	}
 	if (SlideScrapeAudio)
 	{

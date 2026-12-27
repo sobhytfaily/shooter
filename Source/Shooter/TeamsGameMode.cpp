@@ -8,6 +8,7 @@
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Shooter/Game/BotMatchSubsystem.h"
+#include "HostSettings.h"
 #include "Shooter/AI/BotManagerComponent.h"
 #include "TimerManager.h"
 #include "Misc/CommandLine.h"
@@ -142,10 +143,15 @@ bool ATeamsGameMode::PickSide(AShooterPlayerState* ShooterState, ETeam Side)
 		const AShooterPlayerState* State = Cast<AShooterPlayerState>(Each);
 		if (State && State != ShooterState && State->bPickedSide && State->GetTeam() == Side) ++There;
 	}
-	if (There >= MaxPerSide) return false;
+	if (There >= PlacesPerSide(GS)) return false;
 	ShooterState->bPickedSide = true;
 	MoveToTeam(ShooterState, Side);
 	return true;
+}
+
+int32 ATeamsGameMode::PlacesPerSide(const AGameStateBase* GS)
+{
+	return FHostSettings::MostOn(GS ? UGameplayStatics::GetCurrentLevelName(GS, true) : FString()) / 2;
 }
 
 bool ATeamsGameMode::HasRoom(const AGameStateBase* GS, const AShooterPlayerState* For, ETeam Side)
@@ -159,7 +165,7 @@ bool ATeamsGameMode::HasRoom(const AGameStateBase* GS, const AShooterPlayerState
 		if (State == nullptr || State == For || State->IsABot() || State->GetTeam() == ETeam::ET_NoTeam) continue;
 		++(State->GetTeam() == Side ? There : Across);
 	}
-	return bBots ? There < 6 : There <= Across;   // bots make up for friends on one side
+	return bBots ? There < PlacesPerSide(GS) : There <= Across;   // bots make up for friends on one side
 }
 
 ESideChange ATeamsGameMode::CanChangeSide(const AShooterGameState* GS, const AShooterPlayerState* Who, float ServerTime)
@@ -186,7 +192,7 @@ ESideChange ATeamsGameMode::CanChangeSide(const AShooterGameState* GS, const ASh
 	if (BotsThere + Leaving > Coming) return ESideChange::Yes;
 	if (BotsThere > 0) return ESideChange::Uneven;   // others asked for those places first
 	// Only players over there: never more than two ahead, and that only if a bot can make up for it
-	return There <= Here + (Bots > 0 ? 1 : 0) && There < 6 ? ESideChange::Yes : ESideChange::Uneven;
+	return There <= Here + (Bots > 0 ? 1 : 0) && There < PlacesPerSide(GS) ? ESideChange::Yes : ESideChange::Uneven;
 }
 
 void ATeamsGameMode::ChangeSide(AShooterPlayerState* Who)

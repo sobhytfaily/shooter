@@ -1276,6 +1276,10 @@ void UCombatComponent::UpdateHolster()
 		Holster->RegisterComponent();
 	}
 	// Painted like the soldier; an SMG hangs there without it
+	// Clothes with a picture of their own have a holster that is cut for it
+	const FTeamLook* Look = Character->GetWornLook(Character->GetLookTeam());
+	UStaticMesh* Case = Look && Look->Holster ? Look->Holster.Get() : HolsterMesh.Get();
+	if (Holster->GetStaticMesh() != Case) Holster->SetStaticMesh(Case);
 	if (Holster->GetMaterial(0) != Body->GetMaterial(0)) Holster->SetMaterial(0, Body->GetMaterial(0));
 	const AWeapon* Big = SecondaryWeapon && SecondaryWeapon->GetWeaponType() == EWeaponType::EWT_SMG ? SecondaryWeapon : (Character->IsClimbing() || Character->IsUsingBomb() || (KnifeOut() && !GoesOnThigh(SecondaryWeapon))) && EquippedWeapon && EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SMG ? EquippedWeapon : nullptr;
 	const bool bSeen = Body->IsVisible() && !Big;

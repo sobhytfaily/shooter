@@ -303,7 +303,7 @@ void UMenu::PanelStatus(bool bBusy, const FString& Message)
 void UMenu::HostFromPanel(const FString& InMatchType, int32 InPlayers, const FString& Code)
 {
 	MatchType = InMatchType;
-	NumPublicConnections = FMath::Clamp(InPlayers, FHostSettings::MinPlayers, FHostSettings::MaxPlayers);
+	NumPublicConnections = FMath::Clamp(InPlayers, FHostSettings::MinPlayers, FHostSettings::MostOn(FHostSettings::Get().Map));
 	if (!MultiplayerSessionsSubsystem)
 	{
 		PanelError(TEXT("ONLINE SERVICES UNAVAILABLE"));

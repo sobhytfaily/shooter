@@ -124,7 +124,6 @@ int32 UMatchBoardWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	BoardPaintedIn = GFrameCounter;
 	BoardRight = X0 + W;
 	BoardAlpha = FMath::Clamp(P.Alpha, 0.f, 1.f);
-	const float RowH = 38.f, RowStep = 41.f;
 	int32 Rows = All.Num();
 	if (bTeams)
 	{
@@ -132,8 +131,10 @@ int32 UMatchBoardWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 		for (const AShooterPlayerState* Each : All) (Each->GetTeam() == ETeam::ET_GreenTeam ? Green : Grey)++;
 		Rows = FMath::Max(Green, Grey);
 	}
-	const float TableH = (bTeams ? 128.f : 92.f) + Rows * RowStep;
-	const float HeadH = bResult ? bMvp ? 254.f : 220.f : 0.f;
+	const float HeadH = bResult ? bMvp ? 254.f : 220.f : 0.f, Above = bTeams ? 128.f : 92.f;
+	// Twenty names after a match: the rows move closer together so that the last one is still on the screen
+	const float RowStep = FMath::Clamp((S.Y - HeadH - Above - (bResult ? 70.f : 110.f)) / FMath::Max(Rows, 1), 27.f, 41.f), RowH = RowStep - 3.f;
+	const float TableH = Above + Rows * RowStep;
 	float Y = FMath::Max(bResult ? 40.f : 70.f, (S.Y - TableH - HeadH) * 0.42f);
 
 	// ---- the result ----

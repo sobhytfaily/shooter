@@ -21,9 +21,10 @@ namespace
 	/** As much gas as a cloud of about 3.6 m to each side in the open; in a corridor the same amount reaches further */
 	constexpr int32 GasCells = 1800;
 	/** What height costs the gas. Little up to a head's height, so the sides are steep and nobody looks out of the rim; then more and more */
-	float SmokeRise(float Up) { return Up > 0.f ? Up * (0.2f + 0.07f * FMath::Square(Up * 0.01f)) : Up * 0.8f; }
+	float SmokeRise(float Up) { return Up > 0.f ? Up * (0.2f + 0.07f * FMath::Square(Up * 0.01f)) : Up * (0.3f - 0.0035f * FMath::Cube(Up * 0.01f)); }
+	// Down it goes easily: over an edge it pours to the ground and spreads there. Below 5 m it has thinned out, so without any ground it ends in lumps, not in a flat cut
 	/** How fast that grows with the height */
-	float SmokeRiseSlope(float Up) { return Up > 0.f ? 0.2f + 0.21f * FMath::Square(Up * 0.01f) : 0.8f; }
+	float SmokeRiseSlope(float Up) { return Up > 0.f ? 0.2f + 0.21f * FMath::Square(Up * 0.01f) : 0.3f - 0.014f * FMath::Cube(Up * 0.01f); }
 	/** It does not get equally far to all sides: big soft bulges, others at every place, but the same on every machine. Hardly any change from feet to head */
 	float SmokeBulge(const FVector& P) { return 1.f + FMath::Clamp(FMath::PerlinNoise3D(FVector(P.X / 230.0, P.Y / 230.0, P.Z / 420.0)) * 0.34f, -0.17f, 0.2f); }
 	constexpr float Soft = 100.f;         // from the edge of the gas to where it is full
@@ -162,12 +163,13 @@ void ASmokeCloud::BeginPlay()
 	Sun.Init(255, Count);
 	Sky.Init(255, Count);
 	Lit.Init(0.f, Count);
-	// The origin sits in the middle of a cell, half a cell above the ground; some room below for stairs and slopes
+	// The origin sits in the middle of a cell, half a cell above the ground
 	const FVector Middle = FVector(Origin) + FVector(0.f, 0.f, 24.f);
-	constexpr int32 Below = 5, Half = SizeXY / 2;
+	constexpr int32 Half = SizeXY / 2;
 	Corner = Middle - FVector(Half + 0.5f, Half + 0.5f, Below + 0.5f) * Cell;
 	const int32 Start = Index(Half, Half, Below);
 	Way[Start] = 0.f;
+	LowZ = HighZ = Below;
 	From[Start] = Start;
 	Front.HeapPush(TPair<float, int32>(0.f, Start), FNearest());
 	FindLight();
@@ -324,13 +326,21 @@ void ASmokeCloud::Spread(int32 TraceBudget)
 				--TraceBudget;
 				if (Blocked(World, CellAt(Via), There)) Via = I;
 			}
-			const float Cost = Way[Via] + Length(Via, N) * SmokeBulge(There);
+			// Heavy gas: it creeps along the ground, and where it has poured down it lies there instead of standing as a pillar
+			--TraceBudget;
+			float Floor = 1.f;
+			const float Low = FMath::Clamp((Ground - 40.f - There.Z) / 120.f, 0.f, 1.f);
+			const bool bFloor = SmokeBlockedAt(World, There, There - FVector(0.f, 0.f, 110.f), Floor);
+			const float Creep = FMath::Lerp(FMath::Lerp(0.88f, 0.62f, Low), FMath::Lerp(1.f, 0.85f, Low), bFloor ? FMath::SmoothStep(0.25f, 1.f, Floor) : 1.f);
+			const float Cost = Way[Via] + Length(Via, N) * SmokeBulge(There) * Creep;
 			if (Way[N] >= 0.f && Way[N] <= Cost) continue;
 			Way[N] = Cost;
+			LowZ = FMath::Min(LowZ, NZ);
+			HighZ = FMath::Max(HighZ, NZ);
 			// Upwards the way grows faster than the distance: noted, so the rim is as deep on top as at the sides
 			const FVector Leg = There - CellAt(Via);
 			const float Up = SmokeRise(There.Z - Ground) - SmokeRise(There.Z - Leg.Z - Ground);
-			Steep[N] = FMath::Clamp(FVector(Leg.X, Leg.Y, Up * SmokeRiseSlope(There.Z - Ground)).Size() / FMath::Max(Length(Via, N), 1.f), 1.f, 4.f);
+			Steep[N] = FMath::Clamp(FVector(Leg.X, Leg.Y, Up * SmokeRiseSlope(There.Z - Ground)).Size() / FMath::Max(Length(Via, N), 1.f), 1.f, 4.f) * Creep;
 			From[N] = Via;
 			Front.HeapPush(TPair<float, int32>(Cost, N), FNearest());
 		}
@@ -369,7 +379,10 @@ void ASmokeCloud::FindNooks()
 
 void ASmokeCloud::UpdateField()
 {
-	for (int32 I = 0; I < Field.Num(); ++I)
+	// As far as the gas and its rim go; the layers beyond stay empty
+	constexpr int32 Layer = SizeXY * SizeXY;
+	const int32 First = FMath::Max(LowZ - 5, 0), Last = FMath::Min(HighZ + 5, SizeZ - 1);
+	for (int32 I = First * Layer; I < (Last + 1) * Layer; ++I)
 	{
 		const bool bReached = Way[I] >= 0.f;
 		Field[I] = bReached ? FMath::Clamp((Edge - Way[I]) / (Soft * Steep[I]), NoGas, 1.f) : NoGas;
@@ -394,12 +407,12 @@ void ASmokeCloud::UpdateField()
 		Field[I] = Here;
 		Nearest[I] = Gas;
 	};
-	for (int32 Z = 1; Z < SizeZ - 1; ++Z) for (int32 Y = 1; Y < SizeXY - 1; ++Y) for (int32 X = 1; X < SizeXY - 1; ++X)
+	for (int32 Z = FMath::Max(First, 1); Z <= FMath::Min(Last, SizeZ - 2); ++Z) for (int32 Y = 1; Y < SizeXY - 1; ++Y) for (int32 X = 1; X < SizeXY - 1; ++X)
 	{
 		const int32 I = Index(X, Y, Z);
 		Carry(I, I - 1); Carry(I, I - SizeXY); Carry(I, I - SizeXY * SizeXY);
 	}
-	for (int32 Z = SizeZ - 2; Z > 0; --Z) for (int32 Y = SizeXY - 2; Y > 0; --Y) for (int32 X = SizeXY - 2; X > 0; --X)
+	for (int32 Z = FMath::Min(Last, SizeZ - 2); Z >= FMath::Max(First, 1); --Z) for (int32 Y = SizeXY - 2; Y > 0; --Y) for (int32 X = SizeXY - 2; X > 0; --X)
 	{
 		const int32 I = Index(X, Y, Z);
 		Carry(I, I + 1); Carry(I, I + SizeXY); Carry(I, I + SizeXY * SizeXY);
@@ -464,7 +477,7 @@ void ASmokeCloud::BuildCore()
 	TArray<float> Numbers;
 	for (const int32 I : Order)
 	{
-		const float Deep = Way[I] + SmokeCoreBehind * (Steep[I] - 1.f);
+		const float Deep = Way[I] + SmokeCoreBehind * (FMath::Max(Steep[I], 1.f) - 1.f);
 		if (Deep > Reach) continue;
 		const float* H = &Half[I * 6];
 		const FVector Size(H[0] + H[1], H[2] + H[3], H[4] + H[5]);
@@ -539,7 +552,8 @@ void ASmokeCloud::Paint()
 		return X < 0 || Y < 0 || Z < 0 || X >= SizeXY || Y >= SizeXY || Z >= SizeZ ? 0.f : FMath::Max(Field[Index(X, Y, Z)], 0.f);
 	};
 	Mean = FLinearColor(0.f, 0.f, 0.f, 0.f);
-	for (int32 Z = 0; Z < SizeZ; ++Z) for (int32 Y = 0; Y < SizeXY; ++Y) for (int32 X = 0; X < SizeXY; ++X)
+	const int32 First = FMath::Max(LowZ - 5, 0), Last = FMath::Min(HighZ + 5, SizeZ - 1);
+	for (int32 Z = First; Z <= Last; ++Z) for (int32 Y = 0; Y < SizeXY; ++Y) for (int32 X = 0; X < SizeXY; ++X)
 	{
 		const int32 I = Index(X, Y, Z);
 		const bool bGas = Done[I] != 0;
@@ -584,7 +598,7 @@ void ASmokeCloud::Paint()
 	}
 	if (WallLook)
 	{
-		for (int32 I = 0; I < Field.Num(); ++I)
+		for (int32 I = First * SizeXY * SizeXY; I < (Last + 1) * SizeXY * SizeXY; ++I)
 		{
 			FColor& Pixel = PixelOf(I);
 			const int32 N = Nearest[I];

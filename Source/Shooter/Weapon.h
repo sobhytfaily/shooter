@@ -452,6 +452,16 @@ protected:
 	virtual void OnWeaponStateSet();
 	virtual void OnWeaponEquipped();
 	virtual void OnWeaponDropped();
+	/** A dropped gun flies freely, but where it comes down it stays: the first touch of the ground takes its speed and spin */
+	void WatchFall();
+	double FallAt = 0., FallSpeed = 0.;
+	void SetGrip(bool bLanded);
+	UPROPERTY(Transient) class UPhysicalMaterial* Grip = nullptr;
+	bool bHasLanded = false;
+	/** Some guns never came to rest on their own and trembled on the floor: lying in one place, they are put to sleep */
+	void ComeToRest();
+	FTimerHandle RestTimer;
+	FVector RestAt = FVector::ZeroVector;
 	virtual void OnEquippedSecondary();
 
 	UFUNCTION()

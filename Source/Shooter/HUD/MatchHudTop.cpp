@@ -36,7 +36,7 @@ namespace MatchMap
 	constexpr float IceSize = 12800.f;
 	const FVector2D LaunchCenter(4600.0, 3600.0);
 	constexpr float LaunchSize = 21000.f;
-	bool HasPicture(const FString& Map) { return Map == TEXT("ShooterMap") || Map == TEXT("Teams") || Map == TEXT("CaptureTheFlag"); }
+	bool HasPicture(const FString& Map) { return Map == TEXT("Airfield") || Map == TEXT("ShooterMap") || Map == TEXT("Teams") || Map == TEXT("CaptureTheFlag"); }
 }
 
 void UMatchHudWidget::LoadMap()
@@ -46,6 +46,8 @@ void UMatchHudWidget::LoadMap()
 	// The two airfield maps have the crash and the checkpoint in the woods, Capture the Flag still has the old picture
 	if (Map == TEXT("ShooterMap") || Map == TEXT("Teams"))
 		if (UMaterialInterface* Airfield = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/BluePrints/HUD/Minimap/MI_Minimap_Airfield.MI_Minimap_Airfield"))) Look = Airfield;
+	if (Map == TEXT("Airfield"))
+		if (UMaterialInterface* Renewed = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/BluePrints/HUD/Minimap/MI_Minimap_AirfieldNew.MI_Minimap_AirfieldNew"))) Look = Renewed;
 	MapLook = Look ? UMaterialInstanceDynamic::Create(Look, this) : nullptr;
 	MapCenter = MatchMap::Center;
 	MapSize = MatchMap::Size;

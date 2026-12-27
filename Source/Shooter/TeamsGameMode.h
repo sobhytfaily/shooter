@@ -54,8 +54,8 @@ public:
 	float PickSeconds = 20.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Sides")
 	float PickedSeconds = 4.f;
-	UPROPERTY(EditDefaultsOnly, Category = "Sides")
-	int32 MaxPerSide = 6;
+	/** Players one side has places for on this map */
+	static int32 PlacesPerSide(const AGameStateBase* GS);
 	/** How much of a hit a teammate takes: 0 nothing, 1 the same as an enemy */
 	UPROPERTY(EditDefaultsOnly, Category = "Sides")
 	float FriendlyDamage = 0.f;

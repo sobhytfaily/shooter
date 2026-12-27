@@ -41,7 +41,8 @@ public:
 
 	static constexpr float Cell = 40.f;
 	static constexpr int32 SizeXY = 34;
-	static constexpr int32 SizeZ = 18;
+	static constexpr int32 SizeZ = 28;            // as in make_smoke.py
+	static constexpr int32 Below = 14;            // of them under the place it pops: from a roof or a crate it pours down to the ground
 	static constexpr float GrowSeconds = 1.1f;
 	static constexpr float StandSeconds = 12.f;   // from the pop until it starts to thin out
 	static constexpr float FadeSeconds = 3.5f;    // see-through after about half of it
@@ -104,6 +105,7 @@ private:
 	TArray<float> Field;
 	TArray<uint8> Sun, Sky;
 	TArray<float> Lit;        // light of the lamps around
+	int32 LowZ = 0, HighZ = 0;   // layers with gas in them
 	TArray<int32> Order;
 	TArray<TPair<float, int32>> Front;
 	float Edge = 0.f;         // how far the gas has got

@@ -24,7 +24,7 @@ say = lambda t: unreal.log_warning('[PY] ' + t)
 
 WALL = '''
 if (Parameters.TwoSidedSign > 0) return 0;   // the far sides of the box: they are there from inside as well
-const float Cell = 40; const float3 Num = float3(34, 34, 18);
+const float Cell = 40; const float3 Num = float3(34, 34, 28);
 float3 Dir = normalize(WP - Cam);
 float3 Inv = 1.0 / (abs(Dir) < 1e-5 ? 1e-5 : Dir);
 float3 A0 = (Least.xyz - Cam) * Inv, B0 = (Most.xyz - Cam) * Inv;
@@ -38,7 +38,7 @@ float CosS = dot(Dir, ToSun.xyz);
 float Phase = 0.72 + 0.9 * pow(saturate(CosS), 6.0) + 0.18 * saturate(-CosS);
 float3 SunRaw = SunLight.rgb * 0.3183 * 0.8 * Tune.x; float SunL = dot(SunRaw, float3(0.3, 0.59, 0.11)); float3 SunC = lerp(SunRaw, SunL.xxx, Tune.w);
 float3 Body = (Own.xyz - Cam) * Own.w; float Long = max(dot(Body, Body), 1);   // third person: the way from the camera to one's own body
-float3 Mid = Corner.xyz + float3(17.5, 17.5, 5.5) * Cell;
+float3 Mid = Corner.xyz + float3(17.5, 17.5, 14.5) * Cell;
 const float3x3 Turn = float3x3(0.7830, 0.5084, 0.3584, -0.5446, 0.8387, 0, -0.3006, -0.1952, 0.9336);   // the heap of balls lies askew, or one sees its rows
 float3 LampC = Lamp.rgb * (0.3183 * Tune.x * Tune.y); float LampL = dot(LampC, float3(0.3, 0.59, 0.11)) * ResolvedView.PreExposure;   // as bright as the screen shows it
 float Swell = 1 + 1.6 * exp(-Age * 2.6);     // while it is pushed out the lumps grow with it; afterwards the two layers slide through each other
@@ -189,7 +189,7 @@ def wall(lumps):
     inputs['Puffs'] = (node(m, unreal.MaterialExpressionTextureObject, -100, texture=lumps, sampler_type=sampler(lumps)), '')
     blank = next(t for t in (unreal.load_asset(p) for p in ('/Engine/EngineMaterials/Good64x64TilingNoiseHighFreq', '/Engine/EngineResources/WhiteSquareTexture', '/Engine/EngineResources/Black')) if t)
     inputs['Cells'] = (node(m, unreal.MaterialExpressionTextureObjectParameter, 100, parameter_name='Cells', texture=blank, sampler_type=sampler(blank)), '')
-    given = dict(Corner=(0, 0, 0, 0), Least=(0, 0, 0, 0), Most=(1360, 1360, 720, 0), State=(5, 1, 0, 0), Thick=(.8, 24, 70, 225), ToSun=(0, 0, 1, 0), SunLight=(10, 10, 10, 1), Lamp=(0, 0, 0, 0), Own=(0, 0, 0, 0))
+    given = dict(Corner=(0, 0, 0, 0), Least=(0, 0, 0, 0), Most=(1360, 1360, 1120, 0), State=(5, 1, 0, 0), Thick=(.8, 24, 70, 225), ToSun=(0, 0, 1, 0), SunLight=(10, 10, 10, 1), Lamp=(0, 0, 0, 0), Own=(0, 0, 0, 0))
     for i, (n, v) in enumerate(list(given.items()) + list(LOOK.items())): inputs[n] = vector(m, 200 + i * 60, n, v)
     c = custom(m, WALL, unreal.CustomMaterialOutputType.CMOT_FLOAT4, inputs, 'Smoke wall')
     for y, part, to in ((0, 'rgb', P.MP_EMISSIVE_COLOR), (120, 'a', P.MP_OPACITY)):

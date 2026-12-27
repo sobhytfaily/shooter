@@ -37,15 +37,15 @@ struct FBotMatchSettings
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
 	EBotMatchMode Mode = EBotMatchMode::FreeForAll;
 
-	// Map asset name under /Game/Maps (ShooterMap, Teams, CaptureTheFlag). The one that is played now or was last
+	// Map asset name under /Game/Maps (Airfield, BlackIce, CaptureTheFlag). The one that is played now or was last
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
-	FName Map = FName(TEXT("ShooterMap"));
+	FName Map = FName(TEXT("Airfield"));
 
 	// The map picked in the menu. None: the maps of the mode come in turn
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
 	FName MapChoice;
 
-	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match", meta = (ClampMin = "1", ClampMax = "15"))
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match", meta = (ClampMin = "1", ClampMax = "19"))
 	int32 BotCount = 5;
 
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category = "Bot Match")
@@ -98,6 +98,8 @@ public:
 	static const TArray<FName>& MapsOf(EBotMatchMode Mode);
 	/** The name players see */
 	static const TCHAR* NameOfMap(FName Map);
+	// Until the renovation the airfield was two files, one for each mode. A choice saved back then still counts
+	static FName NewNameOf(FName Map);
 	/** The map for the next match: Choice if the mode has it, else the one after the last that was played in this mode, also after a restart of the game */
 	static FName TakeNextMap(EBotMatchMode Mode, FName Choice);
 	/** What the player of this machine picked for the mode, for a bot match or for hosting */
@@ -132,7 +134,9 @@ public:
 	void LeaveBotMatch();
 
 	static constexpr int32 MinBots = 1;
-	static constexpr int32 MaxBots = 15;
+	static constexpr int32 MaxBots = 19;
+	/** Bots of a match on this map at most; none: the maps in turn */
+	static int32 MostBotsOn(FName Map);
 
 protected:
 	// Game mode Blueprints per mode (Config so they can be changed in DefaultGame.ini without a rebuild)

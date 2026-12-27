@@ -7,7 +7,10 @@
 struct MULTIPLAYERSESSIONS_API FHostSettings
 {
 	static constexpr int32 MinPlayers = 2;
-	static constexpr int32 MaxPlayers = 12;
+	static constexpr int32 MaxPlayers = 12;       // on most maps
+	static constexpr int32 MaxPlayersLarge = 20;  // ten a side, where there is the room for it
+	/** The most that fit on a map. Empty (the maps in turn): what fits on every one of them */
+	static int32 MostOn(const FString& Map);
 	static constexpr int32 MinPassword = 3;
 	static constexpr int32 MaxPassword = 12;
 

@@ -8,8 +8,11 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "Particles/ParticleSystem.h"
 #include "Shooter/Game/MapSoldiers.h"
 #include "Shooter/Knife/KnifeComponent.h"
+#include "Shooter/Search/BombBlast.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/Weapon.h"
@@ -156,6 +159,23 @@ namespace PhotoSet
 		if (A.IsValidIndex(9)) { Film.bOverride_AutoExposureBias = true; Film.AutoExposureBias = F(A, 9); }
 		PC->SetViewTarget(Lens.Get());
 		PC->PlayerCameraManager->CameraStyle = TEXT("FreeCam");
+	}));
+
+	static TWeakObjectPtr<ABombBlast> Blow;
+	static FAutoConsoleCommandWithWorldAndArgs Blast(TEXT("photo.Blast"), TEXT("photo.Blast ahead right up [arm]: the big explosion there; armed a second before, it knows the ground"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	{
+		if (World == nullptr || A.Num() < 3) return;
+		const FVector At = Floor.TransformPosition(FVector(F(A, 0), F(A, 1), F(A, 2)));
+		if (A.Num() > 3) { if (Blow.IsValid()) Blow->Destroy(); Blow = World->SpawnActor<ABombBlast>(); if (Blow.IsValid()) Blow->Arm(At); }
+		else if (Blow.IsValid()) Blow->Go(At, 0.f);
+	}));
+
+	static FAutoConsoleCommandWithWorldAndArgs Flash(TEXT("photo.Flash"), TEXT("photo.Flash mate|foe|me n: the flame of a shot at that muzzle"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	{
+		AShooterCharacter* Man = A.Num() > 1 ? Who(World, A[0], (int32)F(A, 1)) : nullptr;
+		AWeapon* Gun = Man ? Man->GetEqiuppedWeapon() : nullptr;
+		UParticleSystem* Flame = LoadObject<UParticleSystem>(nullptr, TEXT("/Game/BluePrints/Weapon/Marks/P_Rifle_MuzzleFlash_Own.P_Rifle_MuzzleFlash_Own"));
+		if (Gun && Flame) UGameplayStatics::SpawnEmitterAttached(Flame, Gun->GetWeaponMesh(), TEXT("MuzzleFlash"));
 	}));
 }
 #endif

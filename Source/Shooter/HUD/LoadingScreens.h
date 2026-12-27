@@ -36,11 +36,9 @@ public:
 		double Leave = 0.;         // fading out since
 		FString Title, Line;
 		int32 Tip = 0;
-		int32 Picture = 0;
 	};
 	const FLook& GetLook() const { return Look; }
-	FSlateBrush Key, Text, Emblem;
-	TArray<FSlateBrush> Pictures;
+	FSlateBrush Key, Text, Emblem, Picture;   // Picture: of the map that comes
 	FSlateFontInfo Letters;
 
 	static constexpr float OpeningSeconds = 5.2f;
@@ -48,6 +46,8 @@ public:
 
 private:
 	void Begin(const FString& Map, const FString& Options);
+	/** Only the one that is needed is in memory */
+	void TakePicture(const FString& Name);
 	void OnPreLoadMap(const FString& Map);
 	void OnPostLoadMap(UWorld* World);
 	void OnSeamlessTravel(UWorld* World, const FString& Map);
@@ -70,7 +70,7 @@ private:
 	UPROPERTY()
 	TObjectPtr<UTexture2D> LogoEmblem;
 	UPROPERTY()
-	TArray<TObjectPtr<UTexture2D>> Photos;
+	TObjectPtr<UTexture2D> Photo;
 	UPROPERTY()
 	TObjectPtr<UObject> Font;
 

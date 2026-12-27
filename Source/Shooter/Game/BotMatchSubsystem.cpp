@@ -40,16 +40,27 @@ const TArray<FName>& UBotMatchSubsystem::MapsOf(EBotMatchMode Mode)
 		if (FPackageName::DoesPackageExist(TEXT("/Game/Maps/LaunchSite"))) Maps.Insert(FName(TEXT("LaunchSite")), 0);
 		return Maps;
 	};
-	static const TArray<FName> Free = WithLaunch({ FName(TEXT("BlackIce")), FName(TEXT("ShooterMap")) });
-	static const TArray<FName> Teams = WithLaunch({ FName(TEXT("BlackIce")), FName(TEXT("Teams")) });
+	static const TArray<FName> Free = WithLaunch({ FName(TEXT("BlackIce")), FName(TEXT("Airfield")) });
+	static const TArray<FName> Teams = WithLaunch({ FName(TEXT("BlackIce")), FName(TEXT("Airfield")) });
 	static const TArray<FName> Search = { FName(TEXT("BlackIce")), FName(TEXT("OilTown")) };
 	static const TArray<FName> Flags = { FName(TEXT("CaptureTheFlag")) };
 	return Mode == EBotMatchMode::Teams ? Teams : Mode == EBotMatchMode::SearchAndDestroy ? Search : Mode == EBotMatchMode::CaptureTheFlag ? Flags : Free;
 }
 
+FName UBotMatchSubsystem::NewNameOf(FName Map)
+{
+	return Map == TEXT("ShooterMap") || Map == TEXT("Teams") ? FName(TEXT("Airfield")) : Map;
+}
+
 const TCHAR* UBotMatchSubsystem::NameOfMap(FName Map)
 {
 	return Map == TEXT("OilTown") ? TEXT("OIL TOWN") : Map == TEXT("BlackIce") ? TEXT("BLACK ICE") : Map == TEXT("LaunchSite") ? TEXT("LAUNCH SITE") : TEXT("AIRFIELD");
+}
+
+int32 UBotMatchSubsystem::MostBotsOn(FName Map)
+{
+	const int32 Large = FHostSettings::MostOn(Map.IsNone() ? FString() : Map.ToString());
+	return Large > FHostSettings::MaxPlayers ? FMath::Min(Large - 1, MaxBots) : 15;
 }
 
 FName UBotMatchSubsystem::TakeNextMap(EBotMatchMode Mode, FName Choice)
@@ -62,7 +73,8 @@ FName UBotMatchSubsystem::TakeNextMap(EBotMatchMode Mode, FName Choice)
 #endif
 	FString Last;
 	GConfig->GetString(Section, *Key, Last, GGameUserSettingsIni);
-	const FName Next = Maps.Contains(Choice) ? Choice : Maps[(Maps.IndexOfByKey(FName(*Last)) + 1) % Maps.Num()];   // never played: the first one
+	Choice = NewNameOf(Choice);
+	const FName Next = Maps.Contains(Choice) ? Choice : Maps[(Maps.IndexOfByKey(NewNameOf(FName(*Last))) + 1) % Maps.Num()];   // never played: the first one
 	GConfig->SetString(Section, *Key, *Next.ToString(), GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 	return Next;
@@ -75,14 +87,16 @@ FName UBotMatchSubsystem::GetMapChoice(EBotMatchMode Mode, bool bOnline) const
 
 void UBotMatchSubsystem::SanitizeSettings(FBotMatchSettings& InOut) const
 {
-	InOut.BotCount = FMath::Clamp(InOut.BotCount, MinBots, MaxBots);
 	if (!IsModeOffered(InOut.Mode)) InOut.Mode = EBotMatchMode::Teams;
 	const TArray<FName> Maps = GetMapsForMode(InOut.Mode);
+	InOut.Map = NewNameOf(InOut.Map);
+	InOut.MapChoice = NewNameOf(InOut.MapChoice);
 	if (!Maps.Contains(InOut.Map) && Maps.Num() > 0)
 	{
 		InOut.Map = Maps[0];
 	}
 	if (!Maps.Contains(InOut.MapChoice)) InOut.MapChoice = NAME_None;
+	InOut.BotCount = FMath::Clamp(InOut.BotCount, MinBots, MostBotsOn(InOut.MapChoice));
 	InOut.PlayerTeam = ETeam::ET_NoTeam;   // chosen in the match; older settings may still hold one
 }
 
@@ -180,7 +194,8 @@ int32 UBotMatchSubsystem::GetOnlineSize() const
 #endif
 	const UMultiplayerSessionsSubsystem* Sessions = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMultiplayerSessionsSubsystem>() : nullptr;
 	Size = Sessions ? Sessions->DesiredNumPublicConnections : 0;
-	return FMath::Clamp(Size > 0 ? Size : 8, 2, MaxBots + 1);
+	// The place left by a host who quit may be larger than the map that comes now
+	return FMath::Clamp(Size > 0 ? Size : 8, 2, FHostSettings::MostOn(UGameplayStatics::GetCurrentLevelName(this, true)));
 }
 
 void UBotMatchSubsystem::LeaveBotMatch()

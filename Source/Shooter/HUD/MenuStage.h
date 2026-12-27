@@ -1,5 +1,6 @@
-// The fight behind the main menu: the soldiers of the game with their real guns, hands and movements, each going through
-// a few beats over and over (duck, rise, aim, fire, load). Nobody can be hurt and none of it makes a sound.
+// The scene behind the main menu: the soldiers of the game with their real guns and hands. The one in front plays captured
+// movements (breathing, looking round, shifting his weight), others fight in the smoke behind him or run through the picture.
+// Nobody can be hurt and none of it makes a sound.
 
 #pragma once
 
@@ -16,6 +17,9 @@ public:
 	/** Brings everybody on. True once they stand there */
 	static bool Raise(UWorld* World);
 
+	/** How the menu's camera sees it: a long lens, the soldier in front sharp */
+	static void Lens(class UCameraComponent* Camera);
+
 	AMenuActor();
 	virtual FVector GetBotAimPoint() const override { return Aim; }
 	virtual void Tick(float DeltaTime) override;
@@ -24,6 +28,15 @@ public:
 private:
 	struct FBeat { float Seconds; uint8 Does; };
 	static TArrayView<const FBeat> Part(int32 Which);
+	void Act(class AShooterCharacter* Soldier, float DeltaTime);
+	void RunBy(class AShooterCharacter* Soldier, float DeltaTime);
+
+	/** The captured movements, in the order of the enum in the cpp. Named here so that they are in the packaged game */
+	UPROPERTY()
+	TArray<TObjectPtr<class UAnimSequence>> Clips;
+	FVector From = FVector::ZeroVector;   // where a runner starts
+	bool bRuns = false;
+	float Rest = 0.f;
 
 	int32 Role = 0;
 	int32 Beat = -1;
@@ -33,7 +46,7 @@ private:
 	float Seed = 0.f;
 };
 
-/** What the helicopter over the fight is missing: a pilot and a turning tail rotor */
+/** What the helicopter over the fight is missing: a pilot, a turning tail rotor, a little wind and a searchlight. It also keeps the fires flickering */
 UCLASS()
 class SHOOTER_API AMenuHelicopter : public AActor
 {
@@ -56,4 +69,14 @@ private:
 	TArray<TObjectPtr<class UStaticMeshComponent>> Helmet;   // shell, visor, mask
 	FQuat Head = FQuat::Identity;
 	float Turned = 0.f;
+
+	UPROPERTY()
+	TObjectPtr<class USpotLightComponent> Beam;
+	UPROPERTY()
+	TObjectPtr<AActor> Machine;
+	UPROPERTY()
+	TArray<TObjectPtr<class ULightComponent>> Fires;
+	TArray<float> Glow;
+	FTransform Hover;
+	FVector Mark = FVector::ZeroVector;   // what the searchlight goes over
 };

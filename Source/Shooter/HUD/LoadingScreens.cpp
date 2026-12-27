@@ -35,6 +35,21 @@ namespace LoadingScreens
 		TEXT("Crouch to keep your footsteps quiet."),
 		TEXT("You can't shoot while planting or defusing."),
 		TEXT("Health comes back when you stay out of the fight."),
+		TEXT("A knife in the back takes one hit."),
+		TEXT("You run faster with the knife out."),
+		TEXT("Bots can't see through smoke either."),
+	};
+
+	/** Every map with its name and its own picture, /Game/HUD/Loading/T_Load_<Picture>; the folder is always cooked (DefaultGame.ini) */
+	struct FPlace { const TCHAR* Map; const TCHAR* Title; const TCHAR* Picture; };
+	const FPlace Places[] =
+	{
+		{ TEXT("Airfield"), TEXT("AIRFIELD"), TEXT("Airfield") },
+		{ TEXT("LaunchSite"), TEXT("LAUNCH SITE"), TEXT("LaunchSite") },
+		{ TEXT("BlackIce"), TEXT("BLACK ICE"), TEXT("BlackIce") },
+		{ TEXT("OilTown"), TEXT("OIL TOWN"), TEXT("OilTown") },
+		{ TEXT("ShootingRange"), TEXT("SHOOTING RANGE"), TEXT("Range") },
+		{ TEXT("Flag"), TEXT("CAPTURE THE FLAG"), TEXT("Flag") },
 	};
 
 	class SLoadingScreen : public SLeafWidget
@@ -133,7 +148,7 @@ namespace LoadingScreens
 				In.Alpha = P.Alpha * Scene;
 				const FVector2f At(Size.X * 0.5f + 60.f * U, Size.Y * 0.885f);
 				Bar(In, L + 7, At, FVector2f(600.f * U, 4.f * U), Share(T, 3.2f), T);
-				In.Text(L + 7, At + FVector2f(0.f, 16.f * U), TEXT("GETTING THE TOWN READY"), In.Font(FMath::RoundToInt(13.f * U), false), HudColor::Muted);
+				In.Text(L + 7, At + FVector2f(0.f, 16.f * U), TEXT("GETTING READY"), In.Font(FMath::RoundToInt(13.f * U), false), HudColor::Muted);
 			}
 		}
 
@@ -141,18 +156,18 @@ namespace LoadingScreens
 		{
 			P.Box(L, FVector2f::ZeroVector, Size, FLinearColor(0.006f, 0.004f, 0.008f, 1.f));
 			const float In = Ease(T, 0.f, 0.35f);
-			const FSlateBrush& Picture = Owner->Pictures.IsValidIndex(Look.Picture) ? Owner->Pictures[Look.Picture] : Owner->Key;
-			Cover(P, L + 1, Size, Picture, 1.03f + 0.06f * (1.f - FMath::Exp(-T / 14.f)), FLinearColor(0.82f, 0.80f, 0.84f, In));
-			Down(P, L + 2, FVector2f(0.f, Size.Y * 0.45f), FVector2f(Size.X, Size.Y * 0.55f), 0.f, 0.94f);
-			P.Fade(L + 3, FVector2f::ZeroVector, FVector2f(Size.X * 0.6f, Size.Y), FLinearColor(0.012f, 0.006f, 0.014f, 0.62f), { 1.f, 0.7f, 0.f });
+			const FSlateBrush& Picture = Owner->Picture.GetResourceObject() ? Owner->Picture : Owner->Key;
+			Cover(P, L + 1, Size, Picture, 1.03f + 0.06f * (1.f - FMath::Exp(-T / 14.f)), FLinearColor(0.94f, 0.93f, 0.95f, In));
+			Down(P, L + 2, FVector2f(0.f, Size.Y * 0.62f), FVector2f(Size.X, Size.Y * 0.38f), 0.f, 0.86f);
+			P.Fade(L + 3, FVector2f::ZeroVector, FVector2f(Size.X * 0.6f, Size.Y), FLinearColor(0.012f, 0.006f, 0.014f, 0.60f), { 1.f, 0.45f, 0.f });
 
 			const float X = 96.f * U, Slide = (1.f - Ease(T, 0.1f, 0.5f)) * -40.f * U;
 			FHudPaint W(P);
 			W.Alpha = P.Alpha * Ease(T, 0.1f, 0.5f);
 			const float Y = Size.Y - 300.f * U;
-			W.Panel(L + 4, FVector2f(X + Slide, Y + 4.f * U), FVector2f(7.f * U, 92.f * U), HudColor::Amber);
+			W.Panel(L + 4, FVector2f(X + Slide, Y + 4.f * U), FVector2f(7.f * U, 100.f * U), HudColor::Amber);
 			W.Text(L + 5, FVector2f(X + Slide + 30.f * U, Y), Look.Title, W.Font(FMath::RoundToInt(46.f * U), false), HudColor::White);
-			W.Text(L + 5, FVector2f(X + Slide + 26.f * U, Y + 72.f * U), Look.Line, FHudPaint::Plain(FMath::RoundToInt(17.f * U), false), FLinearColor(0.86f, 0.83f, 0.80f, 1.f));
+			W.Text(L + 5, FVector2f(X + Slide + 30.f * U, Y + 78.f * U), Look.Line, FHudPaint::Plain(FMath::RoundToInt(17.f * U), false), FLinearColor(0.86f, 0.83f, 0.80f, 1.f));
 
 			// A new tip now and then
 			const float Each = 6.f, Turn = T / Each, Beat = FMath::Frac(Turn) * Each;
@@ -197,9 +212,22 @@ ULoadingScreens::ULoadingScreens()
 	KeyArt = Find(TEXT("T_Load_Key"));
 	LogoText = Find(TEXT("T_Load_Text"));
 	LogoEmblem = Find(TEXT("T_Load_Emblem"));
-	for (const TCHAR* Name : { TEXT("T_Load_Tank"), TEXT("T_Load_Mosque"), TEXT("T_Load_Sunset"), TEXT("T_Load_Town"), TEXT("T_Load_Plant") }) if (UTexture2D* Photo = Find(Name)) Photos.Add(Photo);
 	static ConstructorHelpers::FObjectFinder<UObject> Face(TEXT("/Game/Fonts/SpaceMission-rgyw9_Font"));
 	Font = Face.Object;
+}
+
+static void UseTexture(FSlateBrush& Brush, UTexture2D* Texture)
+{
+	Brush.SetResourceObject(Texture);
+	Brush.DrawAs = ESlateBrushDrawType::Image;
+	if (Texture) Brush.ImageSize = FVector2D(Texture->GetSizeX(), Texture->GetSizeY());
+}
+
+void ULoadingScreens::TakePicture(const FString& Name)
+{
+	const FString Path = FString::Printf(TEXT("/Game/HUD/Loading/T_Load_%s.T_Load_%s"), *Name, *Name);
+	if (!Photo || Photo->GetPathName() != Path) Photo = Name.IsEmpty() ? nullptr : LoadObject<UTexture2D>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UseTexture(Picture, Photo);   // none: the picture of the opening
 }
 
 void ULoadingScreens::Initialize(FSubsystemCollectionBase& Collection)
@@ -209,17 +237,9 @@ void ULoadingScreens::Initialize(FSubsystemCollectionBase& Collection)
 	if (GIsEditor || IsRunningDedicatedServer() || IsRunningCommandlet() || !FSlateApplication::IsInitialized()) return;
 	if (FCString::Strifind(FCommandLine::Get(), TEXT("-Playtest=")) && !FParse::Param(FCommandLine::Get(), TEXT("PlaytestLoading"))) return;
 
-	auto Use = [](FSlateBrush& Brush, UTexture2D* Texture)
-	{
-		Brush.SetResourceObject(Texture);
-		Brush.DrawAs = ESlateBrushDrawType::Image;
-		if (Texture) Brush.ImageSize = FVector2D(Texture->GetSizeX(), Texture->GetSizeY());
-	};
-	Use(Key, KeyArt);
-	Use(Text, LogoText);
-	Use(Emblem, LogoEmblem);
-	Pictures.SetNum(Photos.Num());
-	for (int32 i = 0; i < Photos.Num(); ++i) Use(Pictures[i], Photos[i]);
+	UseTexture(Key, KeyArt);
+	UseTexture(Text, LogoText);
+	UseTexture(Emblem, LogoEmblem);
 	if (Font) Letters = FSlateFontInfo(Font.Get(), 20);
 	FHudPaint::Blank();   // made here: not possible while the loading thread draws
 
@@ -252,7 +272,6 @@ void ULoadingScreens::Begin(const FString& Map, const FString& Options)
 	bOpened |= bMenu;
 	bSkip = false;
 	Look.Tip = FMath::RandHelper(UE_ARRAY_COUNT(LoadingScreens::Tips));
-	Look.Picture = FMath::RandHelper(FMath::Max(1, Pictures.Num() - 1));   // the last one belongs to the bomb
 
 	// The rules: from the address, the own bot match or the session this machine is in
 	FString Mode = Options;
@@ -267,15 +286,22 @@ void ULoadingScreens::Begin(const FString& Map, const FString& Options)
 		const AGameStateBase* GS = World ? World->GetGameState() : nullptr;
 		if (GS && GS->GameModeClass && GS->GameModeClass->IsChildOf(AShooterGameMode::StaticClass())) Mode = GS->GameModeClass->GetName();
 	}
-	if (bMenu) { Look.Title = TEXT("BACK TO BASE"); Look.Line = TEXT(""); }
-	else if (bLobby) { Look.Title = TEXT("GATHERING"); Look.Line = TEXT(""); }
-	else if (Name.Contains(TEXT("ShootingRange"))) { Look.Title = TEXT("SHOOTING RANGE"); Look.Line = TEXT(""); }   // before the modes: the rules may still name the last bot match
-	else if (Mode.Contains(TEXT("Search")) || Name.Contains(TEXT("OilTown"))) { Look.Picture = Pictures.Num() - 1; Look.Title = TEXT("SEARCH AND DESTROY"); Look.Line = TEXT("First to 6. One life per round"); }
-	else if (Mode.Contains(TEXT("Flag")) || Mode.Contains(TEXT("CTF")) || Name.Contains(TEXT("Flag"))) { Look.Title = TEXT("CAPTURE THE FLAG"); Look.Line = TEXT("Steal the enemy flag and bring it home"); }
-	else if (Mode.Contains(TEXT("Teams")) || Name.Contains(TEXT("Teams"))) { Look.Title = TEXT("TEAM DEATHMATCH"); Look.Line = TEXT("Most kills wins"); }
-	else if (Mode.IsEmpty() && Name.Contains(TEXT("BlackIce"))) { Look.Title = TEXT("BLACK ICE"); Look.Line = TEXT(""); }   // along from the lobby: this map can be any mode
-	else if (Mode.IsEmpty() && Name.Contains(TEXT("LaunchSite"))) { Look.Title = TEXT("LAUNCH SITE"); Look.Line = TEXT(""); }
-	else { Look.Title = TEXT("FREE FOR ALL"); Look.Line = TEXT("Most kills wins"); }
+	// The map gives the name and the picture, the rules stand below
+	const LoadingScreens::FPlace* Place = nullptr;
+	for (const LoadingScreens::FPlace& Each : LoadingScreens::Places) if (Place == nullptr && Name.Contains(Each.Map)) Place = &Each;
+	TakePicture(Place ? Place->Picture : bMenu || bLobby ? TEXT("Menu") : TEXT(""));
+	if (bMenu) { Look.Title = TEXT("BACK TO BASE"); return; }
+	if (bLobby) { Look.Title = TEXT("GATHERING"); return; }
+	const bool bRange = Name.Contains(TEXT("ShootingRange")), bFlag = Mode.Contains(TEXT("Flag")) || Mode.Contains(TEXT("CTF")) || Name.Contains(TEXT("Flag"));
+	FString Rules, Goal;
+	if (bRange) {}   // before the modes: the rules may still name the last bot match
+	else if (Mode.Contains(TEXT("Search")) || Name.Contains(TEXT("OilTown"))) { Rules = TEXT("Search and Destroy"); Goal = TEXT("First to 6. One life per round"); }
+	else if (bFlag) { Rules = TEXT("Capture the Flag"); Goal = TEXT("Steal the enemy flag and bring it home"); }
+	else if (Mode.Contains(TEXT("Teams")) || Name.Contains(TEXT("Teams"))) { Rules = TEXT("Team Deathmatch"); Goal = TEXT("Most kills wins"); }
+	else if (!Mode.IsEmpty() || Place == nullptr) { Rules = TEXT("Free for All"); Goal = TEXT("Most kills wins"); }
+	// Along from the lobby the mode is not known yet: then only the map
+	Look.Title = Place ? FString(Place->Title) : Rules.ToUpper();
+	Look.Line = Place == nullptr || bFlag || Rules.IsEmpty() ? Goal : Rules + TEXT(".  ") + Goal;
 }
 
 void ULoadingScreens::OnPreLoadMap(const FString& Map)
@@ -314,6 +340,10 @@ bool ULoadingScreens::IsReady() const
 {
 	const double Now = FPlatformTime::Seconds(), Since = Now - Look.Loaded;
 	if (Look.Loaded <= 0.) return false;
+#if !UE_BUILD_SHIPPING
+	// -LoadingHold=5: stays that long, for looking at it
+	if (float Hold = 0.f; FParse::Value(FCommandLine::Get(), TEXT("-LoadingHold="), Hold) && Since < Hold) return false;
+#endif
 	if (Look.Kind == ELoading::Opening && !bSkip && Now - Look.Start < OpeningSeconds) return false;
 	const UWorld* World = GetGameInstance()->GetWorld();
 	const APlayerController* Player = World && World->HasBegunPlay() && World->GetGameState() ? GetGameInstance()->GetFirstLocalPlayerController() : nullptr;

@@ -30,6 +30,8 @@ int32 FHostSettings::IndexOf(const FString& MatchType)
 	return 0;
 }
 
+int32 FHostSettings::MostOn(const FString& Map) { return Map == TEXT("LaunchSite") ? MaxPlayersLarge : MaxPlayers; }
+
 FHostSettings& FHostSettings::Get()
 {
 	static FHostSettings Mine = []
@@ -54,7 +56,7 @@ FHostSettings& FHostSettings::Get()
 		FParse::Value(FCommandLine::Get(), TEXT("-MatchCode="), New.Password);   // tests
 		New.Password.ToUpperInline();
 #endif
-		New.Players = FMath::Clamp(New.Players, MinPlayers, MaxPlayers);
+		New.Players = FMath::Clamp(New.Players, MinPlayers, MostOn(New.Map));
 		New.Bots = FMath::Clamp(New.Bots, 1, New.Players - 1);
 		New.BotSkill = FMath::Clamp(New.BotSkill, 0, 4);
 		return New;
@@ -65,7 +67,7 @@ FHostSettings& FHostSettings::Get()
 void FHostSettings::Save()
 {
 	Mode = FMath::Clamp(Mode, 0, HostUI::Count - 1);
-	Players = FMath::Clamp(Players, MinPlayers, MaxPlayers);
+	Players = FMath::Clamp(Players, MinPlayers, MostOn(Map));
 	Bots = FMath::Clamp(Bots, 1, Players - 1);
 	BotSkill = FMath::Clamp(BotSkill, 0, 4);
 	if (!GConfig) return;

@@ -1,14 +1,23 @@
 #include "MenuStage.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/Game/SoldierWardrobe.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/Weapon.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Camera/CameraComponent.h"
 #include "Components/PoseableMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "Engine/PointLight.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -17,13 +26,16 @@
 namespace MenuStage
 {
 	enum : uint8 { Duck = 1, Sight = 2, Fire = 4, Load = 8, Look = 16 };
-	struct FCast { int32 Part; ETeam Team; int32 Look; const TCHAR* Gun; FVector Feet; FVector At; };
-	// Feet on the ground of StartGameMap; the camera stands at about (-13652, -2417, 110)
+	enum : int32 { Sniper, Rifle, Enemy, Hero, Runner };
+	enum : uint8 { Rests, Looks };
+	struct FCast { int32 Part; ETeam Team; int32 Look; FString Gun; FVector Feet; FVector At; };
+	// Feet on the ground of StartGameMap, and what each of them looks at or runs to. The camera stands at about (-9300, 8600, 102). Written by MapTools/menu/scene.py
 	static const FCast Players[] = {
-		{ 0, ETeam::ET_NoTeam, 0, TEXT("BP_SniperRifle"), FVector(-13652.f, -2650.f, -39.f), FVector(-11900.f, -3050.f, 330.f) },
-		{ 1, ETeam::ET_GreenTeam, 0, TEXT("BP_AssualtRifle"), FVector(-13606.f, -2733.f, -39.f), FVector(-12420.f, -3500.f, 40.f) },
-		{ 2, ETeam::ET_GreyTeam, 0, TEXT("BP_AK"), FVector(-12950.f, -3500.f, -39.f), FVector(-13500.f, -2790.f, 10.f) },
-		{ 2, ETeam::ET_GreyTeam, 1, TEXT("BP_AK"), FVector(-13180.f, -3700.f, -39.f), FVector(-13590.f, -2870.f, 30.f) },
+		{ Hero, ETeam::ET_NoTeam, 0, TEXT("BP_SniperRifle"), FVector(-9036.f, 8505.f, -27.5f), FVector(-9302.f, 8490.f, 140.f) },
+		{ Rifle, ETeam::ET_GreenTeam, 0, TEXT("BP_AssualtRifle"), FVector(-8591.f, 8110.f, -27.5f), FVector(-5408.f, 7311.f, 160.f) },
+		{ Sniper, ETeam::ET_GreenTeam, 1, TEXT("BP_AssualtRifle"), FVector(-8473.f, 8540.f, -27.5f), FVector(-5253.f, 7568.f, 130.f) },
+		{ Runner, ETeam::ET_GreenTeam, 0, TEXT("BP_AssualtRifle"), FVector(-8744.f, 7157.f, -27.5f), FVector(-7765.f, 9019.f, 100.f) },
+		{ Runner, ETeam::ET_GreenTeam, 1, TEXT("BP_AssualtRifle"), FVector(-8718.f, 6850.f, -27.5f), FVector(-7550.f, 9065.f, 100.f) },
 	};
 }
 
@@ -43,6 +55,29 @@ AMenuActor::AMenuActor()
 	PrimaryActorTick.bCanEverTick = true;
 	bWantsPlayerState = false;
 	bAttachToPawn = false;
+	for (const TCHAR* Name : { TEXT(""), TEXT("_Break1") })
+	{
+		const FString Path = FString::Printf(TEXT("/Game/LearningKit_Games/Assets/Characters/Character/Animations/RetargetAnimation/AnimStarterPack/Idle_Rifle_Hip%s.Idle_Rifle_Hip%s"), Name, Name);
+		ConstructorHelpers::FObjectFinder<UAnimSequence> Clip(*Path);
+		Clips.Add(Clip.Object);
+	}
+}
+
+void AMenuActor::Lens(UCameraComponent* Camera)
+{
+	float Wide = 47.f, Sharp = 250.f, Stop = 2.8f;
+#if !UE_BUILD_SHIPPING
+	FParse::Value(FCommandLine::Get(), TEXT("-MenuFov="), Wide);
+	FParse::Value(FCommandLine::Get(), TEXT("-MenuFocus="), Sharp);
+	FParse::Value(FCommandLine::Get(), TEXT("-MenuStop="), Stop);
+#endif
+	Camera->SetFieldOfView(Wide);
+	FPostProcessSettings& P = Camera->PostProcessSettings;
+	P.bOverride_DepthOfFieldFocalDistance = P.bOverride_DepthOfFieldFstop = P.bOverride_DepthOfFieldSensorWidth = P.bOverride_DepthOfFieldMinFstop = true;
+	P.DepthOfFieldFocalDistance = Sharp;
+	P.DepthOfFieldFstop = Stop;
+	P.DepthOfFieldMinFstop = 1.2f;
+	P.DepthOfFieldSensorWidth = 36.f;
 }
 
 bool AMenuActor::Raise(UWorld* World)
@@ -52,19 +87,38 @@ bool AMenuActor::Raise(UWorld* World)
 	if (World == nullptr || Body == nullptr) return false;
 	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(World)) Audio->SetQuiet(World, true);
 	AMenuHelicopter::Crew(World);
-	for (int32 i = 0; i < UE_ARRAY_COUNT(Players); ++i)
-	{
-		FCast Who = Players[i];
+	TArray<FCast> All(Players, UE_ARRAY_COUNT(Players));
 #if !UE_BUILD_SHIPPING
-		// Trying places without a build: -MenuCast=file, a line for each: x y z  x y z
+	{
+		// Trying another cast without a build: -MenuCast=file, a line for each: x y z  x y z  part team look gun
 		FString File;
 		TArray<FString> Rows, Cells;
-		if (FParse::Value(FCommandLine::Get(), TEXT("-MenuCast="), File) && FFileHelper::LoadFileToStringArray(Rows, *File) && Rows.IsValidIndex(i) && Rows[i].ParseIntoArrayWS(Cells) >= 6)
+		if (FParse::Value(FCommandLine::Get(), TEXT("-MenuCast="), File) && FFileHelper::LoadFileToStringArray(Rows, *File))
 		{
-			Who.Feet = FVector(FCString::Atof(*Cells[0]), FCString::Atof(*Cells[1]), FCString::Atof(*Cells[2]));
-			Who.At = FVector(FCString::Atof(*Cells[3]), FCString::Atof(*Cells[4]), FCString::Atof(*Cells[5]));
+			TArray<FCast> New;
+			for (const FString& Row : Rows)
+			{
+				if (Row.ParseIntoArrayWS(Cells) < 6) continue;
+				FCast One = All[FMath::Min(New.Num(), All.Num() - 1)];
+				auto At = [&Cells](int32 i) { return FVector(FCString::Atof(*Cells[i]), FCString::Atof(*Cells[i + 1]), FCString::Atof(*Cells[i + 2])); };
+				One.Feet = At(0);
+				One.At = At(3);
+				if (Cells.Num() > 9)
+				{
+					One.Part = FCString::Atoi(*Cells[6]);
+					One.Team = ETeam(FCString::Atoi(*Cells[7]));
+					One.Look = FCString::Atoi(*Cells[8]);
+					One.Gun = Cells[9];
+				}
+				New.Add(One);
+			}
+			if (New.Num()) All = New;
 		}
+	}
 #endif
+	for (int32 i = 0; i < All.Num(); ++i)
+	{
+		const FCast& Who = All[i];
 		const float Half = GetDefault<AShooterCharacter>(Body)->GetDefaultHalfHeight();
 		const FTransform Place(FRotator(0.f, (Who.At - Who.Feet).Rotation().Yaw, 0.f), Who.Feet + FVector(0.f, 0.f, Half + 2.f));
 		AShooterCharacter* Soldier = World->SpawnActorDeferred<AShooterCharacter>(Body, Place, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
@@ -90,8 +144,12 @@ bool AMenuActor::Raise(UWorld* World)
 		Mind->At = Mind->Aim = Who.At;
 		Mind->Seed = i * 7.3f;
 		Mind->SetControlRotation(Place.Rotator());
+		Mind->From = Soldier->GetActorLocation();
+		Mind->Rest = 2.f + i * 1.7f;
 		Mind->Possess(Soldier);
-		UClass* Gun = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), Who.Gun, Who.Gun));
+		if (Who.Part == Hero) Soldier->bDisableGameplay = true;   // no aiming over the clip; the left hand still holds on to the gun
+		if (Who.Part == Runner) Soldier->SetActorHiddenInGame(true);
+		UClass* Gun = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), *Who.Gun, *Who.Gun));
 		AWeapon* Weapon = Gun ? World->SpawnActor<AWeapon>(Gun, Place, Params) : nullptr;
 		if (Weapon) Weapon->bDestroyWeapon = true;   // not a gun of a rack: a minute later a second one would hang in the air here
 		if (Weapon && Soldier->GetCombatComponent()) Soldier->GetCombatComponent()->EquipWeapon(Weapon);
@@ -106,6 +164,8 @@ void AMenuActor::Tick(float DeltaTime)
 	AShooterCharacter* Soldier = Cast<AShooterCharacter>(GetPawn());
 	UCombatComponent* Combat = Soldier ? Soldier->GetCombatComponent() : nullptr;
 	if (Combat == nullptr) return;
+	if (Role == Hero) { Act(Soldier, DeltaTime); return; }
+	if (Role == Runner) { RunBy(Soldier, DeltaTime); return; }
 	const TArrayView<const FBeat> Beats = Part(Role);
 	Left -= DeltaTime;
 	if (Left <= 0.f)
@@ -122,14 +182,72 @@ void AMenuActor::Tick(float DeltaTime)
 			Combat->Reload();
 		}
 	}
-	// The gun is never quite still; looking around it wanders over the street
+	// The gun is never quite still; looking around it wanders a little. Never far: a body that turns on the spot looks like a toy
 	const float Now = GetWorld()->GetTimeSeconds() + Seed;
 	const bool bLook = Beat >= 0 && (Beats[Beat].Does & Look);
 	const FVector Way = (At - Soldier->GetActorLocation()).GetSafeNormal();
 	const FVector Side = FVector::CrossProduct(FVector::UpVector, Way);
 	const float Far = FVector::Dist(At, Soldier->GetActorLocation());
-	const FVector Wander = Side * Far * (FMath::Sin(Now * 0.9f) * (bLook ? 0.42f : 0.018f)) + FVector(0.f, 0.f, Far * FMath::Sin(Now * 1.3f) * (bLook ? 0.05f : 0.01f));
-	Aim = FMath::VInterpTo(Aim, At + Wander, DeltaTime, bLook ? 2.2f : 5.f);
+	const FVector Wander = Side * Far * (FMath::Sin(Now * 0.9f) * (bLook ? 0.10f : 0.018f)) + FVector(0.f, 0.f, Far * FMath::Sin(Now * 1.3f) * (bLook ? 0.03f : 0.01f));
+	Aim = FMath::VInterpTo(Aim, At + Wander, DeltaTime, bLook ? 1.2f : 3.f);
+}
+
+void AMenuActor::Act(AShooterCharacter* Soldier, float DeltaTime)
+{
+	using namespace MenuStage;
+	Left -= DeltaTime;
+	UAnimInstance* Anim = Soldier->GetMesh() ? Soldier->GetMesh()->GetAnimInstance() : nullptr;
+	if (Left > 0.f || Anim == nullptr) return;
+	static const uint8 Order[] = { Rests, Looks, Rests, Rests, Looks };
+	const float Ease = Beat < 0 ? 0.f : 0.75f;
+	Beat = (Beat + 1) % UE_ARRAY_COUNT(Order);
+	UAnimSequence* Clip = Clips.IsValidIndex(Order[Beat]) ? Clips[Order[Beat]].Get() : nullptr;
+#if !UE_BUILD_SHIPPING
+	// Trying other clips without a build: -MenuClips=/Game/A,/Game/B
+	FString Try;
+	TArray<FString> Names;
+	if (FParse::Value(FCommandLine::Get(), TEXT("-MenuClips="), Try, false) && Try.ParseIntoArray(Names, TEXT(","))) Clip = LoadObject<UAnimSequence>(nullptr, *Names[Beat % Names.Num()]);
+#endif
+	if (Clip == nullptr) { Left = 1.f; return; }
+	// Each clip goes over into the next one before it ends: he never snaps back into the plain pose of a match
+	if (UAnimMontage* Next = UAnimMontage::CreateSlotAnimationAsDynamicMontage(Clip, FName(TEXT("DefaultSlot")), Ease, 0.6f, 0.92f, 2))
+	{
+		Anim->Montage_Play(Next, 1.f);
+		Left = Clip->GetPlayLength() / 0.92f - 0.05f;
+#if !UE_BUILD_SHIPPING
+		if (Names.Num() > 1) Left = 2.f;
+#endif
+	}
+}
+
+void AMenuActor::RunBy(AShooterCharacter* Soldier, float DeltaTime)
+{
+	const FVector Way = (At - From).GetSafeNormal2D();
+	if (!bRuns)
+	{
+		Rest -= DeltaTime;
+		if (Rest > 0.f) return;
+		bRuns = true;
+		Soldier->TeleportTo(From, Way.Rotation(), false, true);
+		SetControlRotation(Way.Rotation());
+	}
+	Aim = Soldier->GetPawnViewLocation() + Way * 3000.f;
+	Soldier->AddMovementInput(Way, 1.f);
+	Soldier->SprintButtonPressed();
+	// Seen only while on his way: he starts and ends outside the picture or behind something
+	const bool bThere = ((At - Soldier->GetActorLocation()) | Way) < 0.f;
+	const bool bShown = !bThere && Soldier->GetVelocity().Size2D() > 200.f;
+	if (Soldier->IsHidden() == bShown)
+	{
+		Soldier->SetActorHiddenInGame(!bShown);
+		if (UCombatComponent* Combat = Soldier->GetCombatComponent(); Combat && Combat->EquippedWeapon) Combat->EquippedWeapon->SetActorHiddenInGame(!bShown);
+	}
+	if (bThere)
+	{
+		bRuns = false;
+		Rest = FMath::FRandRange(5.f, 12.f);
+		Soldier->SprintButtonReleased();
+	}
 }
 
 void AMenuActor::UpdateControlRotation(float DeltaTime, bool bUpdatePawn)
@@ -137,7 +255,7 @@ void AMenuActor::UpdateControlRotation(float DeltaTime, bool bUpdatePawn)
 	APawn* Soldier = GetPawn();
 	if (Soldier == nullptr) return;
 	const FRotator Want = (Aim - Soldier->GetPawnViewLocation()).Rotation();
-	SetControlRotation(FMath::RInterpTo(GetControlRotation(), FRotator(Want.Pitch, Want.Yaw, 0.f), DeltaTime, 8.f));
+	SetControlRotation(FMath::RInterpTo(GetControlRotation(), FRotator(Want.Pitch, Want.Yaw, 0.f), DeltaTime, 4.f));
 	if (bUpdatePawn) Soldier->FaceRotation(FRotator(0.f, GetControlRotation().Yaw, 0.f), DeltaTime);
 }
 
@@ -149,6 +267,18 @@ AMenuHelicopter::AMenuHelicopter()
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Pilot = CreateDefaultSubobject<UPoseableMeshComponent>(TEXT("Pilot"));
 	Tail = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Tail"));
+	Beam = CreateDefaultSubobject<USpotLightComponent>(TEXT("Beam"));
+	Beam->SetupAttachment(RootComponent);
+	Beam->SetMobility(EComponentMobility::Movable);
+	Beam->SetRelativeLocation(FVector(0.f, 470.f, -45.f));   // under the nose
+	Beam->SetIntensityUnits(ELightUnits::Candelas);
+	Beam->SetIntensity(1500.f);
+	Beam->SetAttenuationRadius(6500.f);
+	Beam->SetInnerConeAngle(2.f);
+	Beam->SetOuterConeAngle(6.5f);
+	Beam->SetLightColor(FLinearColor(0.80f, 0.90f, 1.f));
+	Beam->SetVolumetricScatteringIntensity(6.f);
+	Beam->SetCastShadows(false);
 	for (UMeshComponent* Each : { (UMeshComponent*)Pilot, (UMeshComponent*)Tail })
 	{
 		Each->SetupAttachment(RootComponent);
@@ -179,16 +309,35 @@ AMenuHelicopter::AMenuHelicopter()
 
 void AMenuHelicopter::Crew(UWorld* World)
 {
+	AStaticMeshActor* Body = nullptr;
+	AStaticMeshActor* Rotor = nullptr;
 	for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
 	{
 		const UStaticMesh* Mesh = It->GetStaticMeshComponent()->GetStaticMesh();
-		if (Mesh == nullptr || !Mesh->GetName().EndsWith(TEXT("SM_Veh_Helicopter_Attack_01"))) continue;
-		FActorSpawnParameters Params;
-		Params.ObjectFlags |= RF_Transient;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		World->SpawnActor<AMenuHelicopter>(StaticClass(), It->GetActorTransform(), Params);   // all places below are measured from the helicopter's own
-		return;
+		if (Mesh && Mesh->GetName().EndsWith(TEXT("SM_Veh_Helicopter_Attack_01"))) Body = *It;
+		else if (Mesh && Mesh->GetName().EndsWith(TEXT("Attack_01_Blades_Main"))) Rotor = *It;
 	}
+	if (Body == nullptr) return;
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AMenuHelicopter* Crew = World->SpawnActor<AMenuHelicopter>(StaticClass(), Body->GetActorTransform(), Params);   // all places below are measured from the helicopter's own
+	if (Crew == nullptr) return;
+	// Hangs in the air instead of being nailed to it: the rotor and the crew go with the body
+	if (Body->GetRootComponent()->Mobility == EComponentMobility::Movable)
+	{
+		Crew->Machine = Body;
+		Crew->Hover = Body->GetActorTransform();
+		Crew->AttachToActor(Body, FAttachmentTransformRules::KeepWorldTransform);
+		if (Rotor && Rotor->GetRootComponent()->Mobility == EComponentMobility::Movable) Rotor->AttachToActor(Body, FAttachmentTransformRules::KeepWorldTransform);
+	}
+	for (TActorIterator<ALight> It(World); It; ++It) if (It->ActorHasTag(TEXT("Fire")))
+	{
+		Crew->Fires.Add(It->GetLightComponent());
+		Crew->Glow.Add(It->GetLightComponent()->Intensity);
+	}
+	for (TActorIterator<AActor> It(World); It; ++It) if (It->ActorHasTag(TEXT("Searched"))) Crew->Mark = It->GetActorLocation();
+	Crew->Beam->SetVisibility(!Crew->Mark.IsZero());
 }
 
 void AMenuHelicopter::Point(FName Bone, FName Next, const FVector& Way)
@@ -209,6 +358,17 @@ void AMenuHelicopter::BeginPlay()
 	if (FParse::Value(FCommandLine::Get(), TEXT("-MenuSeat="), Try, false)) Seat.InitFromString(Try);
 	if (Pilot->GetSkinnedAsset()) for (int32 i = 0; i < Pilot->GetNumBones(); ++i) UE_LOG(LogTemp, Verbose, TEXT("[Pilot] %s %s"), *Pilot->GetBoneName(i).ToString(), *Pilot->GetBoneTransformByName(Pilot->GetBoneName(i), EBoneSpaces::ComponentSpace).GetLocation().ToCompactString());
 #endif
+	// The serious pilot, when there is one: his helmet is a single piece and sits as it does on a player
+	const UClass* Class = LoadClass<AShooterCharacter>(nullptr, TEXT("/Game/BluePrints/Characters/BP_ShooterCharacter.BP_ShooterCharacter_C"));
+	const AShooterCharacter* Player = Class ? Cast<AShooterCharacter>(Class->GetDefaultObject()) : nullptr;
+	const FTeamLook* New = nullptr;
+	if (Player && Player->Wardrobe && Player->GetHeadwear() && USoldierWardrobe::Wanted())
+		for (const FNewClothes& One : Player->Wardrobe->Soldiers) if (One.Body && One.Body == Pilot->GetSkinnedAsset() && One.New.Body && One.New.Headwear) { New = &One.New; break; }
+	if (New)
+	{
+		Pilot->SetSkinnedAssetAndUpdate(New->Body);
+		Pilot->SetMaterial(0, New->Clothes);
+	}
 	const FVector Hips = Pilot->GetBoneTransformByName(TEXT("pelvis"), EBoneSpaces::ComponentSpace).GetLocation();
 	Pilot->SetRelativeLocation(Seat - Hips);
 	// The helmet is made for a head that looks straight ahead, as it does before he sits down
@@ -217,6 +377,14 @@ void AMenuHelicopter::BeginPlay()
 	{
 		Each->AttachToComponent(Pilot, FAttachmentTransformRules::KeepRelativeTransform, TEXT("head"));
 		Each->SetRelativeTransform(FTransform(Neck.GetLocation()).GetRelativeTransform(Neck));
+		if (New) Each->SetVisibility(Each == Helmet[0]);
+	}
+	if (New)
+	{
+		Helmet[0]->SetStaticMesh(New->Headwear);
+		Helmet[0]->SetMaterial(0, New->Clothes);
+		Helmet[0]->AttachToComponent(Pilot, FAttachmentTransformRules::KeepRelativeTransform, Player->GetHeadwear()->GetAttachSocketName());
+		Helmet[0]->SetRelativeTransform(Player->GetHeadwear()->GetRelativeTransform());
 	}
 	for (const float Side : { 1.f, -1.f })
 	{
@@ -233,6 +401,24 @@ void AMenuHelicopter::BeginPlay()
 void AMenuHelicopter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	const float Clock = GetWorld()->GetTimeSeconds();
+	if (Machine)
+	{
+		const FVector Drift(FMath::Sin(Clock * 0.31f) * 60.f, FMath::Sin(Clock * 0.23f + 1.f) * 90.f, FMath::Sin(Clock * 0.47f) * 28.f + FMath::Sin(Clock * 1.1f) * 5.f);
+		const FRotator Tip(FMath::Sin(Clock * 0.29f) * 1.4f, FMath::Sin(Clock * 0.17f) * 5.f, FMath::Sin(Clock * 0.31f + 1.5f) * 2.6f);
+		Machine->SetActorLocationAndRotation(Hover.GetLocation() + Drift, Hover.GetRotation() * Tip.Quaternion());
+	}
+	if (!Mark.IsZero())
+	{
+		const FVector Spot = Mark + FVector(FMath::Sin(Clock * 0.21f) * 700.f + FMath::Sin(Clock * 0.57f) * 160.f, FMath::Sin(Clock * 0.33f + 0.7f) * 520.f, 0.f);
+		Beam->SetWorldRotation((Spot - Beam->GetComponentLocation()).Rotation());
+	}
+	for (int32 i = 0; i < Fires.Num(); ++i) if (Fires[i])
+	{
+		const float T = Clock + i * 3.7f;
+		Fires[i]->SetIntensity(Glow[i] * (0.80f + 0.13f * FMath::PerlinNoise1D(T * 2.3f) + 0.26f * FMath::PerlinNoise1D(T * 7.1f) + 0.10f * FMath::PerlinNoise1D(T * 17.f)));
+	}
+
 	// The tail blades turn round their own axle, which goes sideways
 	static const FVector Axle(62.f, -885.f, 302.f);
 	Turned = FMath::Fmod(Turned + DeltaTime * 2300.f, 360.f);

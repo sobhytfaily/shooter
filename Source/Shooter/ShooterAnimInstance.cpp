@@ -5,6 +5,7 @@
 #include "Shooter/Search/Bomb.h"
 #include "ShooterCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Shooter/ShooterComponent/ShooterMovementComponent.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Weapon.h"
 #include "Shooter/CombatState.h"
@@ -17,6 +18,12 @@
 #include "Animation/AnimSequence.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/World.h"
+#include "Engine/Engine.h"
+#include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
+#include <atomic>
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
 #include "Engine/HitResult.h"
 #include "HAL/IConsoleManager.h"
 
@@ -37,6 +44,7 @@ bool UShooterAnimInstance::HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent)
 	if (Play == nullptr || Play->Sound == nullptr || Pawn == nullptr) return Super::HandleNotify(AnimNotifyEvent);
 	if (Play->Sound->GetName().StartsWith(TEXT("SCue_FS_")))
 	{
+		if (GetProxyOnGameThread<FShooterAnimInstanceProxy>().Moves.IsLeading()) return true;   // these clips run unseen: the feet that are seen have their own steps
 		// Every foot on the ground goes through one place, which knows the surface, the pace and who is listening
 		if (ShooterCharacter && ShooterCharacter->GetWorld() && ShooterCharacter->GetWorld()->IsGameWorld()) ShooterCharacter->PlayFootstep();
 		return true;
@@ -75,9 +83,17 @@ bool UShooterAnimInstance::HandleNotify(const FAnimNotifyEvent& AnimNotifyEvent)
 
 static constexpr float BombBend = 48.f;   // degrees, over the bomb
 
+void FShooterAnimInstanceProxy::Initialize(UAnimInstance* InAnimInstance)
+{
+	FAnimInstanceProxy::Initialize(InAnimInstance);
+	if (UShooterAnimInstance* Shooter = Cast<UShooterAnimInstance>(InAnimInstance)) Shooter->SetMovesHooked(Moves.Hook(InAnimInstance));
+}
+
 void FShooterAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 {
 	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
+	KnifeWaited += DeltaSeconds;
+	Moves.Hands.Waited += DeltaSeconds;   // here and not in the layer: a slide covers that one, and it gets no time
 	const UShooterAnimInstance* Shooter = Cast<UShooterAnimInstance>(InAnimInstance);
 	HandsPush = Shooter ? Shooter->GetHandsPush() : FVector::ZeroVector;
 	LoadingShare = Shooter ? Shooter->GetLoadingFist(LoadingFist) : 0.f;
@@ -338,8 +354,28 @@ void FShooterAnimInstanceProxy::LeanSideways(FPoseContext& Output, const FVector
 	}
 }
 
+#if !UE_BUILD_SHIPPING
+/** move.Cost 1: writes down what working out one body costs, every 1000 bodies */
+static TAutoConsoleVariable<int32> MoveCost(TEXT("move.Cost"), 0, TEXT("Test: 1 = log the time a body's pose takes."));
+struct FMoveCost
+{
+	const uint64 Start = FPlatformTime::Cycles64();
+	~FMoveCost()
+	{
+		if (MoveCost.GetValueOnAnyThread() == 0) return;
+		static std::atomic<uint64> Sum{ 0 };
+		static std::atomic<int32> Count{ 0 };
+		Sum += FPlatformTime::Cycles64() - Start;
+		if (++Count == 1000) { UE_LOG(LogTemp, Display, TEXT("[Move] a body takes %.1f microseconds"), FPlatformTime::ToMilliseconds64(Sum.exchange(0))); Count = 0; }
+	}
+};
+#endif
+
 bool FShooterAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
+#if !UE_BUILD_SHIPPING
+	const FMoveCost Cost;
+#endif
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	if (!FMath::IsNearlyEqual(StrideScale, 1.f, 0.01f)) ScaleStride(Output);
 	if (!HandsPush.IsNearlyZero(0.05)) PushHands(Output);
@@ -349,9 +385,14 @@ bool FShooterAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNod
 	if (FMath::Abs(LeanAngle) > 0.002f) LeanSideways(Output, LeanAxis, LeanAngle);
 	Carrying = FTransform::Identity;
 	RoomShift = Room.bOn ? MoveGun(Output, Room.GunOnHand, Room.Turn, Room.Move, true) : FTransform::Identity;
+	if (Moves.In.bOn && !Moves.In.bEyes) Moves.Hands.Smooth(Output.Pose, Moves.Hands.Waited);
+	else Moves.Hands.Forget();
+	Moves.Hands.Waited = 0.f;
 	if (Bolt.Alpha > 0.f) WorkBolt(Output);
 	else if (Look.Alpha > 0.f) LookOver(Output);
 	if (Knife.Alpha > 0.f) HoldKnife(Output);
+	else bKnifeKnown = false;
+	KnifeWaited = 0.f;
 	if (Work.Alpha > 0.f) WorkOnBomb(Output);
 	if (Rungs.Alpha > 0.f && Rungs.Clip) Climb(Output);
 
@@ -386,6 +427,16 @@ UShooterAnimInstance::UShooterAnimInstance()
 {
 	static ConstructorHelpers::FObjectFinder<UAnimSequence> Clip(TEXT("/Game/BluePrints/Characters/Animation/Animations/climbingLadder"));
 	ClimbClip = Clip.Object;
+	static TArray<UAnimSequence*> Found;   // looked up once, for the class itself, which keeps them loaded
+	if (Found.Num() == 0)
+	{
+		for (const FMoveClip& Move : FMoveLayer::GetClips())
+		{
+			ConstructorHelpers::FObjectFinder<UAnimSequence> One(*(FString(TEXT("/Game/BluePrints/Characters/Animation/")) + Move.Path));
+			Found.Add(One.Object);
+		}
+	}
+	MoveClips.Append(Found);
 }
 
 void UShooterAnimInstance::UpdateClimb(float DeltaTime)
@@ -658,11 +709,19 @@ void FShooterAnimInstanceProxy::HoldKnife(FPoseContext& Output)
 	Pose.InitPose(Output.Pose);
 	const FCompactPoseBoneIndex Neck = Find(TEXT("neck_01")), Foot[2] = { Find(Feet[0]), Find(Feet[1]) };
 	if (!Neck.IsValid()) return;
-	const FVector From = Pose.GetComponentSpaceTransform(Neck).GetLocation();
+	const FVector NeckNow = Pose.GetComponentSpaceTransform(Neck).GetLocation();
+	// The body goes up and down with every step, and the arms take most of that up: stiff on the neck, both fists shook
+	if (!bKnifeKnown || FVector::DistSquared(KnifeNeck, NeckNow) > 60. * 60.) KnifeNeck = NeckNow;
+	else KnifeNeck = FMath::Lerp(KnifeNeck, NeckNow, 1. - FMath::Exp(-KnifeWaited / 0.15));
+	const FVector From = KnifeNeck;
 	// Running, each arm goes with the other side's leg
 	double Step = 0.;
 	if (Knife.Pump > 0.f && Foot[0].IsValid() && Foot[1].IsValid())
-		Step = FMath::Clamp((Pose.GetComponentSpaceTransform(Foot[1]).GetLocation() - Pose.GetComponentSpaceTransform(Foot[0]).GetLocation()) | Knife.View.GetAxisX().GetSafeNormal2D(), -60., 60.) / 60. * Knife.Pump;
+		Step = FMath::Tanh(((Pose.GetComponentSpaceTransform(Foot[1]).GetLocation() - Pose.GetComponentSpaceTransform(Foot[0]).GetLocation()) | Knife.View.GetAxisX().GetSafeNormal2D()) / 60.) * 1.1 * Knife.Pump;
+	// An arm is heavier than a foot: it swings through where the foot is set down hard
+	KnifeSwing = bKnifeKnown ? FMath::Lerp(KnifeSwing, Step, 1. - FMath::Exp(-KnifeWaited / 0.06)) : Step;
+	Step = KnifeSwing;
+	bKnifeKnown = true;
 	FQuat InHand[2];   // each fist's axes as the hand bone has them
 	TArray<FBoneTransform> Moved;
 	for (int32 Side = 0; Side < 2; ++Side)
@@ -676,7 +735,7 @@ void FShooterAnimInstanceProxy::HoldKnife(FPoseContext& Output)
 		const FQuat Own = FRotationMatrix::MakeFromXY(Along, FVector::YAxisVector).ToQuat();   // at rest the thumb is to the front
 		FQuat Fist = Knife.View * FRotationMatrix::MakeFromXY(Knife.Fingers[Side], Knife.Thumb[Side]).ToQuat();
 		const double Out = Side == 0 ? 1. : -1., Palm = Side == 0 ? 2.75 : -2.75;
-		const FVector Middle = From + Knife.View.RotateVector(Knife.At[Side] + FVector(15., -3. * Out, 7.) * (Step * -Out) * FVector(1., 1., -Out * Step > 0. ? 1. : 0.4));
+		const FVector Middle = From + Knife.View.RotateVector(Knife.At[Side] + FVector(15., -3. * Out, 7.) * (Step * -Out) * FVector(1., 1., 0.7 + 0.3 * FMath::Tanh(-Out * Step * 3.)));
 		const FVector Wrist = Middle - Fist.RotateVector(FVector(8.7, 0., Palm));
 		const FVector Shoulder = Part[0].GetLocation(), Pole = (Shoulder + Wrist) * 0.5 + Knife.View.GetAxisY() * (26. * Out) - FVector::UpVector * 40. - Knife.View.GetAxisX() * 8.;
 		AnimationCore::SolveTwoBoneIK(Part[0], Part[1], Part[2], Pole, Wrist, false, 1., 1.);
@@ -957,12 +1016,63 @@ void UShooterAnimInstance::NativePostEvaluateAnimation()
 	if (ShooterCharacter) ShooterCharacter->SeatGun();
 }
 
+#if !UE_BUILD_SHIPPING
+static TAutoConsoleVariable<int32> NewMoves(TEXT("move.New"), 1, TEXT("Test: 0 = the bodies move as they did before."));
+#endif
+
+FString UShooterAnimInstance::TellMoves() { return GetProxyOnGameThread<FShooterAnimInstanceProxy>().Moves.Tell(); }
+
+void UShooterAnimInstance::UpdateMoves(const FVector& Velocity)
+{
+	// The own arms in first person are taken from this body: there everything stays as it was
+	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();
+	MoveInput.bOn = bMovesHooked && bWeaponEquipped && !bElimed && !bHoldingTheFlag && !bOwnFirstPerson && Rungs.Alpha <= 0.f && MoveClips.Num() == FMoveLayer::GetClips().Num();
+#if !UE_BUILD_SHIPPING
+	// Trying it out: F6 changes between the old and the new movement
+	static uint64 Pressed = 0;
+	const APlayerController* Player = ShooterCharacter->IsLocallyControlled() ? Cast<APlayerController>(ShooterCharacter->GetController()) : nullptr;
+	if (Player && Player->WasInputKeyJustPressed(EKeys::F6) && Pressed != GFrameCounter)
+	{
+		Pressed = GFrameCounter;
+		const bool bNew = NewMoves.GetValueOnGameThread() == 0;
+		NewMoves->Set(bNew ? 1 : 0, ECVF_SetByConsole);
+		UE_LOG(LogTemp, Display, TEXT("[Move] %s"), bNew ? TEXT("new") : TEXT("old"));
+		if (GEngine) GEngine->AddOnScreenDebugMessage(8106, 6.f, bNew ? FColor::Green : FColor::Orange, bNew ? TEXT("NEW movement (F6 changes)") : TEXT("OLD movement (F6 changes)"), true, FVector2D(2.f));
+	}
+	MoveInput.bOn &= NewMoves.GetValueOnGameThread() != 0;
+#endif
+	const UShooterMovementComponent* Legs = ShooterCharacter->GetShooterMovement();
+	MoveInput.bPlain = IsInAir || TurningInPlace != ETurningInPlace::ETIP_NotTurning;
+	MoveInput.bSlide = Legs && Legs->IsSliding();
+	MoveInput.bAir = IsInAir;
+	MoveInput.Falls = IsInAir ? FMath::Max(0.f, -float(ShooterCharacter->GetVelocity().Z)) : 0.f;
+	const APlayerState* Who = ShooterCharacter->GetPlayerState();
+	MoveInput.Seed = Who ? uint32(Who->GetPlayerId()) : GetTypeHash(ShooterCharacter->GetName());
+	const AGameStateBase* Game = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	MoveInput.Clock = Game ? float(FMath::Fmod(Game->GetServerWorldTimeSeconds(), 7200.)) : 0.f;
+	MoveInput.bEyes = bOwnFirstPerson;
+	MoveInput.bCrouch = bIsCrouched;
+	MoveInput.bAim = bAiming;
+	MoveInput.bSprint = bIsSprinting;
+	MoveInput.bFeetStay = bRotateRootBone;
+	MoveInput.TurnedAway = bRotateRootBone ? AO_Yaw : 0.f;
+	MoveInput.Velocity = speed > 0.f ? Velocity : FVector::ZeroVector;
+	MoveInput.MaxSpeed = ShooterCharacter->GetCharacterMovement()->GetMaxSpeed();
+	MoveInput.Clips = &MoveClips;
+
+	// Straight into the graph: by way of PreUpdate it came one picture late, and the body jerked when the feet let go of the ground
+	FMoveLayer& Layer = GetProxyOnGameThread<FShooterAnimInstanceProxy>().Moves;
+	Layer.In = MoveInput;
+	if (Layer.Steps != StepsHeard && Layer.IsLeading() && !MoveInput.bSlide && GetWorld() && GetWorld()->IsGameWorld()) ShooterCharacter->PlayFootstep();
+	StepsHeard = Layer.Steps;
+}
+
 void UShooterAnimInstance::UpdateStride(float DeltaTime, const FVector& Velocity)
 {
 	const bool bOwnFirstPerson = ShooterCharacter->inFirst && ShooterCharacter->IsLocallyControlled() && ShooterCharacter->IsPlayerControlled();
 	const bool bWalks = bWeaponEquipped && isAccerlating && !IsInAir && !bIsSprinting && !bElimed && !bHoldingTheFlag && !bOwnFirstPerson && speed > 20.f;
 	float Wanted = 1.f;
-	if (bWalks)
+	if (bWalks && !(MoveInput.bOn && !MoveInput.bPlain))
 	{
 		const float ClipSpeed = bIsCrouched ? (bAiming ? CrouchAimClipSpeed : CrouchClipSpeed) : (bAiming ? AimWalkClipSpeed : JogClipSpeed);
 		Wanted = FMath::Clamp(speed / FMath::Max(ClipSpeed, 1.f), 0.4f, 1.45f);
@@ -1167,6 +1277,7 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaTime)
 			}
 		}
 
+		UpdateMoves(Velocity);
 		UpdateHandsPush(DeltaTime);
 		UpdateClimb(DeltaTime);
 		UpdateBombWork(DeltaTime);

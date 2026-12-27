@@ -1,4 +1,5 @@
 #include "SpawnDrone.h"
+#include "Shooter/Game/SoldierWardrobe.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -66,7 +67,12 @@ ASpawnDrone* ASpawnDrone::Send(AShooterCharacter* Soldier)
 UMaterialInstanceDynamic* ASpawnDrone::Dress(UMaterialInterface* Look, UMaterialInterface* Own, UObject* Outer)
 {
 	if (Look == nullptr || Own == nullptr) return nullptr;
-	UMaterialInstanceDynamic* Copy = UMaterialInstanceDynamic::Create(Look, Outer);
+	UMaterialInstanceDynamic* Copy = UMaterialInstanceDynamic::Create(USoldierWardrobe::EffectFor(Look, Own), Outer);
+	for (const TCHAR* Name : { TEXT("NormalMap"), TEXT("OrmMap") })
+	{
+		UTexture* Fine = nullptr;
+		if (Own->GetTextureParameterValue(FHashedMaterialParameterInfo(Name), Fine) && Fine) Copy->SetTextureParameterValue(Name, Fine);
+	}
 	UTexture* Picture = nullptr;
 	if (!Own->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("Sheet")), Picture))
 	{
@@ -78,6 +84,8 @@ UMaterialInstanceDynamic* ASpawnDrone::Dress(UMaterialInterface* Look, UMaterial
 	FLinearColor Tint = FLinearColor::White;
 	Own->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("Tint")), Tint);
 	Copy->SetVectorParameterValue(TEXT("Tint"), Tint);
+	float Weave = 0.f;
+	if (Own->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("WeaveSize")), Weave)) Copy->SetScalarParameterValue(TEXT("WeaveSize"), Weave);
 	return Copy;
 }
 
@@ -92,10 +100,21 @@ void ASpawnDrone::Wrap(UMeshComponent* Mesh, TObjectPtr<UMaterialInterface>& Own
 	Mesh->SetMaterial(0, Copy);
 }
 
+void ASpawnDrone::WrapSleeves(AShooterCharacter* Who)
+{
+	if (BodyCopy == nullptr || SleevesFor.Get() == BodyCopy || !Who->IsLocallyControlled()) return;
+	SleevesFor = BodyCopy;
+	Who->ArrivingSleeves = nullptr;
+	UMaterialInterface* Sleeves = Who->GetFirstPersonClothes();
+	SleeveCopy = Sleeves == BodyCopy ? nullptr : Dress(PrintLook, Sleeves, this);
+	Who->ArrivingSleeves = SleeveCopy;
+}
+
 void ASpawnDrone::Unwrap()
 {
 	AShooterCharacter* Who = Soldier.Get();
 	if (Who == nullptr) return;
+	if (Who->ArrivingSleeves == SleeveCopy) Who->ArrivingSleeves = nullptr;
 	if (BodyCopy && Who->GetMesh() && Who->GetMesh()->GetMaterial(0) == BodyCopy) Who->GetMesh()->SetMaterial(0, BodyOwn);
 	if (HeadCopy && Who->GetHeadwear() && Who->GetHeadwear()->GetMaterial(0) == HeadCopy) Who->GetHeadwear()->SetMaterial(0, HeadOwn);
 	if (Held.IsValid()) Held->SetActorHiddenInGame(false);
@@ -104,7 +123,7 @@ void ASpawnDrone::Unwrap()
 
 void ASpawnDrone::SetFront(float Z)
 {
-	for (UMaterialInstanceDynamic* Each : { BodyCopy.Get(), HeadCopy.Get() })
+	for (UMaterialInstanceDynamic* Each : { BodyCopy.Get(), HeadCopy.Get(), SleeveCopy.Get() })
 	{
 		if (Each) Each->SetScalarParameterValue(TEXT("Front"), Z);
 	}
@@ -139,6 +158,7 @@ void ASpawnDrone::Tick(float DeltaTime)
 	{
 		Wrap(Who->GetMesh(), BodyOwn, BodyCopy);
 		Wrap(Who->GetHeadwear(), HeadOwn, HeadCopy);
+		WrapSleeves(Who);
 		const FVector Hips = Who->GetMesh()->GetSocketLocation(TEXT("pelvis")), Head = Who->GetMesh()->GetSocketLocation(TEXT("head"));
 		const FVector Mid = Hips * 0.6 + Head * 0.4;
 		const FVector Under = FVector(Mid.X, Mid.Y, Who->GetActorLocation().Z - Who->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());

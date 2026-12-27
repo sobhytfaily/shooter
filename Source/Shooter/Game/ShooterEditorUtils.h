@@ -138,6 +138,18 @@ public:
 	/** Builds the walking map of the open level completely, also without a window (the console command stops halfway there). Returns how many tiles it has. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 BuildNavigation();
+	/** The open level no longer knows the light that was baked for it: for a map that is a copy of a baked one and is lit live. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static bool ForgetBakedLight();
+	/** A map that was loaded without a window has no solid things: this makes them, so rays hit what is there. Returns how many were made. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 WakeCollision();
+	/** A mesh whose own triangles are its collision needs no closed hull: only the navigation still sees it, as a shell round the house that no bot walks through. Takes it out. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static bool DropOldHull(class UStaticMesh* Mesh);
+	/** One actor that holds many copies of a mesh (grass, stones). Beyond FarEnd they are not drawn; bThin: fewer of them on low settings. No collision. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static class AActor* PlantMany(class UStaticMesh* Mesh, const TArray<FTransform>& Where, class UMaterialInterface* Look, float FarStart, float FarEnd, bool bShadow, bool bThin);
 	/** Moves the joints of a physics asset to where the bones of this mesh are (same bone names, other proportions); shapes grow by Size. Returns how many joints. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 FitJoints(class UPhysicsAsset* Asset, USkeletalMesh* Mesh, float Size);

@@ -28,6 +28,7 @@ private:
 	static constexpr float LeaveSeconds = 1.1f;
 
 	void Wrap(class UMeshComponent* Mesh, TObjectPtr<UMaterialInterface>& Own, TObjectPtr<UMaterialInstanceDynamic>& Copy);
+	void WrapSleeves(AShooterCharacter* Who);
 	void Unwrap();
 	void SetFront(float Z);
 
@@ -52,6 +53,10 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> HeadCopy;
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> ConeCopy;
+	/** Sleeves with other clothes than the body */
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> SleeveCopy;
+	TWeakObjectPtr<UMaterialInstanceDynamic> SleevesFor;
 
 	TWeakObjectPtr<AShooterCharacter> Soldier;
 	TWeakObjectPtr<class AWeapon> Held;

@@ -22,7 +22,8 @@ UBotManagerComponent::UBotManagerComponent()
 	BotControllerClass = AShooterAIController::StaticClass();
 	BotNames = {
 		TEXT("Viper"), TEXT("Ghost"), TEXT("Rook"), TEXT("Havoc"), TEXT("Nova"), TEXT("Bishop"), TEXT("Echo"), TEXT("Razor"),
-		TEXT("Cobalt"), TEXT("Sable"), TEXT("Titan"), TEXT("Wraith"), TEXT("Blitz"), TEXT("Orion"), TEXT("Pixel"), TEXT("Maverick")
+		TEXT("Cobalt"), TEXT("Sable"), TEXT("Titan"), TEXT("Wraith"), TEXT("Blitz"), TEXT("Orion"), TEXT("Pixel"), TEXT("Maverick"),
+		TEXT("Falcon"), TEXT("Onyx"), TEXT("Cipher"), TEXT("Jackal"), TEXT("Drifter")
 	};
 }
 

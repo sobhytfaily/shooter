@@ -8,6 +8,7 @@
 #include "TurningInPlace.h"
 
 #include "Shooter/Knife/KnifeHands.h"
+#include "Shooter/Movement/MoveLayer.h"
 #include "ShooterAnimInstance.generated.h"
 
 /** One climber, in the mesh's space: left hand, right hand, left foot, right foot */
@@ -90,7 +91,11 @@ struct FShooterAnimInstanceProxy : public FAnimInstanceProxy
 	/** The right fist with the knife, in the mesh's space: X along the fingers, Y to the thumb side, the wrist at 0 */
 	FTransform KnifeFist = FTransform::Identity;
 
+	/** Starts, stops, turns and strides of the whole body. It hangs in the graph where its own movement was */
+	FMoveLayer Moves;
+
 protected:
+	virtual void Initialize(UAnimInstance* InAnimInstance) override;
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
 	virtual bool Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode) override;
 
@@ -122,6 +127,11 @@ private:
 	/** Right arm with the knife, left arm up as a guard */
 	void HoldKnife(FPoseContext& Output);
 	FKnifeWork Knife;
+	// Round a knife the hands hang on the neck, but not on every bob of it: where they take it to be, and how far the arms are in their swing
+	FVector KnifeNeck = FVector::ZeroVector;
+	double KnifeSwing = 0.;
+	float KnifeWaited = 0.f;
+	bool bKnifeKnown = false;
 
 	/** Bent over the bomb, open hands on it */
 	void WorkOnBomb(FPoseContext& Output) const;
@@ -186,8 +196,11 @@ public:
 	float CrouchClipSpeed = 230.f;
 	UPROPERTY(EditAnywhere, Category = "Stride")
 	float CrouchAimClipSpeed = 195.f;
+	void SetMovesHooked(bool bHooked) { bMovesHooked = bHooked; }
 	float GetStrideScale() const { return StrideScale; }
 	const FClimb& GetClimb() const { return Rungs; }
+	const FMoveInput& GetMoveInput() const { return MoveInput; }
+	FString TellMoves();   // for the tests
 	const FBombWork& GetBombWork() const { return Work; }
 	const FKnifeWork& GetKnifeWork() const { return KnifeWork; }
 	/** The body falls: no knife floats where the hand was */
@@ -237,6 +250,13 @@ private:
 	FRotator DeltaRotation;
 	void UpdateHandsPush(float DeltaTime);
 	void UpdateStride(float DeltaTime, const FVector& Velocity);
+	void UpdateMoves(const FVector& Velocity);
+	FMoveInput MoveInput;
+	bool bMovesHooked = false;
+	int32 StepsHeard = 0;
+	/** The clips of MoveClips.inl, in that order */
+	UPROPERTY()
+	TArray<TObjectPtr<class UAnimSequence>> MoveClips;
 	void UpdateClimb(float DeltaTime);
 	void UpdateBombWork(float DeltaTime);
 	void UpdateKnife(float DeltaTime);

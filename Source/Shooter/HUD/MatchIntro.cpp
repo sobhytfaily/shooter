@@ -106,6 +106,15 @@ void AMatchIntroCamera::FrameTown()
 		LookYaw = 180.f;
 		return;
 	}
+	if (UGameplayStatics::GetCurrentLevelName(this, true) == TEXT("Airfield"))
+	{
+		// From the runway over the hangars to the town, the canyon behind it
+		Middle = FVector(-9300.f, 1400.f, 0.f);
+		Distance = 17500.f;
+		LookPitch = -40.f;
+		LookYaw = -90.f;
+		return;
+	}
 	if (UGameplayStatics::GetCurrentLevelName(this, true) == TEXT("LaunchSite"))
 	{
 		// From the south, over the pad to the rail line

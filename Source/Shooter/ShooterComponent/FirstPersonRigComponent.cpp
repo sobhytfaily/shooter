@@ -7,6 +7,7 @@
 #include "Shooter/Knife/KnifeComponent.h"
 #include "Shooter/ShooterComponent/HandShapes.h"
 #include "Shooter/ShooterComponent/InspectMoves.h"
+#include "Shooter/ShooterComponent/OwnShadow.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/PoseableMeshComponent.h"
@@ -59,6 +60,7 @@ TMap<TPair<TWeakObjectPtr<UClass>, FName>, TMap<int32, FTransform>>& UFirstPerso
 void UFirstPersonRigComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (GunFor.IsValid() && HeldHands.Num() > 0) TypeHolds().Add({ GunFor->GetClass(), HoldFor }, HeldHands);
+	if (OwnShadow) OwnShadow->Off();   // the gun may live on without its player
 	Super::EndPlay(Reason);
 }
 
@@ -1812,7 +1814,7 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	AShooterCharacter* Character = GetCharacter();
 	if (Character == nullptr) return;
 	if (HeadFrame + 1 < GFrameCounter) Head *= FMath::Exp(-11. * DeltaTime);   // no gun in the hands
-	ON_SCOPE_EXIT { TickOwnBody(Character); };
+	ON_SCOPE_EXIT { TickOwnBody(Character); TickOwnShadow(Character); };
 	const APlayerController* PC = Cast<APlayerController>(Character->GetController());
 	if (PC == nullptr || !PC->IsLocalController() || PC->PlayerCameraManager == nullptr || !IsAvailable())
 	{
@@ -1867,7 +1869,7 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	// Hands at work jerk the gun about: the sling flew up in front of the eyes
 	SetStrapSwing(Weapon, bSwapping || SwapLower > 0.f || Character->IsPlayingHandsAction() ? 0.f : 1.f);
 
-	const FMinimalViewInfo& POV = PC->PlayerCameraManager->GetCameraCacheView();
+	const FMinimalViewInfo POV = FOwnShadow::EyeOf(*PC, *Character);
 	// All of it is placed for an eye a little further ahead
 	const FTransform Camera(POV.Rotation, POV.Location + POV.Rotation.Vector() * GetFurtherAway());
 	const FTransform RealGun = Rigid(Weapon->GetWeaponMesh()->GetComponentTransform());
@@ -1969,7 +1971,7 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	PoseArms(Camera);
 	if (UMeshComponent* Copy = Arms.Copy.Get())
 	{
-		if (Copy->GetMaterial(0) != Body->GetMaterial(0)) Copy->SetMaterial(0, Body->GetMaterial(0)); // team colours
+		if (UMaterialInterface* Sleeves = Character->GetFirstPersonClothes(); Copy->GetMaterial(0) != Sleeves) Copy->SetMaterial(0, Sleeves); // team colours
 	}
 	Place(Grenade, Grenade.Source.IsValid() && Grenade.Source->IsVisible());
 	if (UStaticMeshComponent* Frag = Cast<UStaticMeshComponent>(Grenade.Copy.Get()); Frag && Frag->IsVisible() && bGrenadeHeld)
@@ -2057,11 +2059,11 @@ void UFirstPersonRigComponent::TickOwnBody(AShooterCharacter* Character)
 	USkeletalMeshComponent* Body = Character->GetMesh();
 	UPoseableMeshComponent* Copy = Cast<UPoseableMeshComponent>(Arms.Copy.Get());
 	if (Copy == nullptr || Body->GetSkeletalMeshAsset() == nullptr) return;
-	if (!Trunk.IsValid() || Trunk->GetSkinnedAsset() != Body->GetSkeletalMeshAsset())
+	if (!Trunk.IsValid() || Trunk->GetSkinnedAsset() != Character->GetFirstPersonBody())
 	{
 		if (Trunk.IsValid()) Trunk->DestroyComponent();
 		UPoseableMeshComponent* New = NewObject<UPoseableMeshComponent>(Character, NAME_None, RF_Transient);
-		New->SetSkinnedAssetAndUpdate(Body->GetSkeletalMeshAsset());
+		New->SetSkinnedAssetAndUpdate(Character->GetFirstPersonBody());
 		FinishCopy(New, Body);
 		Trunk = New;
 	}
@@ -2083,7 +2085,7 @@ void UFirstPersonRigComponent::TickOwnBody(AShooterCharacter* Character)
 		To.SetWorldTransform(Body->GetComponentTransform());
 		if (To.BoundsScale < 12.f) To.SetBoundsScale(12.f);   // it knows its place only from the rest pose: bent over the bomb the arms counted as behind the eyes and were not drawn
 		To.SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::None);   // out in the world like the rungs and the bomb
-		if (To.GetMaterial(0) != Body->GetMaterial(0)) To.SetMaterial(0, Body->GetMaterial(0));   // team colours
+		if (UMaterialInterface* Clothes = &To == Trunk.Get() ? Character->GetFirstPersonBodyClothes() : Character->GetFirstPersonClothes(); To.GetMaterial(0) != Clothes) To.SetMaterial(0, Clothes);   // team colours
 		if (To.bOwnerNoSee) To.SetOwnerNoSee(false);
 		if (!To.IsVisible()) To.SetVisibility(true);
 	};
@@ -2122,6 +2124,41 @@ void UFirstPersonRigComponent::TickOwnBody(AShooterCharacter* Character)
 		}
 	}
 	Set(*Copy);
+}
+
+void UFirstPersonRigComponent::TickOwnShadow(AShooterCharacter* Character)
+{
+	USkeletalMeshComponent* Body = Character->GetMesh();
+	UPoseableMeshComponent* Copy = Cast<UPoseableMeshComponent>(Arms.Copy.Get());
+	// Seen from outside, on a ladder and over the bomb the body is what moves in front of the eyes as well
+	const APlayerController* PC = Cast<APlayerController>(Character->GetController());
+	const bool bOn = FOwnShadow::Wanted() && PC && FOwnShadow::IsOwnEye(*PC, *Character) && Copy && Body && Body->bOwnerNoSee && Character->IsLocallyControlled() && Character->IsPlayerControlled() && Character->IsInFirstPersonView()
+		&& !Character->IsElimed() && !bOwnBody && (bKnife || bShowing);
+	if (!bOn)
+	{
+		if (OwnShadow) OwnShadow->Off();
+		return;
+	}
+	TArray<UMeshComponent*> Parts;
+	TArray<UPrimitiveComponent*> Real = { Body };
+	if (UStaticMeshComponent* Frag = Character->GetAttachedGernade()) Real.Add(Frag);
+	if (bKnife)
+	{
+		TArray<const UStaticMesh*> Knives;
+		if (KnifeHands) for (const TWeakObjectPtr<UStaticMeshComponent>& Piece : KnifeHands->Parts.Pieces) if (Piece.IsValid()) { Parts.Add(Piece.Get()); Knives.Add(Piece->GetStaticMesh()); }
+		// The knife in the hand of the body
+		Character->ForEachComponent<UStaticMeshComponent>(false, [&](UStaticMeshComponent* Each)
+		{
+			if (Each->bOwnerNoSee && !Each->bHiddenInGame && Knives.Contains(Each->GetStaticMesh())) Real.Add(Each);
+		});
+	}
+	else
+	{
+		for (const TObjectPtr<UMeshComponent>& Each : Owned) if (Each && Each != Arms.Copy.Get() && Each != Trunk.Get()) Parts.Add(Each);
+		if (AWeapon* Gun = GunFor.Get()) Gun->ForEachComponent<UMeshComponent>(false, [&](UMeshComponent* Each) { Real.Add(Each); });
+	}
+	if (!OwnShadow) OwnShadow = MakeShared<FOwnShadow>();
+	OwnShadow->Tick(*Character, *Copy, Parts, Real, Character->IsScoped(), FOwnShadow::EyeOf(*PC, *Character).Location, bKnife ? 0.f : AimAlpha);
 }
 
 bool UFirstPersonRigComponent::TickKnife(AShooterCharacter* Character, const APlayerController* PC, float DeltaTime)
@@ -2168,8 +2205,8 @@ bool UFirstPersonRigComponent::TickKnife(AShooterCharacter* Character, const APl
 	if (Copy == nullptr) return true;
 	if (!Copy->IsVisible()) Copy->SetVisibility(true);
 	if (Copy->bOwnerNoSee) Copy->SetOwnerNoSee(false);
-	if (Copy->GetMaterial(0) != Character->GetMesh()->GetMaterial(0)) Copy->SetMaterial(0, Character->GetMesh()->GetMaterial(0));   // team colours
-	const FMinimalViewInfo& POV = PC->PlayerCameraManager->GetCameraCacheView();
+	if (UMaterialInterface* Sleeves = Character->GetFirstPersonClothes(); Copy->GetMaterial(0) != Sleeves) Copy->SetMaterial(0, Sleeves);   // team colours
+	const FMinimalViewInfo POV = FOwnShadow::EyeOf(*PC, *Character);
 	KnifeHands->Tick(*Character, *Copy, *Knife, FTransform(POV.Rotation, POV.Location), DeltaTime, [](UStaticMeshComponent* Piece)
 	{
 		Piece->SetCastShadow(false);
