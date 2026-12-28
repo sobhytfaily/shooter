@@ -117,10 +117,12 @@ private:
 	float RowTo(float Cell) const;          // as far as the row goes
 	void LoadCoats();                       // all the paints of this gun, while the page goes on
 	int32 PaintAt() const;                  // the camos among the places, the last of them
-	/** The camos lie there, whether one of them or a place on the gun is looked at */
-	bool RowUp() const { return bEdit && !bPlace && PaintAt() != INDEX_NONE; }
-	void ToCamos();                         // from the places to the row below
-	void ToPlaces(int32 Which);             // and up again
+	/** The side with the camos is up. The places on the gun are the other one: nothing lies between a camo that is only looked at and turning the gun with it */
+	bool RowUp() const { return bEdit && bCamos && PaintAt() != INDEX_NONE; }
+	void ToCamos();
+	void ToPlaces(int32 Which = INDEX_NONE);   // the one that is asked for, or the sight
+	int32 TabUnder(const FVector2f& Screen, const FVector2f& At) const;   // 0 attachments, 1 camos
+	void PaintTabs(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F) const;
 	void StepCard(int32 MovedOut, int32 Down);
 	FVector2f CardAt(int32 Which, float& Size, float& Seen) const;   // middle of a camo in their row on a screen of 1920 x 1080, how large, how much of it there is
 	int32 KindUnder(const FVector2f& Screen, const FVector2f& At) const;

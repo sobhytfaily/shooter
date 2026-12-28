@@ -7,7 +7,7 @@ New gun models, weapon classes, a new weapons page, second sights and new sounds
 [/list]
 [h2]Guns and Attachments[/h2]
 [list]
-[*][b]Weapons Page:[/b] Guns, attachments and camos are now together on one page.
+[*][b]Weapons Page:[/b] All guns in a row on top, attachments and camos in two tabs below.
 [*][b]Guns:[/b] All ten have new models with round, smooth shapes and more detail.
 [*][b]Attachments:[/b] New, smoother models for all of them.
 [*][b]Magnifier:[/b] Fold it to the side while aiming to use the red dot alone.

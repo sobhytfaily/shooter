@@ -9,7 +9,7 @@ Weapon Classes
 * Bots: They start with a full gun too.
 
 Guns and Attachments
-* Weapons Page: Guns, attachments and camos are now together on one page.
+* Weapons Page: All guns in a row on top, attachments and camos in two tabs below.
 * Guns: All ten have new models with round, smooth shapes and more detail.
 * Attachments: New, smoother models for all of them.
 * Magnifier: Fold it to the side while aiming to use the red dot alone.
