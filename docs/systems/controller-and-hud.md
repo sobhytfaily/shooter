@@ -96,6 +96,7 @@ travel a retained controller may keep a stale `ShooterHUD`/overlay pointer (revi
 - `Input/PadNames.*`: PlayStation or Xbox names on screen (`PadNames` 0 auto, 1 Xbox, 2 PlayStation); auto asks `ISteamInput`.
 - `USettingsRow` (HUD/SettingsWidget): base of all settings rows, `Mark()` = where a controller stands. Left / right change the value.
 - `AimSensitivity` is the mouse, `PadAimSensitivity` the controller; the second starts from the first.
+- `ScopeSensitivityLow` (2x to 4x), `Mid` (5x to 8x), `High` (10x and up), with `Pad` in front for the controller: on top of the aiming one, 1.00 changes nothing. It follows the zoom in use, so a scope with two zooms can use two of them. `GetAimLookScale` in `ShooterCharacter.cpp`.
 
 ## Where a hit comes from
 

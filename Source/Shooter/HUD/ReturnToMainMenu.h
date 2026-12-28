@@ -58,6 +58,7 @@ private:
 	bool bWasOver = false;               // opened when the match was over already
 	TWeakObjectPtr<class USettingsWidget> SettingsPage;
 	TWeakObjectPtr<class UWeaponsPage> WeaponsPage;
+	bool HasStage() const;               // the camera is with the guns
 	UPROPERTY() TObjectPtr<class UBackgroundBlur> Blur;
 
 	// Leaving: the server lets the body go first, then the session ends, then the main menu loads

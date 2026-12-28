@@ -10,7 +10,7 @@ GUNS = {'ar': 'BP_AssualtRifle', 'ak': 'BP_AK', 'lmg': 'BP_LMG', 'shotgun': 'BP_
 FREE = ['Irons_Own', 'Irons_01', 'Irons_02', 'Irons_LMG', 'Charm_Tags']
 GOALS = '''
 Reddot_01 D2500 Reddot_04 D5000 Reddot_05 D5000 Scope_13 D7500 Reddot_02 D10000 Scope_01 D12500 Scope_07 K150 Dot_Closed K175 Reddot_03 K200 Reflex_Wide K225 Scope_Prism K250 Scope_02 K300 Scope_11 K400
-Dot_Tube H40 Holo_Armor H70 Scope_LPVO H100 Scope_03 H130 Magnifier H80
+Dot_Tube H40 Holo_Armor H70 Scope_LPVO H100 Scope_03 H130 Magnifier H80 Canted_Dot D10000 Canted_Big K250 Canted_Reflex H60
 Scope_SR_Ring D2500 Scope_SR_Mil D7500 Scope_04 D12500 Scope_SR_Prism K150 Scope_14 K225 Scope_SR_Tac K300 Scope_09 K400 Scope_SR_LPVO H60 Scope_15 H100
 MuzzleBrake_02 D2500 Silencer_Can D7500 Breacher D10000 MuzzleBrake_01 D12500 Silencer_01 K150 Silencer_Slim K175 Comp_Linear K200 Silencer_Hex K300 MuzzleBrake_04 H30 Silencer_02 H60 Brake_Ported H100 Silencer_Fluted H150
 ForeGrip_01 D2500 Grip_Stop D10000 ForeGrip_03 K150 Grip_Stub K200 ForeGrip_06 K275 Grip_Broom H50 Grip_Skeleton H90

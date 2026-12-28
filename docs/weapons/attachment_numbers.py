@@ -35,7 +35,10 @@ A = {
  'Scope_SR_Tac': ('4x and 8x. A little quicker to aim', dict(aim=1.05)), 'Scope_04': ('One 4x zoom. Light and quick', dict(aim=1.11, move=1.02)),
  'Scope_14': ('6x and 12x. The cross glows in the dark', dict(aim=.96)), 'Scope_09': ('Up to 20x. Sees the furthest', dict(aim=.92)),
  'Scope_15': ('4x, 8x and 14x with less kick, slower to aim', dict(aim=.91, up=.88, side=.92)),
- 'Magnifier': ('3x zoom behind your red dot', dict(aim=.92)),
+ 'Magnifier': ('3x zoom behind your red dot. Folds to the side', dict(aim=.92)),
+ 'Canted_Dot': ('Second dot on the side for close range', dict(aim=.97)),
+ 'Canted_Reflex': ('Second dot, wide window, a bit heavier', dict(aim=.98, move=.99)),
+ 'Canted_Big': ('Second dot you find fast', dict(aim=.96, hip=.97)),
  # muzzle
  'Silencer_Can': ('Quiet and quick, but short range', dict(Q, reach=.85, aim=.99)),
  'Silencer_01': ('Quiet at a small cost', dict(Q, up=.97, side=.97, reach=.95, aim=.95)),
@@ -63,8 +66,8 @@ A = {
  # lasers and lights
  'Laser_02': ('Much tighter from the hip. Enemies see the beam', dict(laser=1, aim=.98)),
  'Laser_Green': ('Aim faster, tighter from the hip. Enemies see it', dict(laser=1, hip=1.3, aim=1.04)),
- 'Combo_Light': ('Laser and light together. Enemies see both', dict(laser=1, light=1, aim=.95)),
- 'Flashlight_02': ('Lights up dark rooms. Enemies see it', dict(light=1, aim=.99)), 'Light_Mini': ('Lights up dark rooms. Enemies see it', dict(light=1, aim=.99)),
+ 'Combo_Light': ('Laser and light together. Blinds enemies up close', dict(laser=1, light=1, aim=.95)),
+ 'Flashlight_02': ('Blinds enemies up close', dict(light=1, aim=.99)), 'Light_Mini': ('Blinds enemies up close', dict(light=1, aim=.99)),
  # magazines
  'Mag_AR_Ext': ('More rounds before you reload', dict(rounds=4/3, reload=.90, aim=.97, move=.99)), 'Mag_AK_Ext': ('More rounds before you reload', dict(rounds=4/3, reload=.90, aim=.97, move=.99)),
  'Mag_SMG_Ext': ('More rounds before you reload', dict(rounds=1.4, reload=.90, aim=.97, move=.99)), 'Mag_Pistol_Ext': ('More rounds before you reload', dict(rounds=1.5, reload=.90, aim=.97, move=.99)),
@@ -111,7 +114,7 @@ def check(table, dead=()):
             ids = [i for i in ids if i in A]
             for i in ids:
                 s, plain = score(A[i][1]), score({})
-                if slot not in ('Optic', 'Magnifier') and (all(a >= b for a, b in zip(s, plain)) or all(a <= b for a, b in zip(s, plain))): bad.append('%s: %s only %s' % (gun, i, 'gives' if s > plain else 'costs'))
+                if slot not in ('Optic', 'Magnifier', 'Canted') and (all(a >= b for a, b in zip(s, plain)) or all(a <= b for a, b in zip(s, plain))): bad.append('%s: %s only %s' % (gun, i, 'gives' if s > plain else 'costs'))
                 for j in ids:
                     t = score(A[j][1])
                     zoom = lambda n: (tuple(table['items'][n].get('times', [])), tuple(table['items'][n].get('zoom', []))) if n in table['items'] else None

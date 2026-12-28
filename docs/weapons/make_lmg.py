@@ -36,6 +36,8 @@ log('triangles', U.build_weapon_mesh(mesh, [unreal.load_asset(PART + p) for p in
 U.set_mesh_socket(mesh, 'MuzzleFlash', 'Grip_Bone', V(77.2, 0, 15.2), unreal.Rotator(0, 0, 0))
 # With the scope on, the front post would stand in its picture
 log('front post off:', len(U.mesh_polygons_in_tube(mesh, 0., 19.6, 3.1, 46., 54., True)))
+# The charging handle is a little longer than the pack's: two fingers have room on it, and it stays in sight next to the hand
+log('handle longer:', U.move_points(mesh, V(-6.2, 18.3, 11), V(-4, 20.2, 13), V(-2, 0, 0)))
 slot = mesh.materials[0]; slot.material_interface = skin; mesh.set_editor_property('materials', [slot])
 E.save_loaded_asset(mesh, False)
 
@@ -59,7 +61,7 @@ def fold(t):
     swing = 13. * math.sin(t * 62.) * step(.44, .50, t) * (1 - step(.60, .69, t)) + ring(t, .598, 14., 11., 22.) * (1 - step(.66, .70, t))
     return 105. * (1 - step(.695, .768, t)) + swing + 5. * math.sin(math.pi * step(.735, .775, t))
 FOLD_AT = V(6.9, 14, 5.3)
-def handle(t): return 7. * step(.886, .912, t) * (1 - rush(.928, .942, t, 1.5))
+def handle(t): return 7. * step(.880, .915, t) * (1 - rush(.924, .9375, t, 1.5))
 
 def about(point, axis, degrees):
     r = M.rotator_from_axis_and_angle(axis, degrees)
@@ -195,7 +197,7 @@ props = dict(
     # sound and reload
     shot_sounds=[S['Shot_%d' % i] for i in (1, 2, 3, 4)], shot_pitch=1., shot_volume=1., burst_tail=S['Tail'], fire_animation=fire_clip, reload_motion=reload_clip,
     reload_hand=[rkey(i / 240.) for i in range(241)],
-    reload_cues=[cue(.098, 'CoverOpen', .8, 6.), cue(.262, 'BoxOut', .85, 8.), cue(.47, 'BeltRattle', .55, 0.), cue(.586, 'BoxIn', 1., -9.), cue(.628, 'BoxOut', .6, 9.), cue(.70, 'BeltIn', .7, 3.), cue(.752, 'BeltRattle', .3, 0.), cue(.815, 'CoverShut', 1., 13.), cue(.884, 'Charge', .95, 6.), cue(.940, 'BoxIn', 0., 10.)],
+    reload_cues=[cue(.098, 'CoverOpen', .8, 6.), cue(.262, 'BoxOut', .85, 8.), cue(.47, 'BeltRattle', .55, 0.), cue(.586, 'BoxIn', 1., -9.), cue(.628, 'BoxOut', .6, 9.), cue(.70, 'BeltIn', .7, 3.), cue(.752, 'BeltRattle', .3, 0.), cue(.815, 'CoverShut', 1., 13.), cue(.876, 'Charge', .95, 6.), cue(.9375, 'BoxIn', 0., 10.)],
 )
 for k, v in props.items():
     try: c.set_editor_property(k, v)

@@ -22,7 +22,7 @@ RULES = {
     'most_damage_per_minute': 2000, 'most_kills_per_minute': 15,   # the second one is for the tasks of the day
     'most_per_minute_bots': 450, 'most_damage_per_minute_bots': 1000, 'most_kills_per_minute_bots': 8,   # alone or by two nobody else can say whether it is true: what a very good player does, not more
     'most_assists_per_minute': 8,
-    'most_per_day': 40000, 'most_per_day_bots': 20000,
+    'most_per_day': 40000, 'most_per_day_bots': 40000,   # only the XP of the player stops there: kills, camos, gun levels and tasks go on (2026-12-28: an evening with one friend was over after six matches)
     'shortest_match': 120,      # seconds
     'agree': 'all',             # all: one different report about a player and they get nothing. most: the majority counts
     'wait': 20,                 # seconds for the slow ones, once most of those who are still there have reported
@@ -512,12 +512,11 @@ class Levels(shop.Shop):
                     shot = sum(valued(k) * rules['kill'] + valued(h) * rules['headshot'] for k, h in guns.values()) if guns else kills * rules['kill'] * share
                     whole = shot + (assists * rules['assist'] + there / 60 * rules['minute'] + (0, rules['draw'], rules['win'])[won] * min(1., there / 120)) * share
                     xp = min(whole, there / 60 * most(''))
+                    part = xp / whole if whole > 0 else 0.   # what the pace of the match left of it; the guns get no more
                     left = self.left(player, few)
                     if xp > left: why = 'day is full'
                     elif not enough: why = 'unconfirmed'
-                    xp = max(0, min(xp, left))
-                    part = xp / whole if whole > 0 else 0.   # what the limits left of it; the guns get no more
-                    xp = int(xp)
+                    xp = int(max(0, min(xp, left)))
                     count = lambda n: int(n * part + 1e-6)
                     self.db.execute('update players set matches=matches+1, wins=wins+?, kills=kills+?, heads=heads+?, assists=assists+?, deaths=deaths+?, counted=max(counted,?) where id=?',
                                     (int(won == 2), count(kills), count(heads), count(assists), deaths, first, player))

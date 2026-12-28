@@ -62,10 +62,18 @@ private:
 	void Undo();
 	void Cover(class UMeshComponent* Part, const FVector4f& Frame, float Size);
 	static FVector2f HeartOf(const AWeapon& Gun, const FVector4f& Frame);
+	/** Whether the graphics card has what this camo needs. The first time on a computer it takes up to a second or more, and the engine would not draw the gun at all meanwhile */
+	bool IsReady(AWeapon* Gun, class UMaterialInterface* Look);
 
 	struct FCovered { TWeakObjectPtr<class UMeshComponent> Part; int32 Slot; TWeakObjectPtr<class UMaterialInterface> Own; };
 	TArray<FCovered> Covered;
 	UPROPERTY(Transient) TArray<TObjectPtr<class UMaterialInstanceDynamic>> Paints;
+	/** Never drawn: they only have the camo made ready, while the gun still looks as it was made */
+	UPROPERTY(Transient) TArray<TObjectPtr<class UMeshComponent>> Twins;
+	TWeakObjectPtr<class UMaterialInterface> Trying;
+	int32 TriedKinds = 0;
+	double TryingSince = 0.;
+	bool bWaiting = false;
 	bool bLiving = false;
 	float Heat = 0.f, Streak = 0.f, Rounds = 1.f, Health = 1.f, Head = 0.f, Kill = 0.f, Frost = 1.f, Beat = 0.f;
 	float Clock = 0.f, Warm = 0.f;   // Warm: where Heat is going

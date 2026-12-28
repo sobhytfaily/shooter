@@ -51,6 +51,9 @@ struct FSearchHands
 	/** Gone without a trace; the other gun comes up. A pistol leaves the one everybody starts with behind */
 	static void Remove(AShooterCharacter* Who, AWeapon* Gun);
 
+	/** A soldier with a weapon class at the start of a life: the pistol they began with makes room for these two */
+	static void Start(AShooterCharacter* Who, TSubclassOf<AWeapon> Small, TSubclassOf<AWeapon> Big, bool bFlash);
+
 	static void Keep(const AShooterCharacter* Who, FKeptThings& Out);
 	/** A soldier for a new round: full pockets and what was kept */
 	static void Arm(AShooterCharacter* Who, const FKeptThings& Kept);

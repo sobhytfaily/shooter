@@ -62,10 +62,11 @@ glass = unreal.load_asset(OUT + 'M_Attachment_Glass')
 
 # ---------------------------------------------------------------- the models
 def pack_path(n): a = n.split('/'); return MP + 'SM_Wep_Mod_%s_SM_Wep_Mod_%s' % (a[0], a[-1])
-def path_of(n): return OUT + 'Own/SM_' + n if n.startswith('UA_') else pack_path(n)
+NEWER = W + 'Renovated/Smooth/SM_'              # what was only ever made in the smooth style
+def path_of(n): return (OUT + 'Own/SM_' + n if E.does_asset_exist(OUT + 'Own/SM_' + n) else NEWER + n) if n.startswith('UA_') else pack_path(n)
 def model(src, clear=False):                     # an own copy, so the pack stays as it came
     global bad
-    if src.startswith(OUT + 'Own/'): return unreal.load_asset(src)
+    if src.startswith((OUT + 'Own/', NEWER)): return unreal.load_asset(src)
     n = 'SM_' + src.split('_SM_Wep_Mod_', 1)[1]
     if not E.does_asset_exist(src): log('MISSING', src); bad += 1; return None
     if not E.does_asset_exist(OUT + 'Models/' + n): E.duplicate_asset(src, OUT + 'Models/' + n)
@@ -76,8 +77,8 @@ def model(src, clear=False):                     # an own copy, so the pack stay
     return s
 pack = [str(a.package_name) for a in unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_path(MP[:-1], recursive=False) if '_Glass' in str(a.asset_name)]
 def lenses(n):
-    p = path_of(n)
-    if n.startswith('UA_'): return [p + '_Glass'] if 'glass' in UA[n] else []
+    n = {'UA_Magnifier_Top': 'UA_Magnifier'}.get(n, n); p = path_of(n)
+    if n.startswith('UA_'): return [p + '_Glass'] if 'glass' in UA.get(n, ()) else []
     return [g for g in sorted(pack) if g.startswith(p + '_Glass')]
 
 # ---------------------------------------------------------------- our own parts (UA_...): built from own_models.json, coloured by own_palette.png. own_models.py draws them.
@@ -191,12 +192,14 @@ for n, it in ITEMS.items():
     for p in it['pieces']:
         at = tf(p[1], p[2])
         if len(p) > 3 and p[3] == 'front': at = then(at, fronts[n]) if n in fronts else at
-        ps.append(piece(model(path_of(p[0])), at)); ps[-1].set_editor_property('stays', len(p) > 3 and p[3] == 'front'); ps += [piece(model(l, True), at, True) for l in lenses(p[0])]
+        ps.append(piece(model(path_of(p[0])), at)); ps[-1].set_editor_property('stays', len(p) > 3 and p[3] == 'front'); mine = [ps[-1]] + [piece(model(l, True), at, True) for l in lenses(p[0])]; ps += mine[1:]
+        for q in mine: q.set_editor_property('folds', len(p) > 3 and p[3] == 'fold')
     was = d.get_editor_property('sight'); sight = unreal.AttachSight()
     fill(sight, reticle=was.get_editor_property('reticle'), reticle_tone=was.get_editor_property('reticle_tone'))   # attachment_stats.py sets them: not lost when only this one runs
     if 'sight' in it:
         z, y, r = it['sight']; zoom, times = it.get('zoom'), it.get('times'); side = it['pieces'][0][2][0] if it['pieces'] else 0
         fill(sight, sight=True, middle=V(side, y, z), dot=bool(it.get('dot', 1)))
+        if 'lean' in it: fill(sight, lean=float(it['lean']), middle=tf(*it['pieces'][1][1:3]).transform_location(V(0, y, z)))
         if zoom: fill(sight, fov=float(zoom[0]), label=zoom[1], opening=r)
         if times: fill(sight, scope_times=times, sound=own.get_editor_property('scope_in_sound'), out_sound=own.get_editor_property('scope_out_sound'))
     hold = unreal.AttachHold()
@@ -220,6 +223,7 @@ if not any(isinstance(o, unreal.StaticMeshComponent) and str(o.get_name()).start
 src = MP + 'SM_Wep_Preset_A_Rifle_01_SM_Wep_Preset_A_Rifle_01_Sight'
 if not E.does_asset_exist(OUT + 'Models/SM_M4_Sight'): E.duplicate_asset(src, OUT + 'Models/SM_M4_Sight')
 m4 = unreal.load_asset(OUT + 'Models/SM_M4_Sight'); m4.set_material(0, unreal.load_asset(W + 'Meshes/MI_M4A1')); E.save_loaded_asset(m4, False)
+if E.does_asset_exist(W + 'Renovated/SM_M4_Sight'): m4 = unreal.load_asset(W + 'Renovated/SM_M4_Sight')      # the renovated one, with its own material
 for h, o in objects(bp):
     if isinstance(o, unreal.StaticMeshComponent):
         g12 = 1.2; at = V(0, 2.4 - .88 * (g12 - 1) * 11, 3.2 - .88 * (g12 - 1) * 13.9)       # grown a fifth on its rail: see make_ar.py
@@ -242,6 +246,7 @@ for gun, g in GUNS.items():
     c.set_editor_property('bare', [DA[n] for n in g.get('bare', [])])      # its iron sights, while nothing else is in that place
     c.set_editor_property('mounts', ms); c.set_editor_property('attach_skin', unreal.load_asset(W + 'Meshes/' + g['skin']) if 'skin' in g else None)
     log(gun, 'saved', E.save_loaded_asset(bp, False), 'fits', sum(len(m.get_editor_property('fits')) for m in ms))
+exec(open(ROOT + 'docs/weapons/use_smooth_attachments.py', encoding='utf-8').read(), dict(__name__='smooth'))      # the renovated models on top
 log('DONE, problems:', bad)
 
 T = ITEMS = DA = QUIET = fits = fronts = shot = near = skin = glass = own = bp = c = m4 = ms = ua_skin = d = ps = sight = hold = f = h = o = fs = m = hs = gunpart = sub = own_mesh = None; import gc; gc.collect(); unreal.SystemLibrary.collect_garbage()

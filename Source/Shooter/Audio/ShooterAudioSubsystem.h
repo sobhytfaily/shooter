@@ -67,6 +67,14 @@ public:
 	/** A bullet that missed the listener. Close is 1 at the ear, 0 at the edge of hearing */
 	void PlayFlyby(const FVector& Passed, float Close);
 	bool HasSet(FName Set) const { return Sets.Contains(Set); }
+	/** A gun that was let go meets the ground */
+	void PlayFall(const class AWeapon* Gun, float Volume);
+	/** A body goes down */
+	void PlayDown(const FVector& At, float Volume) { PlayWorld(TEXT("Down"), At, Volume, ECarry::Close); }
+	/** The sound of a hand on this gun, by its short name (Lift, Rest, Pull ...): its own, its family's, or one that all share. Null: there is none */
+	USoundBase* Hand(FName What, const class AWeapon* Gun) { return Take(HasSet(What) ? What : SetOf(*What.ToString(), Gun)); }
+	/** Another take of the same thing, if there are any (SW_AR_MagIn, or SW_Rest_AR_1: one of the set Rest_AR), so that no two reloads sound the same */
+	USoundBase* Another(USoundBase* Sound);
 	/** Distance model for clothes, jumps, grenade pins: everything on a body that brings none of its own */
 	USoundAttenuation* GetBodyAttenuation() const { return BodyAttenuation; }
 	USoundAttenuation* GetStepAttenuation(EStepPace Pace) const { return StepAttenuation[(uint8)Pace]; }

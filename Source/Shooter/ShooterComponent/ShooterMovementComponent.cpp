@@ -185,7 +185,9 @@ bool UShooterMovementComponent::IsMovingOnGround() const
 
 float UShooterMovementComponent::GetMaxBrakingDeceleration() const
 {
-	return IsSliding() ? 0.f : Super::GetMaxBrakingDeceleration();   // slide slows by friction only
+	if (IsSliding()) return 0.f;   // slide slows by friction only
+	const AShooterCharacter* Shooter = Cast<AShooterCharacter>(CharacterOwner);
+	return Shooter && Shooter->IsUsingBomb() ? 6000.f : Super::GetMaxBrakingDeceleration();   // down on the knee out of a run
 }
 
 float UShooterMovementComponent::GetSlideEnterSpeed() const
@@ -197,6 +199,7 @@ float UShooterMovementComponent::GetSlideEnterSpeed() const
 bool UShooterMovementComponent::CanStartSlide() const
 {
 	if (!CharacterOwner || !UpdatedComponent) return false;
+	if (const AShooterCharacter* Shooter = Cast<AShooterCharacter>(CharacterOwner); Shooter && Shooter->IsUsingBomb()) return false;   // kneeling down to the bomb is no slide
 	if (MovementMode != MOVE_Walking && MovementMode != MOVE_NavWalking) return false;
 	const UWorld* World = GetWorld();
 	const bool bFastNow = Velocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed());
@@ -219,7 +222,7 @@ void UShooterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSe
 	}
 	// Crouch pressed mid-jump: the slide waits for the ground (crouching in the air used to land plain crouched)
 	if (IsFalling() && bWantsToCrouch && !bCrouchWanted) { bSlideOnLand = true; SlideOnLandSpeed = Velocity.Size2D(); }
-	if (!bWantsToCrouch) bSlideOnLand = false;
+	if (!bWantsToCrouch) bSlideOnLand = bSlideGoesOn = false;
 	bCrouchWanted = bWantsToCrouch;
 	if (bJustLanded)
 	{
@@ -228,13 +231,18 @@ void UShooterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSe
 		const bool bReady = World == nullptr || World->GetTimeSeconds() - LastSlideEndTime >= SlideCooldown;
 		const FVector Dir = LandVelocity.GetSafeNormal2D();
 		const bool bForward = UpdatedComponent && FVector::DotProduct(Dir, UpdatedComponent->GetForwardVector().GetSafeNormal2D()) > 0.2f;
-		if (bSlideOnLand && bWantsToCrouch && (MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking) && bReady && bForward
+		if (bSlideGoesOn && bWantsToCrouch && (MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking) && LandVelocity.SizeSquared2D() > FMath::Square(SlideExitSpeed))
+		{
+			Velocity = FVector(LandVelocity.X, LandVelocity.Y, 0.f);
+			SetMovementMode(MOVE_Custom, CMOVE_Slide);
+		}
+		else if (bSlideOnLand && bWantsToCrouch && (MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking) && bReady && bForward
 			&& LandVelocity.SizeSquared2D() >= FMath::Square(GetSlideEnterSpeed() * 0.9f))
 		{
 			Velocity = Dir * (LandVelocity.Size2D() + GetSlidePush());
 			SetMovementMode(MOVE_Custom, CMOVE_Slide);
 		}
-		bSlideOnLand = false;
+		bSlideOnLand = bSlideGoesOn = false;
 	}
 	const bool bFreshCrouch = bWantsToCrouch && !IsCrouching();
 	if (bFreshCrouch && CanStartSlide())
@@ -289,6 +297,27 @@ void UShooterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMove
 	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
 }
 
+float UShooterMovementComponent::GetSlopeAhead(const FVector& Way) const
+{
+	const FVector Feet = UpdatedComponent->GetComponentLocation() - FVector(0.f, 0.f, CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SlideSlope), false, CharacterOwner);
+	FCollisionResponseParams Response;
+	InitCollisionParams(Params, Response);
+	auto Height = [&](float Ahead, double& Z)
+	{
+		const FVector At = Feet + Way * Ahead;
+		FHitResult Hit;
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, At + FVector(0.f, 0.f, MaxStepHeight), At - FVector(0.f, 0.f, 110.f), UpdatedComponent->GetCollisionObjectType(), Params, Response) || Hit.bStartPenetrating || !IsWalkable(Hit)) return false;
+		Z = Hit.ImpactPoint.Z;
+		return true;
+	};
+	// Over two or three steps, so that it is even whichever part of a step the feet are on
+	double Near[2], Far[2];
+	if (!Height(-10.f, Near[0]) || !Height(5.f, Near[1]) || !Height(75.f, Far[0]) || !Height(90.f, Far[1])) return 0.f;
+	const float Slope = float(Far[0] + Far[1] - Near[0] - Near[1]) * 0.5f / 85.f;
+	return FMath::Abs(Slope) < 0.12f ? 0.f : FMath::Clamp(Slope, -1.f, 1.f);
+}
+
 void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 {
 	if (DeltaTime < MIN_TICK_TIME) return;
@@ -299,9 +328,17 @@ void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	FindFloor(UpdatedComponent->GetComponentLocation(), Floor, false);
 	// Seen on other machines, a slide starts and ends when the server says so
 	const bool bWatched = CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
-	if ((!bWantsToCrouch && !bWatched) || !Floor.IsWalkableFloor())
+	const AShooterCharacter* Shooter = Cast<AShooterCharacter>(CharacterOwner);
+	const bool bCut = Shooter && Shooter->IsUsingBomb();   // down on the knee, not past it
+	if (((!bWantsToCrouch || bCut) && !bWatched) || !Floor.IsWalkableFloor())
 	{
-		if (Floor.IsWalkableFloor()) ExitSlide(); else SetMovementMode(MOVE_Falling);
+		if (Floor.IsWalkableFloor()) ExitSlide();
+		else
+		{
+			bSlideOnLand = bSlideGoesOn = bWantsToCrouch;
+			SlideOnLandSpeed = Velocity.Size2D();
+			SetMovementMode(MOVE_Falling);
+		}
 		StartNewPhysics(DeltaTime, Iterations);
 		return;
 	}
@@ -310,9 +347,24 @@ void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 
 	RestorePreAdditiveRootMotionVelocity();
 
-	// Gravity along the slope (nothing on flat ground), then keep the velocity in the floor plane
+	// Keep the velocity in the floor plane, then gravity along the slope (nothing on flat ground). Going down the speed over the ground stays:
+	// bent into the plane it lost some of it at every edge, and on rough ground a slide died within a few steps
+	const FVector Bent = FVector::VectorPlaneProject(Velocity, FloorNormal);
+	const FVector Level(Velocity.X, Velocity.Y, 0.f);
+	const double Fall = -(Level | FloorNormal) / FMath::Max(FloorNormal.Z, 0.1);
+	Velocity = Fall <= 0. ? FVector(Level.X, Level.Y, Fall) : Bent;
 	Velocity += FVector::VectorPlaneProject(FVector(0.f, 0.f, -SlideGravity), FloorNormal) * DeltaTime;
-	Velocity = FVector::VectorPlaneProject(Velocity, FloorNormal);
+	// Each step of a flight of stairs is level: on the floor alone a slide slowed down on it as on a plain and stopped halfway.
+	// The flight as a whole pulls like a ramp of its steepness, and brakes on the way up
+	if (FloorNormal.Z > 0.995f)
+	{
+		const FVector Way = Velocity.GetSafeNormal2D();
+		if (const float Slope = Way.IsZero() ? 0.f : GetSlopeAhead(Way); Slope != 0.f)
+		{
+			const float Pull = SlideGravity * -Slope / (1.f + Slope * Slope) * DeltaTime;
+			Velocity = Way * FMath::Max(Velocity.Size2D() + Pull, 1.f);
+		}
+	}
 
 	// Light steering: turn the slide toward the sideways part of the input without adding speed
 	if (!HasAnimRootMotion() && !CurrentRootMotion.HasOverrideVelocity())
@@ -338,15 +390,27 @@ void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	FHitResult Hit(1.f);
 	const FVector Delta = Velocity * DeltaTime;
 	SafeMoveUpdatedComponent(Delta, OldRotation, true, Hit);
-	if (Hit.Time < 1.f)
+	bool bStepped = false;
+	if (Hit.IsValidBlockingHit())
 	{
-		HandleImpact(Hit, DeltaTime, Delta);
-		SlideAlongSurface(Delta, 1.f - Hit.Time, Hit.Normal, Hit, true);
+		// A lip in the floor or a low step: over it, as walking does. It used to stop a slide dead
+		if (!IsWalkable(Hit) && CanStepUp(Hit))
+		{
+			const TGuardValue<float> Low(MaxStepHeight, FMath::Min(MaxStepHeight, SlideStepHeight));
+			bStepped = StepUp(GetGravityDirection(), Delta * (1.f - Hit.Time), Hit);
+		}
+		if (!bStepped)
+		{
+			HandleImpact(Hit, DeltaTime, Delta);
+			SlideAlongSurface(Delta, 1.f - Hit.Time, Hit.Normal, Hit, true);
+		}
 	}
+	else if (Hit.bStartPenetrating) SlideAlongSurface(Delta, 1.f, Hit.Normal, Hit, true);
 
 	if (!bJustTeleported && !HasAnimRootMotion() && !CurrentRootMotion.HasOverrideVelocity())
 	{
 		Velocity = (UpdatedComponent->GetComponentLocation() - OldLocation) / DeltaTime;
+		if (bStepped) Velocity.Z = 0.f;   // lifted, not thrown
 	}
 
 	// Stick to the ground when going over small bumps, then decide whether to keep sliding
@@ -360,6 +424,9 @@ void UShooterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	}
 	else
 	{
+		// Over an edge: it goes on where it comes down
+		bSlideOnLand = bSlideGoesOn = bWantsToCrouch;
+		SlideOnLandSpeed = Velocity.Size2D();
 		SetMovementMode(MOVE_Falling);
 	}
 }
@@ -436,6 +503,6 @@ bool UShooterMovementComponent::CanWalkOffLedges() const
 bool UShooterMovementComponent::CanCrouchInCurrentState() const
 {
 	// A slide waiting for the ground keeps the body up through the jump; it goes down into the slide on landing
-	if (IsFalling() && bSlideOnLand && SlideOnLandSpeed >= GetSlideEnterSpeed() * 0.9f) return false;
+	if (IsFalling() && bSlideOnLand && !bSlideGoesOn && SlideOnLandSpeed >= GetSlideEnterSpeed() * 0.9f) return false;
 	return Super::CanCrouchInCurrentState();
 }

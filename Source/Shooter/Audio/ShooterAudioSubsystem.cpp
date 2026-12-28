@@ -139,11 +139,12 @@ void UShooterAudioSubsystem::LoadSets()
 	// Whatever lies in the folder is a take: adding one needs no code
 	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
 #if WITH_EDITOR
-	Registry.ScanPathsSynchronous({ TEXT("/Game/Sound/Pro"), TEXT("/Game/Sound/Knife") });
+	Registry.ScanPathsSynchronous({ TEXT("/Game/Sound/Pro"), TEXT("/Game/Sound/Knife"), TEXT("/Game/Sound/Hands") });
 #endif
 	TArray<FAssetData> Found;
 	Registry.GetAssetsByPath(TEXT("/Game/Sound/Pro"), Found);
 	Registry.GetAssetsByPath(TEXT("/Game/Sound/Knife"), Found);   // Knife_Draw_1, Knife_Swing_1..4, Knife_Stab_1..2, Knife_HitBody_1..3, Knife_HitWall_1..3, Knife_Away_1
+	Registry.GetAssetsByPath(TEXT("/Game/Sound/Hands"), Found);   // what the hands do with each gun: docs/sound/make_hands.py
 	TArray<FSoftObjectPath> Paths;
 	for (const FAssetData& Each : Found) Paths.Add(Each.ToSoftObjectPath());
 	if (Paths.Num() == 0) { UE_LOG(LogHeard, Warning, TEXT("No sounds in /Game/Sound/Pro")); return; }
@@ -426,6 +427,15 @@ const TCHAR* UShooterAudioSubsystem::FloorUnder(const AShooterCharacter* Who)
 	return Floor;
 }
 
+USoundBase* UShooterAudioSubsystem::Another(USoundBase* Sound)
+{
+	if (Sound == nullptr) return nullptr;
+	FString Name = Sound->GetName(), Number;
+	if (!Name.RemoveFromStart(TEXT("SW_"))) return Sound;
+	if (HasSet(*Name)) return Take(*Name);
+	return Name.Split(TEXT("_"), &Name, &Number, ESearchCase::CaseSensitive, ESearchDir::FromEnd) && Number.IsNumeric() && HasSet(*Name) ? Take(*Name) : Sound;
+}
+
 USoundBase* UShooterAudioSubsystem::Take(FName Set)
 {
 	FSoundTakes* Found = Sets.Find(Set);
@@ -466,6 +476,11 @@ void UShooterAudioSubsystem::PlayBody(AShooterCharacter* Who, FName Set, float V
 	const float Loud = OwnVolume * FMath::FRandRange(0.88f, 1.f), Tone = Pitch * FMath::FRandRange(0.97f, 1.03f);
 	if (Held) *Held = UGameplayStatics::SpawnSound2D(Who, Sound, Loud, Tone);
 	else UGameplayStatics::PlaySound2D(Who, Sound, Loud, Tone);
+}
+
+void UShooterAudioSubsystem::PlayFall(const AWeapon* Gun, float Volume)
+{
+	if (Gun) PlayWorld(SetOf(TEXT("Fall"), Gun), Gun->GetActorLocation(), Volume, ECarry::Close);
 }
 
 bool UShooterAudioSubsystem::PlayBlast(const FVector& At, const TCHAR* Kind)

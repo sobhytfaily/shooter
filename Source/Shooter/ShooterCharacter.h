@@ -51,6 +51,11 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void PostInitializeComponents() override;
 	virtual void Landed(const FHitResult& Hit) override;
+	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+	/** The clothes of somebody who kneels or gets up */
+	void HearKneel(FName Set);
+	double KneelHeard = 0.;
 	virtual void OnRep_PlayerState() override;
 	virtual void OnRep_Controller() override;
 	/** Also before the player state has arrived, when the base class still says no */
@@ -316,7 +321,7 @@ public:
 
 	// Properly play sounds with spatial audio. From, For: only this part of it, seconds (0: to its end)
 	UFUNCTION(BlueprintCallable, Category = "Audio")
-	void PlayCharacterSound(USoundBase* Sound, float VolumeMultiplier = 1.0f, bool bWithMovement = false, float From = 0.f, float For = 0.f);
+	void PlayCharacterSound(USoundBase* Sound, float VolumeMultiplier = 1.0f, bool bWithMovement = false, float From = 0.f, float For = 0.f, float Pitch = 1.f);
 
 	UFUNCTION(Server, Reliable)
 		void ServerLeaveGame();
@@ -342,6 +347,10 @@ protected:
 	void LookUp(float Value);
 	void EquipButtonPressed();
 	void EquipButtonReleased();
+	/** Plants or defuses if that is possible here and now, also straight out of a run */
+	bool TryUseBomb();
+	bool bUseHeld = false;
+	float NextUseTry = 0.f;
 	/** Search and Destroy: planting or defusing while the use key is held */
 	UFUNCTION(Server, Reliable)
 	void ServerUseBomb(bool bUse);
@@ -475,6 +484,9 @@ private:
 	TWeakObjectPtr<class AWeapon> InspectGun;
 	bool CanInspect() const;
 	void UpdateInspect(float DeltaTime);
+	/** The left hand goes where a folded magnifier hangs: it pushes it up on its way and back when it is done */
+	void UpdateMagnifier();
+	TWeakObjectPtr<class AWeapon> MagnifierGun;
 	void StartInspect(bool bOver);
 	UFUNCTION(Server, Reliable)
 	void ServerInspect(bool bOver);
@@ -496,11 +508,15 @@ private:
 	FVector2D RecoilMoved = FVector2D::ZeroVector;     // the sum of all of it
 	float RecoilRestAt = 0.f;
 	FRotator ViewAfterRecoil = FRotator::ZeroRotator;
-	/** Look speed while aiming, against the hip */
-	float GetAimLookScale() const;
 	float CachedAimSensitivity = 1.f;      // mouse
 	float CachedPadAimSensitivity = 1.f;
 	float CachedPadSensitivity = 1.f;
+	/** On top of the aiming sensitivity while looking through 2x to 4x, 5x to 8x, more */
+	float CachedScopeSensitivity[3] = { 1.f, 1.f, 1.f };
+	float CachedPadScopeSensitivity[3] = { 1.f, 1.f, 1.f };
+public:
+	static constexpr const TCHAR* ScopeSensitivityKeys[3] = { TEXT("ScopeSensitivityLow"), TEXT("ScopeSensitivityMid"), TEXT("ScopeSensitivityHigh") };
+private:
 	bool bInvertMouseY = false;
 	bool bInvertPadY = false;
 	bool bSwapSticks = false;
@@ -920,6 +936,8 @@ private:
 public:
 	/** Re-reads MouseSensitivity from GameUserSettings.ini into the cached value. */
 	void RefreshMouseSensitivity();
+	/** Look speed while aiming, against the hip */
+	float GetAimLookScale() const;
 	void SpawnDefaultWeapon();
 	TSubclassOf<AWeapon> GetSidePistol();
 	/** Server: gives the pistol of the side the player is on, once that is known or has changed */

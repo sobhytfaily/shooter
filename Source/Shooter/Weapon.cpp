@@ -19,6 +19,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimationAsset.h"
+#include "Weapon/SpentShells.h"
 #include "Weapon/BulletShell.h"
 #include "Weapon/LaserBeam.h"
 #include "Engine/SkeletalMeshSocket.h"
@@ -77,6 +78,7 @@ void AWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 	DOREPLIFETIME(AWeapon, Camo);
 	DOREPLIFETIME(AWeapon, CamoOf);
 	DOREPLIFETIME(AWeapon, CamoDamage);
+	DOREPLIFETIME_CONDITION(AWeapon, AimView, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(AWeapon, bUseServerSideRewind, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AWeapon, Ammo, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AWeapon, WorldSize, COND_InitialOnly);
@@ -222,7 +224,8 @@ float AWeapon::ShowReload(float Load)
 	{
 		if (Cue.At > Load || Cue.At <= ReloadShown || (Cue.bEmptyOnly && !bEmptyReload)) continue;
 		Jolt += Cue.Jolt;
-		PlayHandling(Cue.Sound, Cue.Volume, LoadsShells() ? FMath::FRandRange(0.94f, 1.05f) : FMath::FRandRange(0.98f, 1.02f));
+		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+		PlayHandling(Audio ? Audio->Another(Cue.Sound) : Cue.Sound.Get(), Cue.Volume, LoadsShells() ? FMath::FRandRange(0.94f, 1.05f) : FMath::FRandRange(0.98f, 1.02f));
 	}
 	ReloadShown = Load;
 	return Jolt;
@@ -838,12 +841,15 @@ void AWeapon::OnWeaponStateSet()
 	switch (WeaponState)
 	{
 	case EWeaponState::EWS_Equipped:
+		if (HasAuthority() && bFromClass) SetLifeSpan(0.f);
 		OnWeaponEquipped();
 		break;
 	case EWeaponState::EWS_Dropped:
+		SetAimView(0);   // whoever takes it next starts with the main sight, on every machine
 		OnWeaponDropped();
 		break;
 	case EWeaponState::EWS_EquippedSecondary:
+		if (HasAuthority() && bFromClass) SetLifeSpan(0.f);
 		OnEquippedSecondary();
 		break;
 	}
@@ -999,6 +1005,7 @@ void AWeapon::OnWeaponEquipped()
 
 void AWeapon::OnWeaponDropped()
 {
+	if (HasAuthority() && bFromClass) SetLifeSpan(45.f);   // nobody made room for it: every life brings a new one
 	TakeWorldSize();
 	if (HasAuthority())
 	{
@@ -1116,6 +1123,10 @@ void AWeapon::WatchFall()
 	FallAt = Now;
 	FallSpeed = Speed.Z;
 	if (bFirst || Pushed < FMath::Max(Pull * 0.7, 8.)) return;
+	if (UShooterAudioSubsystem* Audio = Pushed > 60. && GetNetMode() != NM_DedicatedServer ? UShooterAudioSubsystem::Get(this) : nullptr)
+	{
+		Audio->PlayFall(this, FMath::GetMappedRangeValueClamped(FVector2D(60., 600.), FVector2D(0.35, 1.), Pushed));
+	}
 	SetGrip(true);
 	WeaponMesh->SetAllPhysicsLinearVelocity(FVector(Speed.X * 0.2, Speed.Y * 0.2, FMath::Min(Speed.Z, 0.)));
 	WeaponMesh->SetAllPhysicsAngularVelocityInDegrees(WeaponMesh->GetPhysicsAngularVelocityInDegrees() * 0.2);
@@ -1148,16 +1159,33 @@ void AWeapon::PullBolt()
 void AWeapon::EjectShell()
 {
 	if (BulletShellClass == nullptr || WeaponMesh == nullptr || GetWorld() == nullptr || WeaponState != EWeaponState::EWS_Equipped) return;
-	if (const USkeletalMeshSocket* AmmoEject = WeaponMesh->GetSocketByName(FName("AmmoEject")))
+	ASpentShells::Throw(this);
+}
+
+void AWeapon::KeepSpent()
+{
+	// The shot itself is over, the bolt in the same clip has not begun to move (docs/props/make_bolt.py)
+	if (WeaponMesh && bSpentInside) WeaponMesh->Stop();
+}
+
+void AWeapon::ReloadPulls(float Time)
+{
+	constexpr float Back = 2.0f;   // the "part" line of HandShapes.inl
+	if (!HasBolt() || Time < Back || ReloadHeard >= Back) return;
+	if (bSpentInside)
 	{
-		const FTransform At = GetEffectTransform(AmmoEject->GetSocketTransform(WeaponMesh));
-		GetWorld()->SpawnActor<ABulletShell>(BulletShellClass, At.GetLocation(), At.GetRotation().Rotator());
+		bSpentInside = false;
+		EjectShell();
+		UE_LOG(LogTemp, Verbose, TEXT("[Bolt] %s spent case out with the reload"), *GetName());
 	}
+	// Only the owner and the server are told the rounds. For everybody else the magazine is full now, or each shot after this one would look like the last
+	const APawn* Holder = Cast<APawn>(GetOwner());
+	if (!HasAuthority() && !(Holder && Holder->IsLocallyControlled())) Ammo = MagCapacity;
 }
 
 float AWeapon::GetBoltAge() const
 {
-	const float Age = HasBolt() && GetWorld() ? GetWorld()->GetTimeSeconds() - FiredAt : -1.f;
+	const float Age = HasBolt() && !bSpentInside && GetWorld() ? GetWorld()->GetTimeSeconds() - FiredAt : -1.f;
 	return Age < 1.4f ? Age : -1.f;
 }
 
@@ -1213,6 +1241,8 @@ void AWeapon::Fire(const FVector& HitTarget)
 		}
 	}
 	SpendRound();
+	bSpentInside = HasBolt() && IsEmpty();
+	if (bSpentInside) GetWorldTimerManager().SetTimer(ShellTimer, this, &AWeapon::KeepSpent, 0.4f, false);
 	// The last rounds of a magazine ring hollow: the shooter hears it running out
 	if (AShooterCharacter* Mine = Cast<AShooterCharacter>(GetOwner()); Mine && Mine->IsLocallyControlled() && Mine->IsPlayerControlled() && MagCapacity >= 6)
 	{
@@ -1220,13 +1250,19 @@ void AWeapon::Fire(const FVector& HitTarget)
 		constexpr float From = 0.24f;
 		if (UShooterAudioSubsystem* Audio = Left < From ? UShooterAudioSubsystem::Get(this) : nullptr) Audio->PlayGun(Mine, this, TEXT("Low"), 0.f, FMath::Lerp(0.85f, 0.25f, Left / From), FMath::Lerp(1.05f, 0.97f, Left / From));
 	}
+	bool bStaysOpen = !LastFireAnimation && IsEmpty();
 	if (LastFireAnimation && IsEmpty())
 	{
 		WeaponMesh->PlayAnimation(LastFireAnimation, false);   // the slide stays open
-		PlayHandling(SlideOpenSound);
+		bStaysOpen = true;
 	}
 	if (IsEmpty()) UE_LOG(LogTemp, Verbose, TEXT("[Heard] %s last round"), *GetName());
-	if (!LastFireAnimation && IsEmpty()) PlayHandling(SlideOpenSound);
+	if (bStaysOpen && SlideOpenSound)
+	{
+		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+		USoundBase* Open = Audio ? Audio->Hand(TEXT("Open"), this) : nullptr;
+		PlayHandling(Open ? Open : SlideOpenSound.Get(), 1.f, FMath::FRandRange(0.98f, 1.02f));
+	}
 	if (AfterShotSound && GetNetMode() != NM_DedicatedServer) GetWorldTimerManager().SetTimer(AfterShotTimer, this, &AWeapon::PlayAfterShot, AfterShotDelay, false);
 	// Bot hearing (T-0021): gunshots are loud and carry far. Server only; AI runs on the server.
 	if (HasAuthority())

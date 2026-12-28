@@ -2,6 +2,8 @@
 // Everything in cm. Gun axes: X left, Y barrel, Z up. A direction says where the top of the thing points: up, down, left, right, or turn (backwards).
 // items: pieces [mesh of the pack without SM_Wep_Mod_, direction, [x, y, z], "glass"/"front"], z = 0 is the foot on the rail.
 // A piece that starts with UA_ is one of our own, built by own_models.py.
+// No second sight on the LMG: its carry handle stands right where one would look through.
+// "fold" after a piece: it folds to the left with the magnifier. "lean": degrees the sight leans to the right of the gun, measured on the second piece.
 // Items that are in no set and no "fits" are not used any more (they stay for the files that exist).
 // Only what makes sense on a gun fits it (the user, 2026-12-24): no magnifying scopes on the shotgun, nothing rifle sized on small guns, no torch on the sniper.
 // guns: mounts with size (or [x, y, z]), "pitch" (degrees, muzzle side up), foot, direction; "eye" = the lowest a sight may stand (own sights and barrel parts would be in its window): lower ones get a riser. "hides": the part of the gun (name of a material slot) that goes away, OwnStock comes from split_stocks.py.
@@ -37,7 +39,7 @@ module.exports =
  "Irons_LMG": {"label": "Iron Sights", "slot": "Optic", "icon": "Irons_01", "pieces": [["A_Ironsight_Rear_01", "up", [0,0,0]], ["A_Ironsight_Front_01", "up", [0,0,0], "front"]], "sight": [4.62, 0, 0.8], "dot": 0},
  "Irons_Own": {"label": "Iron Sights", "slot": "Optic", "pieces": [], "sight": [0, 0, 0], "dot": 0},
 
- "Magnifier": {"label": "Flip Magnifier 3x", "slot": "Magnifier", "pieces": [["UA_Magnifier", "up", [0,0,0]]], "sight": [6.35, -9.0, 1.85], "zoom": [29, "3x"]},
+ "Magnifier": {"label": "Flip Magnifier 3x", "slot": "Magnifier", "pieces": [["UA_Magnifier_Foot", "up", [0,0,0]], ["UA_Magnifier_Top", "up", [0,0,0], "fold"]], "sight": [6.35, -9.0, 1.85], "zoom": [29, "3x"]},
 
  "Silencer_01": {"label": "Silencer", "slot": "Muzzle", "pieces": [["UA_Silencer_01", "up", [0,0,0]]], "end": 21.1, "silent": 1},
  "Silencer_02": {"label": "Heavy Silencer", "slot": "Muzzle", "pieces": [["UA_Silencer_02", "up", [0,0,0]]], "end": 23.5, "silent": 1},
@@ -67,7 +69,9 @@ module.exports =
 
  "Canted_Irons_01": {"label": "Canted Irons", "slot": "Canted", "pieces": [["A_Ironsight_Rear_Canted_01", "up", [0,0,0]], ["A_Ironsight_Front_Canted_01", "up", [0,0,0], "front"]]},
  "Canted_Irons_02": {"label": "Canted Irons (round)", "slot": "Canted", "pieces": [["A_Ironsight_Rear_Canted_02", "up", [0,0,0]], ["A_Ironsight_Front_Canted_01", "up", [0,0,0], "front"]]},
- "Canted_Dot": {"label": "Canted Dot", "slot": "Canted", "pieces": [["Rail_Canted_01", "up", [0,0,0]], ["Reddot_05", "tilt", [-3.9,0,0.5]]]},
+ "Canted_Dot": {"label": "Canted Micro Dot", "slot": "Canted", "pieces": [["UA_Canted_Mount", "up", [0,0,0]], ["UA_Reddot_01", "tilt", [-3.45,0,1.45]]], "sight": [4.65, 0, 1.2], "lean": 45},
+ "Canted_Reflex": {"label": "Canted Reflex", "slot": "Canted", "pieces": [["UA_Canted_Mount", "up", [0,0,0]], ["UA_Reddot_04", "tilt", [-3.45,0,1.45]]], "sight": [3.835, 0, 1.5], "lean": 45},
+ "Canted_Big": {"label": "Canted Big Dot", "slot": "Canted", "pieces": [["UA_Canted_Mount", "up", [0,0,0]], ["UA_Reddot_05", "tilt", [-3.45,0,1.45]]], "sight": [3.595, 0, 1.0], "lean": 45},
 
  "RailCover_01": {"label": "Rail Cover S", "slot": "Extra", "pieces": [["RailCover_01", "up", [0,0,-3.2]]]},
  "RailCover_02": {"label": "Rail Cover M", "slot": "Extra", "pieces": [["RailCover_02", "up", [0,0,-3.2]]]},
@@ -171,6 +175,7 @@ module.exports =
  "pistolbrakes": ["MuzzleBrake_02", "Comp_Linear", "Brake_Ported"],
  "shotgunmuzzles": ["MuzzleBrake_02", "Breacher", "Brake_Ported", "Silencer_Can", "Silencer_02"],
  "bipods": ["Bipod_01", "Bipod_02", "Bipod_03"],
+ "canted": ["Canted_Dot", "Canted_Reflex", "Canted_Big"],
  "sides": ["Laser_02", "Flashlight_02", "Combo_Light", "Laser_Green"],
  "charms": ["Charm_Tags", "Charm_Skull", "Charm_Bullet", "Charm_Dice", "Charm_Grenade", "Charm_Ace", "Charm_Bolt", "Charm_Cat", "Charm_Duck", "Charm_Star", "Charm_Eight"]
 },
@@ -179,6 +184,7 @@ module.exports =
   {"slot": "Optic", "at": [0, 11, 15.9], "size": 0.95, "eye": 20.6, "front": [0, 36, 15.7], "replaces": ["Sight"], "fits": ["dots", "combat", "long"]},
   {"slot": "Optic", "at": [0, 5.0, 15.65], "size": 0.95, "eye": 0, "front": [0, 35.0, 15.45], "replaces": ["Sight"], "fits": ["Irons_01", "Irons_02"]},
   {"slot": "Magnifier", "at": [0, 3.6, 15.9], "size": 0.8, "fits": ["Magnifier"]},
+  {"slot": "Canted", "at": [0, 26, 15.9], "size": 0.9, "fits": ["canted"]},
   {"slot": "Muzzle", "at": [0, 60.9, 12.0], "size": 0.88, "fits": ["silencers", "brakes"], "tweak": {"MuzzleBrake_04": [0, 0, 0, 1.25]}},
   {"slot": "Grip", "at": [0, 30.5, 8.3], "size": 0.88, "fits": ["grips"]},
   {"slot": "Side", "at": [4.0, 35.5, 12.0], "dir": "left", "size": 0.8, "fits": ["sides"]},
@@ -189,6 +195,7 @@ module.exports =
   {"slot": "Optic", "at": [0.28, 9, 16.7], "size": 0.8, "eye": 19.9, "replaces": ["StaticMesh"], "fits": ["dots", "combat", "long"]},
   {"slot": "Optic", "at": [0, 24, 17.75], "size": 1, "eye": 0, "replaces": ["StaticMesh"], "fits": ["Irons_Own"]},
   {"slot": "Magnifier", "at": [0.28, 2.2, 16.7], "size": 0.75, "fits": ["Magnifier"]},
+  {"slot": "Canted", "at": [0.28, 17, 16.7], "size": 0.8, "fits": ["canted"]},
   {"slot": "Muzzle", "at": [0, 68.6, 11.9], "size": 0.8, "fits": ["silencers", "brakes"]},
   {"slot": "Grip", "at": [0, 34.5, 7.9], "size": 0.85, "base": [["Rail_03", "down", [0, 36, 9.1], 0.88]], "fits": ["grips", "Grip_Broom"]},
   {"slot": "Side", "at": [3.0, 42, 12.0], "dir": "left", "size": 0.75, "base": [["Rail_04", "left", [1.8, 42, 12.0], 0.8]], "fits": ["sides"]},
@@ -238,6 +245,7 @@ module.exports =
   {"slot": "Charm", "at": [1.9804, 10, 7.4], "size": 0.62, "base": [["UA_Charm_Eye", "up", [1.72, 10, 7.4], 0.62]], "fits": ["charms"]}]},
  "BP_SniperRifle": {"mounts": [
   {"slot": "Optic", "at": [0, 16.4, 15.1], "size": 0.85, "replaces": ["Sight"], "fits": ["sniper"], "tweak": {"Scope_15": [0, -6, 0, 1]}},
+  {"slot": "Canted", "at": [0, 26, 15.1], "size": 0.85, "fits": ["canted"]},
   {"slot": "Muzzle", "at": [0, 88.2, 12.0], "size": 0.8, "fits": ["Silencer_01", "Silencer_02", "Silencer_Hex", "brakes"]},
   {"slot": "Bipod", "at": [0, 45, 7.3], "size": 0.88, "fits": ["bipods"]},
   {"slot": "Side", "at": [3.0, 40, 9.9], "dir": "left", "size": 0.8, "base": [["Rail_04", "left", [1.9, 40, 9.9], 0.8]], "fits": ["Laser_02", "Laser_Green"]},

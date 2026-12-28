@@ -101,6 +101,17 @@ Development builds, as the host, gun in hand: `gun.Attach DA_Scope_01 DA_Silence
 - On a controller fire mode and laser share one button: a tap changes the mode, holding it switches the laser. On guns without fire modes a tap does it.
 - The rifle's holographic sight was part of the body. It is a component of its own now (`Sight`, in `BP_AssualtRifle`), in the same place, so another one can replace it.
 
+## More than one sight on a gun (2026-12-28)
+
+While aiming, the mouse wheel (or B, or a tap on D-pad left) goes to the gun's next sight: zoom steps of the scope first, then past the magnifier, then the canted sight. A short line on the screen says so until it was used once.
+
+- **Magnifier:** made of a foot and a top (`UA_Magnifier_Foot`, `UA_Magnifier_Top`). The top folds to the left on its hinge in 0.24 s, then one looks through the dot or the iron sights in front as if it were not there. In `attachments.js` a fourth word `"fold"` marks what goes along. The hinge stands in `Weapon/AimViews.cpp` and in `MapTools/guns/att_own.h`: keep both the same.
+- **Canted sights:** M4, AK and sniper. The mount leans 45 degrees to the right (`"lean": 45`), the gun rolls until the small sight stands upright. Never magnified, also on the sniper. Not on the LMG: its carry handle stands in the way. Boxes of a canted sight and an optic may touch (`GunSetups.cpp`): the place was found by eye, look again with pictures when a long scope is new.
+- `AWeapon::AimViews` is the list, made in `WeaponAttachments.cpp`; `AimView` is the one in use. The owner changes it at once and tells the server, everyone else hears it from there. A gun on the ground goes back to the first.
+- Others see the magnifier fold. They do not see the gun roll.
+- Tests: `aim.State word` prints the sight of every gun as this machine sees it, `aim.Sens low mid high` sets the scope sensitivities.
+- After `make_attachments.py` always run `attachment_stats.py`. For a few new sounds run `docs/sound/make_hands.py` with `ONLY` set, or all others are looked at too.
+
 ## Reticles
 
 Every sight has its own design, drawn by code in `Source/Shooter/HUD/SightReticle.cpp`. There are no pictures: each shape is drawn with an edge that ends in less than a pixel, so it stays sharp at every resolution.
@@ -119,7 +130,7 @@ Every sight has its own design, drawn by code in `Source/Shooter/HUD/SightReticl
 - The weapons page shows the line and, under it, every gain (amber) and cost (red) of the attachment, worked out from the same numbers (`FGunStats::Effects`).
 - Lines for players: short, plain, say what it is for. Nothing about bots or how the game works inside.
 - Stocks replace the gun's own: the mount names the material slot of the stock (`ReplacesSlot`), and that part of the gun's mesh is hidden while another stock is on.
-- Things that only decorate or cannot be used are not offered: underbarrel launchers that do not fire, canted sights nobody can aim through, rail covers, bags and cartridge holders.
+- Things that only decorate or cannot be used are not offered: underbarrel launchers that do not fire, the pack's canted iron sights, rail covers, bags and cartridge holders.
 - A gun taken from a rack or got at a spawn wears its player's attachments. A gun that lies on the ground keeps those of whoever dropped it (`UPlayerGuns::Taken`).
 
 ## Metal (2026-12-26)

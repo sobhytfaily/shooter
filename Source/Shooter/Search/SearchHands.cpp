@@ -1,4 +1,5 @@
 #include "SearchHands.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/World.h"
 #include "SearchShop.h"
 #include "Shooter/Knife/KnifeComponent.h"
@@ -95,6 +96,31 @@ void FSearchHands::Remove(AShooterCharacter* Who, AWeapon* Gun)
 		Hands->FinishSwapWeapons();
 	}
 	else if (UKnifeComponent* Knife = Who->GetKnife()) Knife->Force(true);
+}
+
+void FSearchHands::Start(AShooterCharacter* Who, TSubclassOf<AWeapon> Small, TSubclassOf<AWeapon> Big, bool bFlash)
+{
+	UCombatComponent* Hands = Who ? Who->GetCombat() : nullptr;
+	if (Hands == nullptr) return;
+	Hands->bFlash = bFlash;
+	for (const TSubclassOf<AWeapon>& Class : { Small, Big })
+	{
+		AWeapon* Gun = Class ? Who->GetWorld()->SpawnActor<AWeapon>(Class, Who->GetActorTransform()) : nullptr;
+		if (Gun == nullptr) continue;
+		Gun->bFromClass = true;
+		Gun->bRespawnAfterPickup = false;
+		Gun->bDestroyWeapon = IsPistol(Gun);   // like the one everybody starts with, it is worth nothing to anybody else
+		int32& Pocket = Hands->CarriedAmmoMap.FindOrAdd(Gun->GetWeaponType());
+		Pocket = FMath::Max(Pocket, SearchShop::ReserveOf(Gun->GetWeaponType()));
+		// One sound for both: that of the gun that ends up in the hand
+		USoundBase* Sound = Gun->EquipeSound;
+		if (IsPistol(Gun)) Gun->EquipeSound = nullptr;
+		Take(Hands, Gun, true);
+		Gun->EquipeSound = Sound;
+		if (Gun->GetPickUpWidget() && Gun->bDestroyWeapon) Gun->GetPickUpWidget()->DestroyComponent();
+	}
+	Hands->UpdateCarriedAmmo();
+	Hands->UpdateHudSmokeGerandes();
 }
 
 void FSearchHands::Keep(const AShooterCharacter* Who, FKeptThings& Out)

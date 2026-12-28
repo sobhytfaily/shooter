@@ -81,9 +81,9 @@ void UMatchHudWidget::LoadMap()
 	const bool bIce = Map == TEXT("BlackIce");
 	static const TCHAR* Sides[] = { TEXT("/Game/BluePrints/HUD/Teams/T_Side_Soldiers.T_Side_Soldiers"), TEXT("/Game/BluePrints/HUD/Teams/T_Side_Locals.T_Side_Locals") };
 	static const TCHAR* IceSides[] = { TEXT("/Game/BluePrints/HUD/Teams/T_Side_IceWhite.T_Side_IceWhite"), TEXT("/Game/BluePrints/HUD/Teams/T_Side_IceDark.T_Side_IceDark") };
-	FaceAt[0] = bIce ? FVector2f(0.552f, 0.243f) : FVector2f(0.68f, 0.397f);   // where the head is in the picture
-	FaceAt[1] = bIce ? FVector2f(0.543f, 0.243f) : FVector2f(0.68f, 0.432f);
-	FaceReach = bIce ? 0.168f : 0.142f;
+	FaceAt[0] = bIce ? FVector2f(0.64f, 0.43f) : FVector2f(0.655f, 0.44f);   // where the head is in the picture
+	FaceAt[1] = bIce ? FVector2f(0.635f, 0.43f) : FVector2f(0.645f, 0.455f);
+	FaceReach = 0.18f;
 	for (int32 i = 0; i < 2; ++i)
 	{
 		TeamPictures[i] = LoadObject<UTexture2D>(nullptr, bIce ? IceSides[i] : Sides[i]);

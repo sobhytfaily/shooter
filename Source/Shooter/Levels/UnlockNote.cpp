@@ -1,5 +1,6 @@
 #include "UnlockNote.h"
 #include "LevelGuns.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/HUD/HudPaint.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/Weapon/WeaponAttachment.h"
@@ -23,9 +24,9 @@ UTexture2D* UUnlockNote::PictureOf(const FString& Gun, const FOpened& What)
 	return Icon.IsEmpty() ? nullptr : LoadObject<UTexture2D>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/HUD/WeaponIcons/%s.%s"), *Icon, *Icon), nullptr, LOAD_NoWarn | LOAD_Quiet);
 }
 
-void UUnlockNote::Show(const FString& Gun, const FOpened& What)
+void UUnlockNote::Show(const FString& Gun, const FOpened& What, bool bBest)
 {
-	Waiting.Add({ Gun, What });
+	Waiting.Add({ Gun, What, bBest });
 }
 
 void UUnlockNote::ShowTask(const FString& Task, const FString& Gain)
@@ -37,6 +38,11 @@ void UUnlockNote::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
 	Clock += GetWorld() ? GetWorld()->GetDeltaSeconds() : DeltaTime;
+	if (Heard && Clock >= Since)   // together with the light that runs over it
+	{
+		if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(Heard, 0.8f);
+		Heard = nullptr;
+	}
 	if (Waiting.Num() == 0 || Clock - Since < Seconds) return;
 	// Not while shooting: nobody reads in a fight. After a few seconds it comes anyway
 	if (Asked < 0.) Asked = Clock;
@@ -67,6 +73,7 @@ void UUnlockNote::NativeTick(const FGeometry& Geometry, float DeltaTime)
 			bPainted = true;
 		}
 	}
+	Heard = bTask ? TEXT("SW_Unlock_Task") : !Next.What.bCamo ? TEXT("SW_Unlock_Part") : Next.bBest ? TEXT("SW_Unlock_Best") : TEXT("SW_Unlock_Camo");
 	Since = Clock + After;
 }
 

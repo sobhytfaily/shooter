@@ -7,7 +7,18 @@
 #include "GameFramework/Actor.h"
 #include "GunSetups.h"
 #include "Shooter/Knife/KnifeLook.h"
+#include "Shooter/Weapon.h"
 #include "GunStage.generated.h"
+
+/** What hangs in the light beside the gun: another gun, a knife (no class, its paint says which) or something thrown */
+struct FStageExtra
+{
+	TSubclassOf<AWeapon> Class;
+	FThings Things;
+	FName Camo;
+	const class UStaticMeshComponent* Thrown = nullptr;
+	bool operator==(const FStageExtra& O) const { return Class == O.Class && Things == O.Things && Camo == O.Camo && Thrown == O.Thrown; }
+};
 
 UCLASS(NotBlueprintable, Transient)
 class SHOOTER_API AGunStage : public AActor
@@ -35,6 +46,10 @@ public:
 	void Present(TSubclassOf<AWeapon> Class, const FThings& Things, FName Camo);
 	/** This will be presented soon: it is built now, out of sight, so that everything it needs is loaded and the graphics card knows it */
 	void Ready(TSubclassOf<AWeapon> Class, const FThings& Things, FName Camo);
+	/** These hang there too, each at its own place. With another gun they all come up together from below; without, only what is new. None: they go down again */
+	void LayOut(const TArray<FStageExtra>& All);
+	/** Where one of them is: from the middle of the screen in shares of the height, how much of the width and of the height it may take; Much: 0..1, it is the chosen one */
+	void PutExtra(int32 Which, const FVector2f& Where, float Part, float Tall, float Much);
 	/** Nothing hangs there */
 	void Clear();
 	/** The two edges of light from behind take this colour. Much: 0..1, above it they get stronger */
@@ -72,7 +87,14 @@ public:
 private:
 	void Swap();
 	void WarmOne();
-	void SetUpParts();
+	static void SetUpParts(AWeapon* Of);
+	AActor* SpawnHook();
+	void TakeExtras(bool bAnew);               // anew: those that stay come up again with the others
+	void MoveExtras(float Dt, double Tall);
+	struct FExtra { FStageExtra What; TWeakObjectPtr<AActor> Actor; FKnifeParts Knife; FVector Middle = FVector::ZeroVector; double Long = 1., High = 1.; FVector2f Where = FVector2f(0.f, 0.8f); float Share = 0.1f, Room = 0.1f, Much = 0.f, Lit = 0.f, Here = 0.f; };
+	TArray<FExtra> Extras;
+	TArray<FStageExtra> NextExtras;
+	bool bExtras = false, bExtrasGo = false;   // others are to come; they are on their way out
 	void Measure();
 	FVector PlaceOf(EAttachSlot Slot) const;   // on the gun's mesh
 
@@ -122,4 +144,7 @@ private:
 	FLinearColor RimTone = FLinearColor::White;
 	float RimMuch = 0.f, Shaking = 0.f, Pushed = 0.f, WantPush = 0.f;
 	float Calm = 1.f;                          // slower on its way up
+	float Waited = 0.f;                        // for the graphics card, before they come up
+	bool Unready() const;
+	float Come = 1.f;                          // with others beside it, it comes up from below as they do
 };

@@ -24,7 +24,7 @@ struct FSearchRound
 	UPROPERTY() ERoundEnd How = ERoundEnd::None;
 	UPROPERTY() ETeam Winner = ETeam::ET_NoTeam;
 	UPROPERTY() uint8 Round = 0;          // counts from 1
-	UPROPERTY() uint8 RoundsToWin = 7;
+	UPROPERTY() uint8 RoundsToWin = 12;
 	UPROPERTY() uint8 AliveGreen = 0;
 	UPROPERTY() uint8 AliveGrey = 0;
 	UPROPERTY() bool bSwitched = false;   // the sides have just been switched

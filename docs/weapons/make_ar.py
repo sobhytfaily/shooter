@@ -50,6 +50,6 @@ unreal.BlueprintEditorLibrary.compile_blueprint(bp); c = unreal.get_default_obje
 Q = unreal.Vector4
 HOLD = dict(first_person_sight=V(0, 0, 20.13),    # the window's middle is at 21.1 on the mesh, and in the hands everything is .954 as big
     first_person_grip_wrist=V(10.1, 31.3, 7.7), first_person_grip_fingers=V(-0.926, 0.09, -0.162), first_person_grip_thumb_side=V(0.112, 0.968, 0.194), first_person_finger_fit=Q(-49.2, -6.2, 11.7, 39.9),
-    left_hand_offset=V(-1.4, 10.4, -1.5), left_hand_rotation=unreal.Rotator(pitch=-0.2, yaw=167.6, roll=99.0), left_finger_curl=Q(-30.8, 35.3, -27.2, 32.2))
+    left_hand_offset=V(-0.8, -1.5, -2.8), left_hand_rotation=unreal.Rotator(pitch=-0.2, yaw=167.6, roll=99.0), left_finger_curl=Q(44, 45, 36, -4))
 for k, v in HOLD.items(): c.set_editor_property(k, v)
 log('blueprint', E.save_loaded_asset(bp, False), [(k, c.get_editor_property(k)) for k in ('damage', 'head_shot_damage', 'fire_delay', 'mag_capacity')])

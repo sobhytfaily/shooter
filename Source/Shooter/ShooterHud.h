@@ -32,6 +32,7 @@ public:
 	 FString OpticLabel;
 	 FName Reticle;
 	 FLinearColor ReticleTone = FLinearColor::Red;
+	 float ReticleSize = 1.f;
 	 float OpticAlpha = 0.f;   // glowing reticle inside a first-person optic
 	 float ScopeAlpha = 0.f;   // looking through the sniper's scope
 	 float ScopeRadius = 0.f;  // its opening, as a share of the screen height

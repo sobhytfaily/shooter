@@ -14,6 +14,18 @@ SHARED = {
  'BP_GranadeLuncher': [(.45, 'Launcher_Open', .9), (.47, None, 0, 5.), (.99, 'Launcher_Pouch', .7), (1.563, 'Launcher_Shell', .9), (1.745, None, 0, -12.), (1.765, 'Launcher_Shut', .85), (1.92, None, 0, 6.)],
  'BP_RocketLuncher': [(.30, 'Rocket_Grab', .8), (.645, 'Rocket_Slide', .85), (.805, None, 0, 6.), (.655, 'Rocket_Lock', .95), (.86, None, 0, 13.)],
 }
+# What the hands do round it (docs/sound/make_hands.py): the gun comes up, and where the hand is back at its hold (it lands .06 s into the file). The sniper's stays as it was: it is the measure
+HANDS = '/Game/Sound/Hands/SW_'
+ROUND = {
+ 'BP_AK': [(.03, 'Lift_AK_1', .8), (1.96, 'Pat_AK_1', .8), (2.13, 'Pat_AK_1', .9, 0, 1)],
+ 'BP_AssualtRifle': [(.03, 'Lift_AR_1', .8), (2.11, 'Pat_AR_1', .9)],
+ 'BP_SMG': [(.10, 'Lift_SMG_1', .7), (1.25, 'Pat_SMG_1', .9), (1.60, 'Pat_SMG_1', .9, 0, 1)],
+ 'BP_Pistol': [(.12, 'Lift_Pistol_1', .7), (1.60, 'Rest_Pistol_1', .8)],
+ 'BP_GranadeLuncher': [(.03, 'Lift_Launcher_1', .8), (2.09, 'Pat_Launcher_1', .9)],
+ 'BP_RocketLuncher': [(.03, 'Lift_Rocket_1', .8)],
+}
+# the same for those that count in shares of their own reload
+SHARES = {'BP_Glock': [(.07, 'Lift_Glock_1', .7), (.885, 'Rest_Glock_1', .8)], 'BP_shotgun': [(.01, 'Lift_Shotgun_1', .8)], 'BP_LMG': [(.004, 'Lift_LMG_1', .9), (.893, 'Pat_LMG_1', .9)]}
 def cue(at, sound, volume=0., jolt=0., empty=0):
     c = unreal.ReloadCue(); s = unreal.load_asset(sound) if sound else None
     if sound and not s: raise Exception('no ' + sound)
@@ -22,19 +34,22 @@ def cue(at, sound, volume=0., jolt=0., empty=0):
 def save(gun, prop, l):
     bp = unreal.load_asset(W + gun); unreal.get_default_object(bp.generated_class()).set_editor_property(prop, l); log(gun, len(l), E.save_loaded_asset(bp, False))
 for gun, l in SHARED.items():
-    c = [cue(at, G + s if s else None, *r) for at, s, *r in l]; save(gun, 'reload_sounds', sorted(c, key=lambda q: q.get_editor_property('at')))
+    c = [cue(at, G + s if s else None, *r) for at, s, *r in l] + [cue(at, HANDS + s, *r) for at, s, *r in ROUND.get(gun, [])]; save(gun, 'reload_sounds', sorted(c, key=lambda q: q.get_editor_property('at')))
 # their own reloads count in shares. The shotgun: .60 s a shell, home at .70 and 1.30 of 1.80 s
 s = lambda t: t / 1.8
-save('BP_shotgun', 'reload_cues', [cue(s(.26), M4 + 'Pouch', .7), cue(s(.62), M4 + 'Shell_1', .85), cue(s(.695), None, 0, -8.), cue(s(.89), M4 + 'Pouch', .6), cue(s(1.20), M4 + 'Shell_2', .85), cue(s(1.295), None, 0, -8.),
-                                    cue(.8, M4 + 'BoltShut', .95, 4., 1), cue(.8611, M4 + 'Grab', .7, 1.5)])
+def with_hands(gun, l):
+    l = [q for q in l if not (q.get_editor_property('sound') and q.get_editor_property('sound').get_path_name().startswith('/Game/Sound/Hands/'))]
+    return sorted(l + [cue(at, HANDS + s, *r) for at, s, *r in SHARES[gun]], key=lambda q: q.get_editor_property('at'))
+save('BP_shotgun', 'reload_cues', with_hands('BP_shotgun', [cue(s(.26), M4 + 'Pouch', .7), cue(s(.62), M4 + 'Shell_1', .85), cue(s(.695), None, 0, -8.), cue(s(.89), M4 + 'Pouch', .6), cue(s(1.212), M4 + 'Shell_2', .85), cue(s(1.295), None, 0, -8.),
+                                    cue(.8, M4 + 'BoltShut', .95, 4., 1), cue(.8611, M4 + 'Grab', .7, 1.5)]))
 c = unreal.get_default_object(unreal.load_asset(W + 'BP_Glock').generated_class()); l = list(c.get_editor_property('reload_cues'))
 for q in l:
     if q.get_editor_property('sound') is None and abs(q.get_editor_property('at') - .475) < .012: q.set_editor_property('at', .484); q.set_editor_property('jolt', -8.)
-save('BP_Glock', 'reload_cues', l)
+save('BP_Glock', 'reload_cues', with_hands('BP_Glock', l))
 # The LMG only its knocks: the box goes in from below, and a slammed cover no longer pushes the whole gun out of the picture
 c = unreal.get_default_object(unreal.load_asset(W + 'BP_LMG').generated_class()); l = list(c.get_editor_property('reload_cues'))
 for q in l:
     at = q.get_editor_property('at')
     if abs(at - .586) < .004: q.set_editor_property('jolt', -9.)
     if abs(at - .815) < .004: q.set_editor_property('jolt', 13.)
-save('BP_LMG', 'reload_cues', l)
+save('BP_LMG', 'reload_cues', with_hands('BP_LMG', l))

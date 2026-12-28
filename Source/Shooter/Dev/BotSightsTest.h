@@ -14,6 +14,7 @@ class AWeapon;
  *   bot.Pose take x y [height slope]   the nearest free bot stands there, seen from the player, and only does what it is told
  *   bot.Pose row x spacing [behind first]   all bots side by side (or one behind the other), each with another gun, from that one on
  *   bot.Pose gun BP_Name | look me | look other (who has joined) | look pitch yaw | aim 0/1 | crouch 0/1 | fire 0/1 | reload | run 0/1 | lift height (the player) | log text
+ *   bot.Stats arm BP_Name              every bot fights with that gun, also after a respawn
  *   bot.Stats start | print            shots, hits, time in the sights and kills, apart for bot.Sights 0 and 1
  *   bot.Looks start | print            how long bots look up, look down or run backwards, by reason, apart for bot.CalmEyes 0 and 1
  */
@@ -34,13 +35,15 @@ public:
 private:
 	struct FPosed { TWeakObjectPtr<AShooterCharacter> Bot; FVector From = FVector::ZeroVector; float Way = 1.f; };
 	TArray<FPosed> Posed;
+	FString ArmAll;
+	float NextArm = 0.f;
 	bool bLookAtMe = true, bLookAtOther = false, bRun = false;
 	FRotator LookTo = FRotator::ZeroRotator;
 	void Take(AShooterCharacter* Bot, const FVector& Offset, float Height, float Slope);
 	void Arm(AShooterCharacter* Bot, const FString& Name);
 	void LogPose(const FString& Text);
 
-	struct FTally { int32 Shots = 0, Aimed = 0, Hits = 0, AimedHits = 0; };
+	struct FTally { int32 Shots = 0, Aimed = 0, Hits = 0, AimedHits = 0, Deadly = 0; float Damage = 0.f; };
 	struct FTotals
 	{
 		TMap<FString, FTally> Guns;

@@ -15,6 +15,7 @@ RETICLES = {
  'Reddot_01': ('Fine', RED), 'Reddot_02': ('Delta', AMBER), 'Reddot_03': ('Holo', RED), 'Reddot_04': ('Halo', GREEN), 'Reddot_05': ('Bold', RED),
  'Scope_06': ('Cross', RED), 'Scope_07': ('Chevron', RED), 'Scope_08': ('Bars', AMBER), 'Scope_10': ('Post', GREEN), 'Scope_12': ('Drops', RED),
  'Reflex_Wide': ('Horseshoe', GREEN), 'Holo_Armor': ('Quarters', AMBER), 'Dot_Tube': ('Orbit', RED), 'Dot_Closed': ('Diamond', GREEN),
+ 'Canted_Dot': ('Cross', RED), 'Canted_Reflex': ('Bars', GREEN), 'Canted_Big': ('Drops', AMBER),
  'Scope_13': ('ScopeHorseshoe', RED), 'Scope_01': ('ScopeChevron', RED), 'Scope_02': ('ScopeMil', GREEN), 'Scope_03': ('ScopeRing', RED), 'Scope_Prism': ('ScopeTee', AMBER),
 }
 # The sights the guns come with. The machine gun's keeps its horseshoe

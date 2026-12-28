@@ -1,4 +1,4 @@
-// The main menu: one drawn screen over the war scene of StartGameMap. Start page, play against bots, create a match.
+// The main menu: one drawn screen over the war scene of StartGameMap. Start page, what can be played, play against bots, create a match.
 // The online part (finding, hosting, invites) stays in UMenu; the server list and the settings open over this.
 
 #pragma once
@@ -32,10 +32,10 @@ protected:
 	virtual FNavigationReply NativeOnNavigation(const FGeometry& Geometry, const FNavigationEvent& Event, const FNavigationReply& Default) override { return FNavigationReply::Stop(); }
 
 private:
-	enum class EPage : uint8 { Home, Bots, Host };
+	enum class EPage : uint8 { Home, Play, Bots, Host };
 	enum class ELine : uint8
 	{
-		PlayBots, Multiplayer, Range, Weapons, Packs, Settings, Exit,
+		Play, PlayBots, Multiplayer, Range, Weapons, Packs, Settings, Exit,
 		BotMode, BotMap, BotCount, BotSkill, BotEven, BotStart,
 		HostMode, HostMap, HostPlayers, HostAccess, HostPassword, HostBots, HostBotCount, HostBotSkill, HostStart,
 		Back, Num
@@ -49,6 +49,7 @@ private:
 	void Move(int32 Step);
 	bool IsOffered(ELine Line) const;  // depends on other lines: the password only of a private match
 	bool IsAway() const;               // the server list or the settings are over it
+	static bool IsList(EPage Which) { return Which == EPage::Home || Which == EPage::Play; }   // only big lines that lead somewhere
 	static EKind KindOf(ELine Line);
 	static TArrayView<const ELine> LinesOf(EPage Which);
 	FString NameOf(ELine Line) const;
@@ -63,7 +64,7 @@ private:
 	void TurnCamera(float DeltaTime);
 
 	EPage Page = EPage::Home;
-	ELine Chosen = ELine::PlayBots;
+	ELine Chosen = ELine::Play;
 	float Lit[(int32)ELine::Num] = {};    // how much a line is the chosen one
 	float Open[(int32)ELine::Num] = {};   // how much a line is unfolded
 	double Born = 0.0;

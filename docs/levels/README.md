@@ -39,7 +39,7 @@ One player alone with bots is believed (nobody else is there), so that gives les
 | Assists, winning and time | by who else is in the match, between the bots' share and 100 % |
 
 Player: level 2 at 3,000 XP, each next level needs 500 more, up to 50 (until 2026-12-24: 1,000 and 250). When these numbers change, `same_levels()` moves everybody's XP at the next start so that nobody loses a level. Every fifth player level gives one standard crate, no other level gives anything (`pack_every_levels`; `level_coins` and `gun_level_coins` could pay brass and are 0). Gun: only its own kills and headshots, 500 and then 100 more each, up to 30.
-Limits: 600 XP a minute, 40,000 a day (20,000 with bots alone or with two people, who could invent it all), no XP under two minutes.
+Limits: 600 XP a minute, 40,000 a day, no XP under two minutes. A full day stops only the player's XP: kills, damage, camos, gun levels and tasks go on.
 
 What opens: `server/unlocks.json`, made by `make_unlocks.py` from the attachment table. **Each attachment has one goal with its gun** (`GOALS`): damage 2,500 to 15,000, kills 150 to 400 or headshots 30 to 150. Every kind of part has its own mix, with one easy part, the best by headshots. The sniper needs half as many headshots again, the shotgun fewer; the launchers have none and lower numbers (`BLASTS`). The gun's level opens nothing, it only shows how much it was used. Camos: kills (25, 75, 150, 300) and headshots (15, 50, 100), gold for having all the others. Only XP, damage, kills and headshots are stored, so the goals can change at any time.
 

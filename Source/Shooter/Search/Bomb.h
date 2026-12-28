@@ -86,6 +86,9 @@ private:
 	void SetState(EBombState New, AShooterCharacter* NewCarrier = nullptr);
 	void UpdateServer();
 	void PutDown(const FVector& From);
+	void LayForPlanting();
+	bool bLaid = false;   // the one being planted is on the ground
+	static constexpr float SettleSeconds = 0.6f;
 	void Explode();
 	/** Server: whoever the front has come to by now */
 	void Strike(float Front);

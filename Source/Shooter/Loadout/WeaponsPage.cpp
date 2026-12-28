@@ -1,5 +1,6 @@
 #include "WeaponsPage.h"
 #include "GunStage.h"
+#include "GunClasses.h"
 #include "GunPaint.h"
 #include "PlayerGuns.h"
 #include "GameFramework/HUD.h"
@@ -26,7 +27,10 @@ namespace WeaponsPage
 	constexpr float CellWide = 150.f, StripTop = 884.f, StripHigh = 112.f, StripHalf = 690.f;
 	// The camos: one row, the chosen one large in the middle, the others smaller and fading out to both sides
 	const FVector2f Card(236.f, 118.f);
-	constexpr float RowMid = 872.f, HeadMid = 976.f, HeadWide = 176.f, NextTo = 206.f, Apart = 158.f, Least = 0.62f, InSight = 5.4f;
+	constexpr float HeadWide = 176.f, Least = 0.62f, GunsAt = 40.f;
+	/** The knives have the page for themselves; a gun's camos leave room for its places */
+	struct FRowLook { float Size, Mid, Head, NextTo, Apart, InSight, Name; };
+	constexpr FRowLook OfKnives = { 1.f, 872.f, 976.f, 206.f, 158.f, 5.4f, 712.f }, OfGuns = { 0.76f, 878.f, 956.f, 160.f, 122.f, 7.2f, 800.f };
 	const TCHAR* const Kinds[] = { TEXT("STARTER"), TEXT("VETERAN"), TEXT("MASTER"), TEXT("PACKS") };
 	const FLinearColor Idle(1.f, 0.97f, 0.92f, 0.62f), Soft(0.82f, 0.80f, 0.77f, 1.f), Dark(0.f, 0.f, 0.f, 1.f);
 
@@ -66,7 +70,7 @@ namespace WeaponsPage
 	/** Attachments that belong together, in the order they are shown: what is alike stands side by side. In each family the quickest to open comes first */
 	const TCHAR* const Families[] = {
 		TEXT("Irons_Own Irons_01 Irons_02"), TEXT("Reddot_01 Reddot_05 Dot_Closed Reddot_04 Reddot_02 Reflex_Wide"), TEXT("Reddot_03 Holo_Armor Scope_06"), TEXT("Scope_07 Scope_10 Scope_12 Dot_Tube Scope_08"),
-		TEXT("Scope_13 Scope_01 Scope_Prism Scope_02 Scope_03 Scope_SR_Ring Scope_SR_Prism Scope_SR_Mil"), TEXT("Scope_LPVO Scope_11 Scope_SR_LPVO Scope_SR_Tac Scope_04 Scope_15 Scope_14 Scope_09"), TEXT("Magnifier"),
+		TEXT("Scope_13 Scope_01 Scope_Prism Scope_02 Scope_03 Scope_SR_Ring Scope_SR_Prism Scope_SR_Mil"), TEXT("Scope_LPVO Scope_11 Scope_SR_LPVO Scope_SR_Tac Scope_04 Scope_15 Scope_14 Scope_09"), TEXT("Magnifier"), TEXT("Canted_Dot Canted_Big Canted_Reflex"),
 		TEXT("MuzzleBrake_01 MuzzleBrake_02 MuzzleBrake_03 Brake_Ported Brake_Cone Comp_Linear MuzzleBrake_04 Hider_Prong Breacher Shroud"), TEXT("Silencer_Can Silencer_Slim Silencer_01 Silencer_Hex Silencer_Fluted Silencer_02 Silencer_03"),
 		TEXT("ForeGrip_01 Grip_Skeleton Grip_Broom Grip_Ported ForeGrip_04 ForeGrip_06"), TEXT("Grip_Stub ForeGrip_05 ForeGrip_02"), TEXT("ForeGrip_03 Grip_Wedge Grip_Stop"),
 		TEXT("Laser_02 Laser_Green Laser_01 Laser_Twin"), TEXT("Flashlight_02 Light_Mini Flashlight_01"), TEXT("Combo_Light"), TEXT("Bipod_03 Bipod_01 Bipod_02"),
@@ -113,6 +117,7 @@ namespace WeaponsPage
 		F.OutlineSettings.OutlineSize = 0;
 		return F;
 	}
+
 	constexpr EAttachSlot NoSlot = EAttachSlot(200);   // the camo: the middle of the gun
 	struct FSlotLook { EAttachSlot Slot; const TCHAR* Name; FVector2f Label; bool bAbove; };
 	// In the order of the page: along the top from the shoulder to the muzzle, then back along the bottom
@@ -156,11 +161,13 @@ void UWeaponsPage::NativeConstruct()
 		Row.Key = GunSetup::Knife;
 		Row.Name = TEXT("KNIFE");
 	}
+	for (int32 i = 0; i < Rows.Num(); ++i) Listed.Add(i);
 	if (APlayerController* PC = GetOwningPlayer()) SetUserFocus(PC);
 }
 
 void UWeaponsPage::NativeDestruct()
 {
+	if (UGunSetups* Setups = UGunSetups::Get(this)) Setups->AtClass = UGunSetups::General;
 	APlayerController* PC = GetOwningPlayer();
 	AShooterPlayerController* Player = Cast<AShooterPlayerController>(PC);
 	if (Player && Stage)
@@ -199,11 +206,13 @@ void UWeaponsPage::SetAside(bool bAway)
 
 void UWeaponsPage::Leave()
 {
-	if (bEdit && (bPlace || bCamos) && !IsKnife()) { ClosePlace(); return; }
+	if (bEdit && bPlace) { ClosePlace(); return; }
 	if (bEdit)
 	{
 		bEdit = false;
-		if (IsKnife()) { bCamos = false; CoatDue = 0.0; }
+		bCamos = bPlace = false;
+		CoatDue = 0.0;
+		if (OfClass != INDEX_NONE) { SetView(EView::Classes); return; }
 		Turned = FPlatformTime::Seconds();
 		if (Stage) { Stage->LookAt({}); Stage->Reset(); Stage->Dress(UGunSetups::Get(this)->On(Rows[Gun].Key)); Stage->Paint(UGunSetups::Get(this)->CamoOf(Rows[Gun].Key)); }
 		Count();
@@ -214,12 +223,6 @@ void UWeaponsPage::Leave()
 
 void UWeaponsPage::ClosePlace()
 {
-	if (bCamos)
-	{
-		bCamos = false;
-		Place = 0;
-		for (int32 i = 0; i < Places.Num(); ++i) if (Places[i].Slot == EAttachSlot::Optic) Place = i;
-	}
 	bPlace = bWheeled = false;
 	CoatDue = 0.0;
 	Hover = INDEX_NONE;
@@ -231,15 +234,36 @@ void UWeaponsPage::ClosePlace()
 
 void UWeaponsPage::ChooseGun(int32 New)
 {
-	New = (New + Rows.Num()) % Rows.Num();
-	if (Stage == nullptr || (New == Gun && !Stage->IsEmpty())) return;
+	if (Stage == nullptr || !Rows.IsValidIndex(New) || (New == Gun && !Stage->IsEmpty())) return;
 	Gun = New;
-	CoatDue = 0.0;
-	Turned = FPlatformTime::Seconds();
-	Stage->Show(GunSetup::ClassOf(Rows[Gun].Key), UGunSetups::Get(this)->On(Rows[Gun].Key));
-	Stage->Paint(UGunSetups::Get(this)->CamoOf(Rows[Gun].Key));
+	if (bEdit && OfClass != INDEX_NONE) PutGun();
+	ShowGun();
 	if (bEdit) OpenGun();
 	Count();
+}
+
+void UWeaponsPage::StepGun(int32 By)
+{
+	if (Listed.Num() < 2) return;   // the one knife of a class
+	const int32 At = Listed.IndexOfByKey(Gun);
+	ChooseGun(Listed[(FMath::Max(At, 0) + By + Listed.Num()) % Listed.Num()]);
+}
+
+void UWeaponsPage::ShowGun()
+{
+	const FString& Key = Rows[Gun].Key;
+	const UGunSetups* Setups = UGunSetups::Get(this);
+	CoatDue = 0.0;
+	Turned = FPlatformTime::Seconds();
+	if (Hung == Key && !Stage->IsEmpty())   // it hangs there already
+	{
+		Stage->LookAt({});
+		Stage->Reset();
+		Stage->Dress(Setups->On(Key));
+	}
+	else Stage->Show(GunSetup::ClassOf(Key), Setups->On(Key));
+	Stage->Paint(Setups->CamoOf(Key));
+	Hung = Key;
 }
 
 void UWeaponsPage::Count()
@@ -258,6 +282,7 @@ void UWeaponsPage::OpenGun()
 	const EAttachSlot Was = bNext ? Places[Place].Slot : EAttachSlot::Optic;
 	bEdit = true;
 	bPlace = false;
+	OverGun = INDEX_NONE;
 	Turned = FPlatformTime::Seconds();
 	Note.Reset();
 	ReadPlaces();
@@ -266,9 +291,9 @@ void UWeaponsPage::OpenGun()
 	for (int32 i = 0; bNext && i < Places.Num(); ++i) if (Places[i].Slot == Was) { Place = i; bPlace = true; }
 	if (IsKnife()) bCamos = true;
 	if (PaintAt() == INDEX_NONE) bCamos = false;
-	if (PaintAt() != INDEX_NONE) LoadCoats();   // already now: by the time the camos are opened they are ready
+	if (PaintAt() != INDEX_NONE) { LoadCoats(); Slide = Places[PaintAt()].On; Under = Places[PaintAt()].Items[Places[PaintAt()].On].Kind; SlideSpeed = 0.f; }
 	if (bCamos) Place = PaintAt();
-	if (Places.Num()) { Item = Places[Place].On; Slide = Item; Scroll = ScrollTo = RowTo(Item); SlideSpeed = ScrollSpeed = 0.f; }
+	if (Places.Num()) { Item = Places[Place].On; Scroll = ScrollTo = RowTo(Item); ScrollSpeed = 0.f; }
 	if (Stage) Stage->LookAt({});   // the whole gun first
 }
 
@@ -277,13 +302,21 @@ int32 UWeaponsPage::PaintAt() const
 	return Places.Num() && Places.Last().bPaint ? Places.Num() - 1 : INDEX_NONE;
 }
 
-void UWeaponsPage::ChooseTab(bool bNewCamos)
+void UWeaponsPage::ToCamos()
 {
-	if (!bEdit || IsKnife() || bNewCamos == bCamos || (bNewCamos ? PaintAt() == INDEX_NONE : Places.Num() < 2)) return;
-	if (!bNewCamos) { ClosePlace(); return; }
+	if (!bEdit || bCamos || PaintAt() == INDEX_NONE) return;
+	if (bPlace) ClosePlace();
 	bCamos = true;
 	ChoosePlace(PaintAt(), false);
-	if (Stage) { Stage->LookAt({}); Stage->Reset(); }
+}
+
+void UWeaponsPage::ToPlaces(int32 Which)
+{
+	if (!bEdit || IsKnife() || Places.Num() < 2) return;
+	const bool bWas = bCamos;
+	bCamos = false;
+	ChoosePlace(Which, false);
+	if (bWas && Stage) { Stage->Paint(UGunSetups::Get(this)->CamoOf(Rows[Gun].Key)); Count(); }   // a camo that was only looked at is off again
 }
 
 void UWeaponsPage::LoadCoats()
@@ -362,7 +395,7 @@ void UWeaponsPage::ReadPlaces()
 		FPlace One;
 		One.Slot = Look.Slot;
 		One.Name = Look.Name;
-		One.Label = Look.Label;
+		One.Label = Look.Label - FVector2f(0.f, Look.Slot == EAttachSlot::Stock ? 6.f : Look.bAbove ? 28.f : 38.f);   // the camos lie under them
 		One.bAbove = Look.bAbove;
 		bool bOwn = false;
 		auto Add = [&](UWeaponAttachment* What, const FString& Name, const FUnlock& Goal)
@@ -482,9 +515,8 @@ void UWeaponsPage::ChoosePlace(int32 New, bool bOpenIt)
 	if (Num == 0) return;
 	Place = (New + Num) % Num;
 	Item = Places[Place].On;
-	Slide = Item;
 	Scroll = ScrollTo = RowTo(Item);
-	SlideSpeed = ScrollSpeed = 0.f;
+	ScrollSpeed = 0.f;
 	bWheeled = false;
 	CoatDue = 0.0;
 	Hover = INDEX_NONE;
@@ -582,6 +614,7 @@ void UWeaponsPage::StepPlace(int32 Aside, int32 Down)
 		if (const float Far = Along + Off * (Aside ? 1.6f : 0.6f); Far < Least) { Least = Far; Best = i; }
 	}
 	if (Best != INDEX_NONE) ChoosePlace(Best, false);
+	else if (Down > 0) ToCamos();
 }
 
 float UWeaponsPage::CellAt(const FVector2f& Screen, int32 Which) const
@@ -595,13 +628,14 @@ int32 UWeaponsPage::RowUnder(const FVector2f& Screen, const FVector2f& At) const
 	using namespace WeaponsPage;
 	const float F = Scale(Screen), Y = (At.Y - Spot(Screen, FVector2f(0.f, ListTop)).Y) / F;
 	const int32 Row = FMath::FloorToInt(Y / RowHigh);
-	return At.X < (Left + 440.f) * F && At.X > (Left - 60.f) * F && Rows.IsValidIndex(Row) ? Row : INDEX_NONE;
+	if (At.X > (Left + 440.f) * F || At.X < (Left - 60.f) * F) return INDEX_NONE;
+	return View == EView::Classes ? (Row >= 0 && Row < GunClasses::Num ? Row : INDEX_NONE) : Listed.IsValidIndex(Row) ? Listed[Row] : INDEX_NONE;
 }
 
 int32 UWeaponsPage::PlaceUnder(const FVector2f& Screen, const FVector2f& At) const
 {
 	const float F = Scale(Screen);
-	if (bCamos) return INDEX_NONE;
+	if (!bEdit) return INDEX_NONE;
 	for (int32 i = 0; i < Places.Num(); ++i)
 	{
 		if (Places[i].bPaint) continue;
@@ -614,17 +648,18 @@ int32 UWeaponsPage::PlaceUnder(const FVector2f& Screen, const FVector2f& At) con
 FVector2f UWeaponsPage::CardAt(int32 Which, float& Size, float& Seen) const
 {
 	using namespace WeaponsPage;
+	const FRowLook& Row = IsKnife() ? OfKnives : OfGuns;
 	const float Way = Which - Slide, Far = FMath::Abs(Way);
-	Size = FMath::Lerp(1.f, Least, FMath::SmoothStep(0.f, 1.f, Far));
-	Seen = 1.f - FMath::SmoothStep(InSight - 2.4f, InSight, Far);
-	return FVector2f(960.f + FMath::Sign(Way) * (FMath::Min(Far, 1.f) * NextTo + FMath::Max(Far - 1.f, 0.f) * Apart), RowMid);
+	Size = Row.Size * FMath::Lerp(1.f, Least, FMath::SmoothStep(0.f, 1.f, Far));
+	Seen = 1.f - FMath::SmoothStep(Row.InSight - 2.4f, Row.InSight, Far);
+	return FVector2f(960.f + FMath::Sign(Way) * (FMath::Min(Far, 1.f) * Row.NextTo + FMath::Max(Far - 1.f, 0.f) * Row.Apart), Row.Mid);
 }
 
 int32 UWeaponsPage::KindUnder(const FVector2f& Screen, const FVector2f& At) const
 {
-	const FVector2f D = (At - Spot(Screen, FVector2f(960.f, WeaponsPage::HeadMid + 8.f))) / Scale(Screen);
+	const FVector2f D = (At - Spot(Screen, FVector2f(960.f, (IsKnife() ? WeaponsPage::OfKnives : WeaponsPage::OfGuns).Head + 8.f))) / Scale(Screen);
 	const int32 Kind = FMath::FloorToInt(D.X / WeaponsPage::HeadWide + NumKinds() * 0.5f);
-	return bCamos && FMath::Abs(D.Y) < 26.f && Kind >= 0 && Kind < NumKinds() ? Kind : INDEX_NONE;
+	return RowUp() && FMath::Abs(D.Y) < 26.f && Kind >= 0 && Kind < NumKinds() ? Kind : INDEX_NONE;
 }
 
 void UWeaponsPage::ChooseKind(int32 Kind)
@@ -635,10 +670,11 @@ void UWeaponsPage::ChooseKind(int32 Kind)
 	for (int32 i = 0; i < All.Num(); ++i) if (All[i].Kind == Kind && !All[i].Camo.IsNone()) { Try(i); return; }
 }
 
-int32 UWeaponsPage::TabUnder(const FVector2f& Screen, const FVector2f& At) const
+int32 UWeaponsPage::GunUnder(const FVector2f& Screen, const FVector2f& At) const
 {
-	const FVector2f D = (At - Spot(Screen, FVector2f(960.f, 74.f))) / Scale(Screen);
-	return !bEdit || IsKnife() || FMath::Abs(D.Y) > 28.f || D.X < -210.f || D.X > 150.f ? INDEX_NONE : D.X > 0.f;
+	const FVector2f D = (At - Spot(Screen, FVector2f(960.f, WeaponsPage::GunsAt))) / Scale(Screen);
+	const int32 Which = FMath::FloorToInt(D.X / GunsApart() + Listed.Num() * 0.5f);
+	return bEdit && Listed.Num() > 1 && D.Y > -34.f && D.Y < 28.f && Listed.IsValidIndex(Which) ? Listed[Which] : INDEX_NONE;
 }
 
 void UWeaponsPage::StepCard(int32 Aside, int32 Down)
@@ -652,10 +688,11 @@ void UWeaponsPage::StepCard(int32 Aside, int32 Down)
 
 bool UWeaponsPage::OnStrip(const FVector2f& Screen, const FVector2f& At) const
 {
-	if (bCamos)
+	if (RowUp())
 	{
+		const WeaponsPage::FRowLook& Row = IsKnife() ? WeaponsPage::OfKnives : WeaponsPage::OfGuns;
 		const FVector2f D = (At - Spot(Screen, FVector2f(960.f, 0.f))) / Scale(Screen);
-		return FMath::Abs(D.Y - WeaponsPage::RowMid) < WeaponsPage::Card.Y * 0.5f + 8.f && FMath::Abs(D.X) < 900.f;
+		return FMath::Abs(D.Y - Row.Mid) < WeaponsPage::Card.Y * Row.Size * 0.5f + 8.f && FMath::Abs(D.X) < 900.f;
 	}
 	if (!StripUp()) return false;
 	const float Y = (At.Y - Spot(Screen, FVector2f(0.f, WeaponsPage::StripTop)).Y) / Scale(Screen);
@@ -665,9 +702,9 @@ bool UWeaponsPage::OnStrip(const FVector2f& Screen, const FVector2f& At) const
 int32 UWeaponsPage::ItemUnder(const FVector2f& Screen, const FVector2f& At) const
 {
 	if (!Places.IsValidIndex(Place) || !OnStrip(Screen, At)) return INDEX_NONE;
-	if (bCamos)
+	if (RowUp())
 	{
-		for (int32 i = 0; i < Places[Place].Items.Num(); ++i)
+		for (int32 i = 0; i < Places[PaintAt()].Items.Num(); ++i)
 		{
 			float Size, Seen;
 			const FVector2f D = (At - Spot(Screen, CardAt(i, Size, Seen))) / Scale(Screen), Half = WeaponsPage::Card * Size * 0.5f + FVector2f(5.f);
@@ -694,9 +731,19 @@ FReply UWeaponsPage::NativeOnMouseMove(const FGeometry& Geometry, const FPointer
 	}
 	if ((At - Last).SizeSquared() < 0.25f) return FReply::Handled();
 	bPad = false;
-	if (!bEdit) { if (const int32 Row = RowUnder(S, At); Row != INDEX_NONE) ChooseGun(Row); }
-	else if (bCamos) Hover = ItemUnder(S, At);   // the row moves, so only a click chooses
-	else if (!bPlace) { if (const int32 Which = PlaceUnder(S, At); Which != INDEX_NONE && Which != Place) ChoosePlace(Which, false); }
+	if (!bEdit && View == EView::Classes)
+	{
+		Over = RowUnder(S, At);
+		if (const int32 Which = PartUnder(S, At, Tile); Which != INDEX_NONE) Part = Which;
+	}
+	else if (!bEdit) { if (const int32 Row = RowUnder(S, At); Row != INDEX_NONE) ChooseGun(Row); }
+	else if (OverGun = GunUnder(S, At); OverGun != INDEX_NONE) Hover = INDEX_NONE;
+	else if (!bPlace)
+	{
+		Hover = ItemUnder(S, At);   // the row moves, so only a click chooses
+		if (const int32 Which = PlaceUnder(S, At); Which != INDEX_NONE) { if (Which != Place) ToPlaces(Which); }
+		else if (OnStrip(S, At)) ToCamos();
+	}
 	else if (const int32 Which = ItemUnder(S, At); Which != INDEX_NONE) Try(Which);
 	else if (Places.IsValidIndex(Place) && OnStrip(S, Last)) Try(Places[Place].On);   // off the strip again: as it is
 	Last = At;
@@ -712,15 +759,34 @@ FReply UWeaponsPage::NativeOnMouseButtonDown(const FGeometry& Geometry, const FP
 	Last = At;
 	if (!bEdit)
 	{
-		if (const int32 Row = RowUnder(S, At); Row != INDEX_NONE) { ChooseGun(Row); OpenGun(); return Mine; }
+		if (const int32 Head = HeadUnder(S, At); Head != INDEX_NONE) { SetView(Head ? EView::Classes : EView::Guns); return Mine; }
+		const int32 Row = RowUnder(S, At);
+		if (View == EView::Classes)
+		{
+			if (Row != INDEX_NONE) { ChooseClass(Row); return Mine; }
+			if (const int32 Which = PartUnder(S, At, Tile); Which != INDEX_NONE)
+			{
+				Part = Which;
+				if (Tile != INDEX_NONE) { OpenTile(Tile); return Mine; }
+				if (Which != Big) { UsePart(); return Mine; }   // the big one can be turned as well: a click is known when the button comes up
+			}
+		}
+		else if (Row != INDEX_NONE) { ChooseGun(Row); OpenGun(); return Mine; }
 	}
 	else
 	{
-		if (const int32 Which = TabUnder(S, At); Which != INDEX_NONE) { ChooseTab(Which == 1); return Mine; }
-		if (const int32 Which = PlaceUnder(S, At); Which != INDEX_NONE) { ChoosePlace(Which); return Mine; }
-		if (const int32 Which = KindUnder(S, At); Which != INDEX_NONE) { ChooseKind(Which); return Mine; }
+		if (const int32 Which = GunUnder(S, At); Which != INDEX_NONE) { ChooseGun(Which); return Mine; }
+		if (const int32 Which = PlaceUnder(S, At); Which != INDEX_NONE)
+		{
+			if (bPlace && Which == Place) { ClosePlace(); return Mine; }   // a second press puts it away again
+			ToPlaces(Which);
+			ChoosePlace(Which);
+			return Mine;
+		}
+		if (const int32 Which = KindUnder(S, At); Which != INDEX_NONE) { ToCamos(); ChooseKind(Which); return Mine; }
 		if (const int32 Which = ItemUnder(S, At); Which != INDEX_NONE)
 		{
+			if (RowUp()) ToCamos();
 			// A camo that is open goes on at once. One that is not comes to the middle, to be looked at
 			const bool bWas = Which == Item;
 			Try(Which);
@@ -737,7 +803,7 @@ FReply UWeaponsPage::NativeOnMouseButtonDown(const FGeometry& Geometry, const FP
 FReply UWeaponsPage::NativeOnMouseButtonDoubleClick(const FGeometry& Geometry, const FPointerEvent& Event)
 {
 	const FVector2f S(Geometry.GetLocalSize()), At(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
-	if (bEdit && Stage && Event.GetEffectingButton() == EKeys::LeftMouseButton && PlaceUnder(S, At) == INDEX_NONE && ItemUnder(S, At) == INDEX_NONE) { Stage->Reset(); return FReply::Handled(); }
+	if (bEdit && Stage && Event.GetEffectingButton() == EKeys::LeftMouseButton && PlaceUnder(S, At) == INDEX_NONE && ItemUnder(S, At) == INDEX_NONE && GunUnder(S, At) == INDEX_NONE) { Stage->Reset(); return FReply::Handled(); }
 	return NativeOnMouseButtonDown(Geometry, Event);
 }
 
@@ -746,7 +812,12 @@ FReply UWeaponsPage::NativeOnMouseButtonUp(const FGeometry& Geometry, const FPoi
 	if (!bDrag || Event.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Handled();
 	bDrag = false;
 	if (Stage) Stage->Hold(false);
-	if (!bEdit && Dragged < 1.f) OpenGun();   // a click on the gun itself
+	if (!bEdit && Dragged < 1.f)   // a click on the gun itself
+	{
+		int32 On = INDEX_NONE;
+		if (View == EView::Guns) OpenGun();
+		else if (PartUnder(FVector2f(Geometry.GetLocalSize()), Last, On) == Big) UsePart();
+	}
 	return FReply::Handled().ReleaseMouseCapture();
 }
 
@@ -754,9 +825,10 @@ FReply UWeaponsPage::NativeOnMouseWheel(const FGeometry& Geometry, const FPointe
 {
 	const FVector2f S(Geometry.GetLocalSize()), At(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
 	const float Way = Event.GetWheelDelta() > 0.f ? 1.f : -1.f;
-	if (!bEdit && RowUnder(S, At) != INDEX_NONE) ChooseGun(Gun - (int32)Way);
-	else if (bEdit && bCamos && OnStrip(S, At) && Places.IsValidIndex(Place)) StepCard(-(int32)Way, 0);
-	else if (bEdit && !bCamos && OnStrip(S, At) && Places.IsValidIndex(Place))
+	if (!bEdit && RowUnder(S, At) != INDEX_NONE) { if (View != EView::Classes) StepGun(-(int32)Way); }
+	else if (RowUp() && OnStrip(S, At)) { ToCamos(); StepCard(-(int32)Way, 0); }
+	else if (GunUnder(S, At) != INDEX_NONE) StepGun(-(int32)Way);
+	else if (bEdit && OnStrip(S, At) && Places.IsValidIndex(Place))
 	{
 		ScrollTo = RowTo(ScrollTo - Event.GetWheelDelta() * 2.f);
 		bWheeled = true;
@@ -787,20 +859,51 @@ FReply UWeaponsPage::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent&
 	const bool bLeft = Any({ EKeys::Left, EKeys::A, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_LeftStick_Left }), bRight = Any({ EKeys::Right, EKeys::D, EKeys::Gamepad_DPad_Right, EKeys::Gamepad_LeftStick_Right });
 	const bool bYes = Any({ EKeys::Enter, EKeys::SpaceBar, EKeys::Gamepad_FaceButton_Bottom });
 	if (bLeaving) return FReply::Handled();
+	if (bNaming)
+	{
+		UGunClasses* Classes = UGunClasses::Get(this);
+		FString& Name = Classes->Change(Classes->GetChosen()).Name;
+		if (Key == EKeys::BackSpace) Name.LeftChopInline(1);
+		else if (Any({ EKeys::Enter, EKeys::Escape, EKeys::F2 }) || bPad)
+		{
+			Name.TrimStartAndEndInline();
+			if (Name.IsEmpty() || Key == EKeys::Escape) Name = WasNamed;
+			bNaming = false;
+			Classes->Save();
+		}
+		return FReply::Handled();
+	}
 	if (Any({ EKeys::Escape, EKeys::BackSpace, EKeys::Gamepad_FaceButton_Right })) Leave();
 	else if (Any({ EKeys::R, EKeys::Gamepad_RightThumbstick })) { if (Stage) Stage->Reset(); }
-	else if (Any({ EKeys::Q, EKeys::Gamepad_LeftShoulder })) ChooseGun(Gun - 1);
-	else if (Any({ EKeys::E, EKeys::Gamepad_RightShoulder })) ChooseGun(Gun + 1);
+	else if (const bool bBefore = Any({ EKeys::Q, EKeys::Gamepad_LeftShoulder }); bBefore || Any({ EKeys::E, EKeys::Gamepad_RightShoulder }))
+	{
+		if (!bEdit && HasClasses()) SetView(bBefore ? EView::Guns : EView::Classes);
+		else StepGun(bBefore ? -1 : 1);
+	}
+	else if (!bEdit && View == EView::Classes)
+	{
+		static const FKey Numbers[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five };
+		const int32 Now = UGunClasses::Get(this)->GetChosen();
+		Tile = INDEX_NONE;
+		if (bUp || bDown) ChooseClass(Now + (bUp ? -1 : 1));
+		else if (bLeft || bRight) do Part = (Part + (bLeft ? -1 : 1) + NumParts) % NumParts; while (PartKey(Part).IsEmpty());
+		else if (Event.IsRepeat()) return FReply::Handled();
+		else if (bYes) UsePart();
+		else if (Key == EKeys::F2) { bNaming = true; WasNamed = UGunClasses::Get(this)->At(Now).Name; }
+		else for (int32 i = 0; i < GunClasses::Num; ++i) if (Key == Numbers[i]) ChooseClass(i);
+	}
 	else if (!bEdit)
 	{
-		if (bUp) ChooseGun(Gun - 1);
-		else if (bDown || Key == EKeys::Tab) ChooseGun(Gun + 1);
+		if (bUp) StepGun(-1);
+		else if (bDown || Key == EKeys::Tab) StepGun(1);
 		else if (bYes || bRight) { if (!Event.IsRepeat()) OpenGun(); }
 	}
 	else if (Places.IsValidIndex(Place))
 	{
 		const int32 Num = Places[Place].Items.Num();
-		if (Any({ EKeys::Tab, EKeys::Gamepad_FaceButton_Top })) { if (!Event.IsRepeat()) ChooseTab(!bCamos); }
+		if (Any({ EKeys::Tab, EKeys::Gamepad_FaceButton_Top })) { if (!Event.IsRepeat()) { if (bCamos) ToPlaces(FMath::Max(0, Places.IndexOfByPredicate([](const FPlace& Each) { return Each.Slot == EAttachSlot::Optic; }))); else ToCamos(); } }
+		else if (bCamos && !IsKnife() && bUp) ToPlaces(FMath::Max(0, Places.IndexOfByPredicate([](const FPlace& Each) { return Each.Slot == EAttachSlot::Magazine; })));
+		else if (bCamos && !IsKnife() && bDown) { const int32 Was = Places[Place].Items[Item].Kind; for (int32 i = 1; i < NumKinds() && Places[Place].Items[Item].Kind == Was; ++i) ChooseKind((Was + i) % NumKinds()); }
 		else if (bCamos && (bUp || bDown || bLeft || bRight)) StepCard(int32(bRight) - int32(bLeft), int32(bDown) - int32(bUp));
 		else if (!bCamos && !bPlace && (bUp || bDown || bLeft || bRight)) StepPlace(int32(bRight) - int32(bLeft), bLeft || bRight ? 0 : int32(bDown) - int32(bUp));
 		else if (!bCamos && !bPlace && bYes) { if (!Event.IsRepeat()) ChoosePlace(Place); }
@@ -849,10 +952,17 @@ void UWeaponsPage::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	if (PC->IsA<AShooterPlayerController>() && FPlatformTime::Seconds() > NextLook) { NextLook = FPlatformTime::Seconds() + 0.2; SetAside(true); }
 	Edit = FMath::FInterpTo(Edit, bEdit ? 1.f : 0.f, Dt, 8.f);
 	// Beside the list, or in the middle with room for the lines
-	Wall = FMath::FInterpTo(Wall, bEdit && bCamos ? 1.f : 0.f, Dt, 8.f);
-	Stage->Place(!bEdit ? FVector2f(0.30f, -0.012f) : bCamos ? FVector2f(0.f, -0.105f) : FVector2f(0.f, 0.015f), !bEdit ? 0.50f : bCamos ? 0.58f : 0.41f);
+	Wall = FMath::FInterpTo(Wall, RowUp() ? 1.f : 0.f, Dt, bPlace ? 14.f : 8.f);
+	Kit = FMath::FInterpTo(Kit, !bEdit && View == EView::Classes ? 1.f : 0.f, Dt, 8.f);
+	List = FMath::FInterpTo(List, !bEdit && View != EView::Classes ? 1.f : 0.f, Dt, 8.f);
+	for (int32 i = 0; i < NumParts; ++i) PartLit[i] = FMath::FInterpTo(PartLit[i], i == Part ? 1.f : 0.f, Dt, 14.f);
+	for (int32 i = 0; i < GunClasses::Num; ++i) ClassLit[i] = FMath::FInterpTo(ClassLit[i], i == OfClass ? 1.f : i == Over ? 0.35f : 0.f, Dt, 14.f);
+	PutParts(FVector2f(Geometry.GetLocalSize()));
+	if (!bEdit && View == EView::Classes) Stage->Place(FVector2f(0.30f, -0.205f), 0.46f, 0.140f);
+	else Stage->Place(!bEdit ? FVector2f(0.30f, -0.012f) : IsKnife() ? FVector2f(0.f, -0.105f) : FVector2f(0.f, -0.017f), !bEdit ? 0.50f : IsKnife() ? 0.58f : 0.41f);
 	// Both rows get going softly, keep their speed from one step to the next and run out softly
-	FMath::CriticallyDampedSmoothing(Slide, SlideSpeed, float(Item), 0.f, Dt, 0.13f);
+	const int32 Paints = PaintAt(), Middle = Paints == INDEX_NONE ? 0 : Paints == Place ? Item : Places[Paints].On;   // of the camos
+	FMath::CriticallyDampedSmoothing(Slide, SlideSpeed, float(Middle), 0.f, Dt, 0.13f);
 	FMath::CriticallyDampedSmoothing(Scroll, ScrollSpeed, ScrollTo, 0.f, Dt, 0.12f);
 	Strip01 = FMath::FInterpTo(Strip01, StripUp() ? 1.f : 0.f, Dt, 10.f);
 	if (CoatDue > 0.0 && FPlatformTime::Seconds() > CoatDue && FMath::Abs(Slide - Item) < 0.7f) { CoatDue = 0.0; Stage->Paint(Coat()); }
@@ -861,13 +971,15 @@ void UWeaponsPage::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		bWheeled = false;
 		if (const int32 Which = StripUp() ? ItemUnder(FVector2f(Geometry.GetLocalSize()), Last) : INDEX_NONE; Which != INDEX_NONE) Try(Which);
 	}
-	if (bCamos && Places.IsValidIndex(Place)) Under = FMath::FInterpTo(Under, float(Places[Place].Items[Item].Kind), Dt, 11.f);
+	if (Paints != INDEX_NONE) Under = FMath::FInterpTo(Under, float(Places[Paints].Items[Middle].Kind), Dt, 11.f);
 	if (!Stick.IsZero()) Stage->Turn(FVector2f(-Stick.X, -Stick.Y) * (90.f + 130.f * Stick.Size()) * Dt);
 	for (int32 i = 0; i < FGunStats::Num; ++i) Bars[i] = FMath::FInterpTo(Bars[i], Shown.Bar[i], Dt, 9.f);
 	if (Pull != 0.f) Stage->Zoom(Pull * Dt * 9.f);
-	for (int32 i = 0; i < Rows.Num(); ++i) Rows[i].Lit = FMath::FInterpTo(Rows[i].Lit, i == Gun ? 1.f : 0.f, Dt, 14.f);
+	for (int32 i = 0; i < Rows.Num(); ++i) Rows[i].Lit = FMath::FInterpTo(Rows[i].Lit, i == Gun ? 1.f : i == OverGun ? 0.5f : 0.f, Dt, 14.f);
 	for (int32 i = 0; i < Places.Num(); ++i) Places[i].Lit = FMath::FInterpTo(Places[i].Lit, i == Place ? 1.f : 0.f, Dt, 13.f);
 	if (Places.IsValidIndex(Place)) for (int32 i = 0; i < Places[Place].Items.Num(); ++i) { float& T = Places[Place].Items[i].Lit; T = FMath::FInterpTo(T, i == Item ? 1.f : bCamos && i == Hover ? 0.6f : 0.f, Dt, 14.f); }
+	if (Paints != INDEX_NONE && Paints != Place) for (int32 i = 0; i < Places[Paints].Items.Num(); ++i) { float& T = Places[Paints].Items[i].Lit; T = FMath::FInterpTo(T, i == Middle ? 1.f : i == Hover ? 0.6f : 0.f, Dt, 14.f); }
+	for (int32 k = 0; k < 2; ++k) for (int32 i = 0; i < Tiles[k].Num(); ++i) Tiles[k][i].Lit = FMath::FInterpTo(Tiles[k][i].Lit, k == Part && i == Tile ? 1.f : 0.f, Dt, 14.f);
 }
 
 // ---------------------------------------------------------------- the picture
@@ -914,17 +1026,21 @@ void UWeaponsPage::PaintDial(const FHudPaint& P, int32 L, const FVector2f& Scree
 	}
 }
 
-void UWeaponsPage::PaintTabs(const FHudPaint& P, int32 L, const FVector2f& Screen, float F) const
+void UWeaponsPage::PaintGuns(const FHudPaint& P, int32 L, const FVector2f& Screen, float F) const
 {
+	// The guns one can change to, above the one that hangs there
 	using namespace WeaponsPage;
-	const FSlateFontInfo Big = Face(TEXT("BoldCondensed"), 19.f * F, 90);
-	const FVector2f Mid = Spot(Screen, FVector2f(960.f, 74.f));
-	const float Gap = 24.f * F, First = P.Measure(TEXT("ATTACHMENTS"), Big).X, Second = P.Measure(TEXT("CAMOS"), Big).X;
-	P.Text(L, Mid + FVector2f(-Gap, 0.f), TEXT("ATTACHMENTS"), Big, FMath::Lerp(HudColor::White, With(HudColor::White, 0.40f), Wall), 1.f, 0.5f);
-	if (PaintAt() == INDEX_NONE) return;   // the server has never been heard: nobody knows which there are
-	P.Text(L, Mid + FVector2f(Gap, 0.f), TEXT("CAMOS"), Big, FMath::Lerp(With(HudColor::White, 0.40f), HudColor::White, Wall), 0.f, 0.5f);
-	// One line under both, it slides from one to the other
-	P.Box(L, FVector2f(Mid.X + FMath::Lerp(-Gap - First, Gap, Wall), Mid.Y + 21.f * F), FVector2f(FMath::Lerp(First, Second, Wall), 2.f * F), HudColor::Amber);
+	if (Listed.Num() < 2) return;
+	const float Apart = GunsApart();
+	const FSlateFontInfo Name = Face(TEXT("BoldCondensed"), (Listed.Num() > 8 ? 13.f : 15.f) * F, 80);
+	for (int32 i = 0; i < Listed.Num(); ++i)
+	{
+		const FRow& Row = Rows[Listed[i]];
+		const FVector2f At = Spot(Screen, FVector2f(960.f + (i - (Listed.Num() - 1) * 0.5f) * Apart, GunsAt));
+		P.Text(L, At, Row.Name, Name, With(HudColor::White, FMath::Lerp(0.40f, 1.f, Row.Lit)), 0.5f, 0.5f);
+		const float Half = P.Measure(Row.Name, Name).X * 0.5f * (Listed[i] == Gun ? Row.Lit : 0.f);
+		if (Half > 0.5f) P.Box(L, At + FVector2f(-Half, 18.f * F), FVector2f(Half * 2.f, 2.f * F), HudColor::Amber);
+	}
 }
 
 void UWeaponsPage::PaintWall(const FHudPaint& P, int32 L, const FVector2f& Screen, float F, double Time) const
@@ -942,11 +1058,12 @@ void UWeaponsPage::PaintWall(const FHudPaint& P, int32 L, const FVector2f& Scree
 	// A breath of light under the one in the middle, in the colour of what it is
 	const bool bPack = Now.Goal.By == FUnlock::Pack, bOwn = IsOwn(Now.Camo);
 	const FLinearColor Glow = bPack ? HudColor::Rarity(Now.Goal.Rarity) : Amber;
-	const FVector2f Floor = Spot(Screen, FVector2f(960.f, RowMid + Card.Y * 0.5f + 4.f));
+	const FRowLook& Row = IsKnife() ? OfKnives : OfGuns;
+	const FVector2f Floor = Spot(Screen, FVector2f(960.f, Row.Mid + Card.Y * Row.Size * 0.5f + 4.f));
 	for (int32 k = 0; k < 10; ++k) P.Fade(L, Floor + FVector2f(-190.f, k * 3.f) * F, FVector2f(380.f, 3.f) * F, With(Glow, 0.16f * FMath::Square(1.f - k / 10.f)), { 0.f, 0.5f, 1.f, 0.5f, 0.f });
 
 	// The ones further out first, so the middle lies on top
-	for (int32 Ring = FMath::CeilToInt(InSight); Ring >= 0; --Ring)
+	for (int32 Ring = FMath::CeilToInt(Row.InSight); Ring >= 0; --Ring)
 		for (int32 i = 0; i < Here.Items.Num(); ++i)
 		{
 			if (FMath::RoundToInt(FMath::Abs(i - Slide)) != Ring) continue;
@@ -955,7 +1072,7 @@ void UWeaponsPage::PaintWall(const FHudPaint& P, int32 L, const FVector2f& Scree
 			const FVector2f Middle = Spot(Screen, CardAt(i, Large, Seen)) + FVector2f(i == Which ? Shake : 0.f, 0.f);
 			if (Seen <= 0.f) continue;
 			Q.Alpha = All * Seen;
-			const float Near = (Large - Least) / (1.f - Least);   // 1 in the middle
+			const float Near = (Large / Row.Size - Least) / (1.f - Least);   // 1 in the middle
 			const FVector2f Size = Card * F * Large * (1.f + 0.05f * Each.Lit * (1.f - Near)), Corner = Middle - Size * 0.5f;
 			const bool bOn = Here.On == i;
 			// Theirs: in full colour. Not theirs: grey and dark, with a lock on it
@@ -987,14 +1104,32 @@ void UWeaponsPage::PaintWall(const FHudPaint& P, int32 L, const FVector2f& Scree
 		}
 
 	// Its name, what it does, and what it takes
-	const FVector2f At = Spot(Screen, FVector2f(960.f, 712.f));
+	const FVector2f At = Spot(Screen, FVector2f(960.f, Row.Name));
 	const float Fresh = 1.f - FMath::SmoothStep(0.f, 0.6f, float(Time - Changed));
 	const FString Way = Now.bOpen ? FString() : GetGameInstance()->GetSubsystem<ULevelSubsystem>()->IsComing(Rows[Gun].Key, Now.Camo.ToString()) ? FString(TEXT("Earned. Yours after this match")) : WayTo(Now.Goal, Has);
+	if (!IsKnife())
+	{
+		// Name and everything about it in one line
+		const FLinearColor Tone = FMath::Lerp(Now.bOpen ? White : With(White, 0.75f), Amber, FMath::Max(Fresh, Here.On == Which && Which ? 0.85f : 0.f));
+		P.Text(L, At, Now.Name, Face(TEXT("BoldCondensed"), 16.f * F, 90), Tone, 0.5f, 0.5f);
+		TArray<TPair<FString, FLinearColor>, TInlineAllocator<3>> Words;
+		if (bPack || bOwn) Words.Emplace(bPack ? FString(Rarities[FMath::Clamp(Now.Goal.Rarity, 0, 4)]) : TEXT("ONLY ON THE ") + Rows[Gun].Name, Glow);
+		if (!Now.Hint.IsEmpty()) Words.Emplace(Now.Hint, With(White, 0.85f));
+		if (!Way.IsEmpty()) Words.Emplace(Way, With(Amber, 0.9f));
+		const FSlateFontInfo Small = Face(TEXT("Regular"), 10.5f * F, 40);
+		float Wide = -26.f * F;
+		for (const TPair<FString, FLinearColor>& Each : Words) Wide += P.Measure(Each.Key, Small).X + 26.f * F;
+		float X = At.X - Wide * 0.5f;
+		for (const TPair<FString, FLinearColor>& Each : Words) { P.Text(L, FVector2f(X, At.Y + 20.f * F), Each.Key, Small, Each.Value, 0.f, 0.5f); X += P.Measure(Each.Key, Small).X + 26.f * F; }
+	}
+	else
+	{
 	if (bPack || bOwn) P.Text(L, At + FVector2f(0.f, -31.f) * F, bPack ? FString(Rarities[FMath::Clamp(Now.Goal.Rarity, 0, 4)]) : TEXT("ONLY ON THE ") + Rows[Gun].Name, Face(TEXT("Regular"), 10.f * F, 170), Glow, 0.5f, 0.5f);
 	P.Text(L, At, Now.Name, Face(TEXT("BoldCondensed"), 30.f * F, 90), FMath::Lerp(Now.bOpen ? White : With(White, 0.75f), Amber, FMath::Max(Fresh, Here.On == Which && Which ? 0.85f : 0.f)), 0.5f, 0.5f);
 	const FString& First = Now.Hint.IsEmpty() ? Way : Now.Hint;
 	P.Text(L, At + FVector2f(0.f, 31.f) * F, First, Face(TEXT("Regular"), 12.f * F, 20), Now.Hint.IsEmpty() ? With(Amber, 0.9f) : With(White, 0.85f), 0.5f, 0.5f);
 	if (!Way.IsEmpty() && !Now.Hint.IsEmpty()) P.Text(L, At + FVector2f(0.f, 54.f) * F, Way, Face(TEXT("Regular"), 11.f * F, 20), With(Amber, 0.9f), 0.5f, 0.5f);
+	}
 
 	// From quick to long, and the packs, with one line that slides under them
 	const float Half = (NumKinds() - 1) * 0.5f;
@@ -1004,12 +1139,12 @@ void UWeaponsPage::PaintWall(const FHudPaint& P, int32 L, const FVector2f& Scree
 	for (const FItem& Each : Here.Items) if (!Each.Camo.IsNone()) { ++Num[Each.Kind]; Open[Each.Kind] += Each.bOpen; }
 	for (int32 Kind = 0; Kind < NumKinds(); ++Kind)
 	{
-		const FVector2f Head = Spot(Screen, FVector2f(960.f + (Kind - Half) * HeadWide, HeadMid));
+		const FVector2f Head = Spot(Screen, FVector2f(960.f + (Kind - Half) * HeadWide, Row.Head));
 		const float Lit = 1.f - FMath::Min(1.f, FMath::Abs(Under - Kind));
 		P.Text(L, Head, KindName(Kind), Face(TEXT("BoldCondensed"), 14.f * F, 110), With(White, FMath::Lerp(0.40f, 1.f, Lit)), 0.5f, 0.5f);
 		P.Text(L, Head + FVector2f(0.f, 19.f) * F, FString::Printf(TEXT("%d of %d"), Open[Kind], Num[Kind]), Face(TEXT("Regular"), 10.5f * F, 40), Open[Kind] ? With(FMath::Lerp(White, Amber, Lit), FMath::Lerp(0.62f, 0.95f, Lit)) : With(White, FMath::Lerp(0.30f, 0.6f, Lit)), 0.5f, 0.5f);
 	}
-	const FVector2f Line = Spot(Screen, FVector2f(960.f + (Under - Half) * HeadWide, HeadMid + 32.f));
+	const FVector2f Line = Spot(Screen, FVector2f(960.f + (Under - Half) * HeadWide, Row.Head + 32.f));
 	P.Box(L, Line - FVector2f(28.f * F, 0.f), FVector2f(56.f * F, 2.f * F), Amber);
 }
 
@@ -1027,26 +1162,24 @@ int32 UWeaponsPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	{
 		const ULevelSubsystem* Levels = GetGameInstance()->GetSubsystem<ULevelSubsystem>();
 		const ULevelSubsystem::FGunLevel Has = Levels->GetGun(Rows[Gun].Key);
-		const float X0 = Left * F, List = 1.f - Edit;
-		auto Bar = [&](FVector2f At, float Wide, float Part)
+		const float X0 = Left * F;
+		auto Bar = [&](FVector2f At, float Wide, float Full)
 		{
 			P.Box(L + 2, At, FVector2f(Wide, 2.f * F), FLinearColor(1.f, 1.f, 1.f, 0.14f));
-			P.Box(L + 3, At, FVector2f(Wide * FMath::Clamp(Part, 0.f, 1.f), 2.f * F), Amber);
+			P.Box(L + 3, At, FVector2f(Wide * FMath::Clamp(Full, 0.f, 1.f), 2.f * F), Amber);
 		};
-		const float Part = Has.Need > 0 ? float(Has.Into) / Has.Need : 1.f;
+		const float Full = Has.Need > 0 ? float(Has.Into) / Has.Need : 1.f;
 		const FString Xp = Has.Need > 0 ? FString::Printf(TEXT("%s / %s XP"), *FText::AsNumber(Has.Into).ToString(), *FText::AsNumber(Has.Need).ToString()) : FString(TEXT("TOP LEVEL"));
 
 		P.Alpha = 1.f;
 		PaintDial(P, L + 1, S, F);
 		if (List > 0.01f)   // all the guns
 		{
-			const float Slip = -40.f * F * Edit, Top = Spot(S, FVector2f(0.f, ListTop)).Y;
+			const float Slip = -40.f * F * (1.f - List), Top = Spot(S, FVector2f(0.f, ListTop)).Y;
 			P.Alpha = List * List;
-			P.Text(L + 2, FVector2f(X0 + Slip, Top - 78.f * F), TEXT("WEAPONS"), Face(TEXT("BoldCondensed"), 30.f * F, 60), White, 0.f, 0.5f);
-			P.Box(L + 2, FVector2f(X0 + Slip, Top - 42.f * F), FVector2f(44.f, 2.f) * F, Amber);
-			for (int32 i = 0; i < Rows.Num(); ++i)
+			for (int32 i = 0; i < Listed.Num(); ++i)
 			{
-				const FRow& Row = Rows[i];
+				const FRow& Row = Rows[Listed[i]];
 				const float Y = Top + (i + 0.5f) * RowHigh * F, T = Row.Lit, X = X0 + Slip;
 				P.Box(L + 2, FVector2f(X, Y - F), FVector2f(30.f * T, 2.f) * F, Amber);
 				P.Text(L + 3, FVector2f(X + 44.f * T * F, Y), Row.Name, Face(TEXT("BoldCondensed"), 21.f * F, 70), FMath::Lerp(Idle, White, T), 0.f, 0.5f);
@@ -1061,7 +1194,7 @@ int32 UWeaponsPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			if (IsKnife()) P.Text(L + 3, At + FVector2f(0.f, 40.f) * F, FString::Printf(TEXT("%d of %d knives"), Rows[Gun].Camos, Rows[Gun].AllCamos), Face(TEXT("Regular"), 11.f * F, 20), With(Soft, 0.75f), 0.5f, 0.5f);
 			else
 			{
-				Bar(At + FVector2f(-120.f, 36.f) * F, 240.f * F, Part * In);
+				Bar(At + FVector2f(-120.f, 36.f) * F, 240.f * F, Full * In);
 				P.Text(L + 3, At + FVector2f(-120.f, 54.f) * F, FString::Printf(TEXT("LEVEL %d"), Has.Level), Face(TEXT("Regular"), 10.f * F, 90), White, 0.f, 0.5f);
 				P.Text(L + 3, At + FVector2f(120.f, 54.f) * F, Xp, Face(TEXT("Regular"), 10.f * F, 40), Muted, 1.f, 0.5f);
 				if (Rows[Gun].All) P.Text(L + 3, At + FVector2f(0.f, 86.f) * F, FString::Printf(TEXT("%d of %d attachments      %d of %d camos"), Rows[Gun].Open, Rows[Gun].All, Rows[Gun].Camos, Rows[Gun].AllCamos), Face(TEXT("Regular"), 11.f * F, 20), With(Soft, 0.75f), 0.5f, 0.5f);
@@ -1069,22 +1202,24 @@ int32 UWeaponsPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			}
 		}
 
+		if (Edit < 0.99f) { P.Alpha = FMath::Square(1.f - Edit); PaintHead(P, L + 2, S, F); }
+		if (Kit > 0.01f) { P.Alpha = Kit * Kit; PaintClasses(P, L + 2, S, F, Since); }
+
 		if (Edit > 0.01f)   // one gun
 		{
 			P.Alpha = Edit * Edit;
 			const float Y0 = Spot(S, FVector2f(0.f, 106.f)).Y, Slip = 40.f * F * (1.f - Edit);
 			P.Text(L + 2, FVector2f(X0 + Slip, Y0), Rows[Gun].Name, Face(TEXT("BoldCondensed"), 30.f * F, 60), White, 0.f, 0.5f);
-			P.Text(L + 3, FVector2f(X0 + Slip, Y0 - 32.f * F), LevelGuns::Kind(Rows[Gun].Key), Face(TEXT("Regular"), 10.f * F, 160), With(Soft, 0.75f), 0.f, 0.5f);
+			P.Text(L + 3, FVector2f(X0 + Slip, Y0 - 32.f * F), (OfClass == INDEX_NONE ? FString() : UGunClasses::Get(this)->At(OfClass).Name + TEXT("   /   ")) + LevelGuns::Kind(Rows[Gun].Key), Face(TEXT("Regular"), 10.f * F, 160), With(Soft, 0.75f), 0.f, 0.5f);
 			if (!IsKnife())
 			{
-				Bar(FVector2f(X0 + Slip, Y0 + 32.f * F), 210.f * F, Part);
+				Bar(FVector2f(X0 + Slip, Y0 + 32.f * F), 210.f * F, Full);
 				P.Text(L + 3, FVector2f(X0 + Slip, Y0 + 50.f * F), FString::Printf(TEXT("LEVEL %d"), Has.Level), Face(TEXT("Regular"), 10.f * F, 90), White, 0.f, 0.5f);
 				P.Text(L + 3, FVector2f(X0 + Slip + 210.f * F, Y0 + 50.f * F), Xp, Face(TEXT("Regular"), 10.f * F, 40), Muted, 1.f, 0.5f);
 
-				PaintTabs(P, L + 3, S, F);
+				PaintStats(P, L + 3, FVector2f(X0 + Slip, Y0 + 98.f * F), F, 1);
 			}
-			P.Alpha = Edit * Edit * (1.f - Wall);
-			if (Wall < 0.98f && !IsKnife()) PaintStats(P, L + 3, FVector2f(X0 + Slip - 30.f * F * Wall, Y0 + 98.f * F), F, 1);   // a camo changes none of them
+			PaintGuns(P, L + 3, S, F);
 			if (Wall > 0.02f && PlacesOf == Gun && PaintAt() != INDEX_NONE) { P.Alpha = Edit * Edit * Wall; PaintWall(P, L + 3, S, F, Time); }
 			const float Turned3D = FMath::SmoothStep(0.1f, 0.8f, Stage->GetTurning());   // nothing in the way while it is looked at from all sides
 
@@ -1096,8 +1231,8 @@ int32 UWeaponsPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			{
 				const FPlace& Each = Places[i];
 				const float T = Each.Lit, In = Ease((Since - 0.15f - i * 0.04f) / 0.4f);
-				if (In <= 0.f || Each.bPaint || Wall > 0.98f) continue;
-				P.Alpha = Edit * Edit * In * (1.f - 0.92f * Turned3D) * (1.f - Wall);
+				if (In <= 0.f || Each.bPaint) continue;
+				P.Alpha = Edit * Edit * In * (1.f - 0.92f * Turned3D);
 				const FVector2f At = Spot(S, Each.Label);
 				const FItem& On = Each.Items[Each.On];
 				const float Wide = FMath::Lerp(64.f, 96.f, T) * F, Line = At.Y + (Each.bAbove ? 26.f : -26.f) * F;
@@ -1187,13 +1322,13 @@ int32 UWeaponsPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					const FAttachSight& Sight = Now.What->Sight;
 					const FSightReticle::EGlass Kind = Sight.ScopeTimes.Num() ? FSightReticle::EGlass::Scope : Sight.Opening > 0.f ? FSightReticle::EGlass::Tube : FSightReticle::EGlass::Window;
 					const float Come = FMath::SmoothStep(0.f, 0.28f, float(Time - Changed)), Round = 74.f * F * FMath::Lerp(0.94f, 1.f, Come);
-					FHudPaint View = P;
-					View.Alpha = Up * (Now.bOpen ? 1.f : 0.6f) * FMath::Lerp(0.35f, 1.f, Come);
+					FHudPaint Through = P;
+					Through.Alpha = Up * (Now.bOpen ? 1.f : 0.6f) * FMath::Lerp(0.35f, 1.f, Come);
 					const FVector2f Pane(Mid - Reach + 78.f * F, Top - 116.f * F);
-					FSightReticle::PaintGlass(View, L + 2, Pane, Round, Kind, Sight.Reticle, Sight.ReticleTone);
+					FSightReticle::PaintGlass(Through, L + 2, Pane, Round, Kind, Sight.Reticle, Sight.ReticleTone);
 					FString Times;
 					for (const int32 Each : Sight.ScopeTimes) Times += FString::Printf(TEXT("%s%dx"), Times.IsEmpty() ? TEXT("") : TEXT("  "), Each);
-					View.Text(L + 4, Pane + FVector2f(0.f, 91.f * F), !Times.IsEmpty() ? Times : !Sight.Label.IsEmpty() ? Sight.Label : FString(TEXT("1x")), Face(TEXT("Regular"), 10.5f * F, 60), With(Soft, 0.85f), 0.5f, 0.5f);
+					Through.Text(L + 4, Pane + FVector2f(0.f, 91.f * F), !Times.IsEmpty() ? Times : !Sight.Label.IsEmpty() ? Sight.Label : FString(TEXT("1x")), Face(TEXT("Regular"), 10.5f * F, 60), With(Soft, 0.85f), 0.5f, 0.5f);
 				}
 
 				// How many of them there are
@@ -1227,13 +1362,25 @@ int32 UWeaponsPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		P.Alpha = 1.f;
 		if (!When.IsEmpty()) P.Text(L + 2, FVector2f(X0, Spot(S, FVector2f(960.f, 1040.f)).Y), When, Face(TEXT("Regular"), 10.f * F, 140), With(Amber, 0.85f), 0.f, 0.5f);
 		// Which button does what
-		const TCHAR* Off = bCamos ? TEXT("take it off") : TEXT("take all off");
-		const TCHAR* Other = bCamos ? TEXT("attachments") : TEXT("camos");
-		const FString KnifeKeys = bPad ? TEXT("CROSS / A  carry it      UP DOWN  other kind      RIGHT STICK  turn      L2 R2  zoom      L1 R1  other gun      CIRCLE / B  back") : TEXT("CLICK  carry it      UP DOWN  other kind      DRAG  turn      WHEEL  zoom      R  as it was      Q E  other gun      ESC  back");
-		const bool bGun = bEdit && !bPlace && !bCamos;   // all its places, none of them open
-		const FString Keys = bEdit && IsKnife() ? KnifeKeys : bGun ? FString(bPad ? TEXT("CROSS / A  change it      TRIANGLE / Y  camos      RIGHT STICK  turn      L2 R2  zoom      L1 R1  other gun      SQUARE / X  take all off      CIRCLE / B  back") : TEXT("CLICK  change it      TAB  camos      DRAG  turn      WHEEL  zoom      R  as it was      Q E  other gun      X  take all off      ESC  back"))
-			: bPad ? (bEdit ? FString::Printf(TEXT("CROSS / A  put on      TRIANGLE / Y  %s      RIGHT STICK  turn      L2 R2  zoom      L1 R1  other gun      SQUARE / X  %s      CIRCLE / B  back"), Other, Off) : FString(TEXT("CROSS / A  change it      RIGHT STICK  turn      L2 R2  zoom      CIRCLE / B  back")))
-			: (bEdit ? FString::Printf(TEXT("TAB  %s      DRAG  turn      WHEEL  zoom      R  as it was      Q E  other gun      X  %s      ESC  back"), Other, Off) : FString(TEXT("DRAG  turn      WHEEL  zoom      ENTER  change it      ESC  back")));
+		const bool bOne = Listed.Num() < 2;   // no other gun to change to
+		FString Keys;
+		auto Say = [&Keys](const TCHAR* Key, const TCHAR* Does) { Keys += FString::Printf(TEXT("%s%s  %s"), Keys.IsEmpty() ? TEXT("") : TEXT("      "), Key, Does); };
+		const bool bGun = bEdit && !IsKnife();
+		if (!bEdit) Say(bPad ? TEXT("CROSS / A") : TEXT("CLICK"), TEXT("change it"));
+		else Say(bPad ? TEXT("CROSS / A") : TEXT("CLICK"), IsKnife() ? TEXT("carry it") : bCamos || bPlace ? TEXT("put on") : TEXT("open"));
+		if (!bEdit && View == EView::Classes)
+		{
+			Say(bPad ? TEXT("UP DOWN") : TEXT("1 - 5"), TEXT("class"));
+			if (bPad) Say(TEXT("L1 R1"), TEXT("weapons"));
+			else Say(TEXT("F2"), TEXT("rename"));
+		}
+		if (bGun && !bPlace) Say(bPad ? TEXT("TRIANGLE / Y") : TEXT("TAB"), bCamos ? TEXT("attachments") : TEXT("camos"));
+		if (bEdit && IsKnife()) Say(TEXT("UP DOWN"), TEXT("other kind"));
+		Say(bPad ? TEXT("RIGHT STICK") : TEXT("DRAG"), TEXT("turn"));
+		if (bEdit || View == EView::Guns) Say(bPad ? TEXT("L2 R2") : TEXT("WHEEL"), TEXT("zoom"));
+		if (bEdit && !bOne) Say(bPad ? TEXT("L1 R1") : TEXT("Q E"), TEXT("other gun"));
+		if (bGun) Say(bPad ? TEXT("SQUARE / X") : TEXT("X"), bCamos ? TEXT("camo off") : TEXT("take all off"));
+		Say(bPad ? TEXT("CIRCLE / B") : TEXT("ESC"), TEXT("back"));
 		P.Text(L + 2, Spot(S, FVector2f(960.f, 1040.f)), Keys, Face(TEXT("Regular"), 10.f * F, 60), With(White, 0.36f), 0.5f, 0.5f);
 	}
 	if (Cover > 0.f)

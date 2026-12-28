@@ -215,12 +215,19 @@ void UBotSightsTest::Tick(float DeltaTime)
 		Bot->GetController()->SetControlRotation(Look);
 		Bot->FaceRotation(Look, DeltaTime);
 	}
+	if (!ArmAll.IsEmpty() && GetWorld()->GetTimeSeconds() > NextArm)
+	{
+		NextArm = GetWorld()->GetTimeSeconds() + 1.f;
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It)
+			if (!It->IsPlayerControlled() && It->GetController() && !It->IsElimed() && !(It->GetEqiuppedWeapon() && It->GetEqiuppedWeapon()->GetClass()->GetName().StartsWith(ArmAll))) Arm(*It, ArmAll);
+	}
 	if (bCounting) Count(DeltaTime);
 	if (bWatching) Watch(DeltaTime);
 }
 
 void UBotSightsTest::Stats(const TArray<FString>& A)
 {
+	if (A.Num() > 1 && A[0] == TEXT("arm")) { ArmAll = A[1]; return; }
 	if (A.Num() > 0 && A[0] == TEXT("start")) { bCounting = true; Deaths = -1; Watched.Reset(); Totals[0] = FTotals(); Totals[1] = FTotals(); return; }
 	for (int32 i = 0; i < 2; ++i)
 	{
@@ -231,7 +238,7 @@ void UBotSightsTest::Stats(const TArray<FString>& A)
 			T.Kills * 60.f / T.Seconds, T.Damage * 60.f / T.Seconds, 100.f * T.InSights / Alive, 100.f * T.FightInSights / FMath::Max(T.Fight, 0.01f), T.Ups * 60.f / Alive, T.QuickDown, T.QuickUp, 100.f * T.Still / Alive, T.LongestStill, T.Way / Alive);
 		UE_LOG(LogBotSights, Display, TEXT("[STATS] sights=%d: sniper min/median/max: up to shot %s, shot to down %s, first sight to shot %s, shot to shot %s"), i, *BotSightsTesting::Spread(T.Settle), *BotSightsTesting::Spread(T.Lower), *BotSightsTesting::Spread(T.First), *BotSightsTesting::Spread(T.Gap));
 		T.Guns.KeySort(TLess<FString>());
-		for (const TPair<FString, FTally>& Each : T.Guns) UE_LOG(LogBotSights, Display, TEXT("[STATS] sights=%d: %s shots %d aimed %d hits %d aimed hits %d"), i, *Each.Key, Each.Value.Shots, Each.Value.Aimed, Each.Value.Hits, Each.Value.AimedHits);
+		for (const TPair<FString, FTally>& Each : T.Guns) UE_LOG(LogBotSights, Display, TEXT("[STATS] sights=%d: %s shots %d aimed %d hits %d aimed hits %d deadly %d damage %.0f"), i, *Each.Key, Each.Value.Shots, Each.Value.Aimed, Each.Value.Hits, Each.Value.AimedHits, Each.Value.Deadly, Each.Value.Damage);
 	}
 }
 
@@ -366,4 +373,6 @@ void UBotSightsTest::OnHit(AActor* DamagedActor, float Damage, const UDamageType
 	FTally& G = T.Guns.FindOrAdd(W->Key);
 	++G.Hits;
 	G.AimedHits += W->bShotAimed;
+	G.Deadly += Damage >= 99.f;
+	G.Damage += FMath::Min(Damage, 100.f);
 }

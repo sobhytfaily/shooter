@@ -72,6 +72,7 @@ private:
 	void HideHud(bool bHide) const;
 	void WatchFrom(float Seconds);                       // sets From: the slowly turning view from above
 	void Fly(const struct FMinimalViewInfo& Low, float T);   // between From (0) and Low (1)
+	void ChooseClass();   // weapon classes: which one the next life starts with
 	void SpotEnemies();
 
 	bool bRespawn = false;

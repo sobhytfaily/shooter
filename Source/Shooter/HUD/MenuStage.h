@@ -6,8 +6,53 @@
 
 #include "CoreMinimal.h"
 #include "AIController.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimInstanceProxy.h"
 #include "Shooter/Interfaces/BotAimInterface.h"
 #include "MenuStage.generated.h"
+
+/** What the soldier in front is doing right now, for the thread that makes his pose */
+USTRUCT()
+struct FMenuHeroProxy : public FAnimInstanceProxy
+{
+	GENERATED_BODY()
+
+	FMenuHeroProxy() = default;
+	explicit FMenuHeroProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
+
+protected:
+	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
+	virtual bool Evaluate(FPoseContext& Output) override;
+
+private:
+	void Hold(FPoseContext& Output) const;
+	const class UAnimSequence* Clip[2] = {};
+	float Time[2] = {};
+	float Share = 1.f;                             // of the newer clip
+	FTransform GunOnHand = FTransform::Identity;   // the gun in the space of the right hand
+	bool bGun = false;
+};
+
+/** The soldier in front: captured movements one after the other, and both hands closed round the rifle whatever the clip does with them */
+UCLASS(Transient, NotBlueprintable)
+class SHOOTER_API UMenuHeroAnim : public UAnimInstance
+{
+	GENERATED_BODY()
+public:
+	void Play(class UAnimSequence* Next, float Seconds);
+
+protected:
+	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FMenuHeroProxy(this); }
+	virtual void NativeUpdateAnimation(float DeltaTime) override;
+
+private:
+	friend struct FMenuHeroProxy;
+	UPROPERTY()
+	TObjectPtr<class UAnimSequence> Clip[2];   // the one before, the one now
+	float Time[2] = {};
+	float Share = 1.f;
+	float Ease = 0.f;
+};
 
 UCLASS()
 class SHOOTER_API AMenuActor : public AAIController, public IBotAimInterface
@@ -29,11 +74,21 @@ private:
 	struct FBeat { float Seconds; uint8 Does; };
 	static TArrayView<const FBeat> Part(int32 Which);
 	void Act(class AShooterCharacter* Soldier, float DeltaTime);
+	void Glaze(class AWeapon* Gun);
 	void RunBy(class AShooterCharacter* Soldier, float DeltaTime);
 
 	/** The captured movements, in the order of the enum in the cpp. Named here so that they are in the packaged game */
 	UPROPERTY()
 	TArray<TObjectPtr<class UAnimSequence>> Clips;
+	UPROPERTY()
+	TObjectPtr<class UMaterialInterface> Glass;   // in the scope of the one in front
+	UPROPERTY()
+	TObjectPtr<class UMaterialInterface> Bore;    // the dark in his barrel
+	UPROPERTY()
+	TObjectPtr<class UStaticMesh> Disc;
+	UPROPERTY()
+	TObjectPtr<class UAnimationAsset> Shot;       // of the two who shoot: the light of its flash is weaker
+	bool bGlazed = false;
 	FVector From = FVector::ZeroVector;   // where a runner starts
 	bool bRuns = false;
 	float Rest = 0.f;
@@ -72,6 +127,8 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<class USpotLightComponent> Beam;
+	UPROPERTY()
+	TObjectPtr<class UStaticMeshComponent> Lamp;
 	UPROPERTY()
 	TObjectPtr<AActor> Machine;
 	UPROPERTY()

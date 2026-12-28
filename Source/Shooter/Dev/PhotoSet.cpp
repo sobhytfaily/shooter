@@ -2,13 +2,25 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Containers/Ticker.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/SkyLight.h"
 #include "Engine/SpotLight.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/Paths.h"
 #include "Particles/ParticleSystem.h"
 #include "Shooter/Game/MapSoldiers.h"
 #include "Shooter/Knife/KnifeComponent.h"
@@ -37,6 +49,14 @@ namespace PhotoSet
 	{
 		const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 		return PC ? Cast<AShooterCharacter>(PC->GetPawn()) : nullptr;
+	}
+
+	/** Lit by the lamps of the set as well */
+	static void Studio(AActor* Who)
+	{
+		TArray<UPrimitiveComponent*> Parts;
+		if (Who) Who->GetComponents(Parts, true);
+		for (UPrimitiveComponent* Each : Parts) Each->SetLightingChannels(true, true, false);
 	}
 
 	/** The nth other one of that side; "me" is the player */
@@ -103,6 +123,8 @@ namespace PhotoSet
 				}
 			}
 		}
+		Studio(Man);
+		Studio(Gun);
 		UE_LOG(LogTemp, Display, TEXT("[Photo] %s stands, gun %s"), *Man->GetName(), *GetNameSafe(Gun));
 	}));
 
@@ -114,6 +136,7 @@ namespace PhotoSet
 		if (New == nullptr) return;
 		USpotLightComponent* Light = Cast<USpotLightComponent>(New->GetLightComponent());
 		Light->SetMobility(EComponentMobility::Movable);
+		New->SetActorRotation((To - At).Rotation());   // spawned, it still has the class's own quarter turn on top and shines at the floor
 		Light->SetIntensityUnits(ELightUnits::Candelas);
 		Light->SetLightColor(FLinearColor(F(A, 6), F(A, 7), F(A, 8)));
 		Light->SetIntensity(F(A, 9));
@@ -121,6 +144,8 @@ namespace PhotoSet
 		Light->SetOuterConeAngle(F(A, 10, 40.f));
 		Light->SetInnerConeAngle(F(A, 10, 40.f) * 0.4f);
 		Light->SetSourceRadius(F(A, 11, 12.f));
+		Light->SetLightingChannels(false, true, false);   // for the people only: the floor and the walls keep the light of the place
+		Light->SetVolumetricScatteringIntensity(0.f);
 		Lamps.Add(New);
 	}));
 
@@ -161,13 +186,99 @@ namespace PhotoSet
 		PC->PlayerCameraManager->CameraStyle = TEXT("FreeCam");
 	}));
 
-	static TWeakObjectPtr<ABombBlast> Blow;
-	static FAutoConsoleCommandWithWorldAndArgs Blast(TEXT("photo.Blast"), TEXT("photo.Blast ahead right up [arm]: the big explosion there; armed a second before, it knows the ground"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	static TMap<FIntVector, TWeakObjectPtr<ABombBlast>> Blows;
+	static FAutoConsoleCommandWithWorldAndArgs Blast(TEXT("photo.Blast"), TEXT("photo.Blast ahead right up [arm]: the big explosion there; armed a second before, it knows the ground. As many places as wanted"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
 	{
 		if (World == nullptr || A.Num() < 3) return;
 		const FVector At = Floor.TransformPosition(FVector(F(A, 0), F(A, 1), F(A, 2)));
+		TWeakObjectPtr<ABombBlast>& Blow = Blows.FindOrAdd(FIntVector(At / 10.f));
 		if (A.Num() > 3) { if (Blow.IsValid()) Blow->Destroy(); Blow = World->SpawnActor<ABombBlast>(); if (Blow.IsValid()) Blow->Arm(At); }
 		else if (Blow.IsValid()) Blow->Go(At, 0.f);
+	}));
+
+	static FAutoConsoleCommandWithWorldAndArgs Thing(TEXT("photo.Thing"), TEXT("photo.Thing path under /Game, ahead right up turn pitch roll [scale]: any model, in the air too"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	{
+		UStaticMesh* Shape = World && A.Num() > 6 ? LoadObject<UStaticMesh>(nullptr, *(TEXT("/Game/") + A[0] + TEXT(".") + FPaths::GetBaseFilename(A[0]))) : nullptr;
+		if (Shape == nullptr) { UE_LOG(LogTemp, Warning, TEXT("[Photo] no model %s"), *FString::Join(A, TEXT(" "))); return; }
+		AStaticMeshActor* New = World->SpawnActor<AStaticMeshActor>(Floor.TransformPosition(FVector(F(A, 1), F(A, 2), F(A, 3))), Floor.Rotator());
+		New->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+		New->GetStaticMeshComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		New->GetStaticMeshComponent()->SetStaticMesh(Shape);
+		New->SetActorRotation(Floor.GetRotation() * FRotator(F(A, 5), F(A, 4), F(A, 6)).Quaternion());
+		New->SetActorScale3D(FVector(F(A, 7, 1.f)));
+	}));
+
+	static FAutoConsoleCommandWithWorldAndArgs Sun(TEXT("photo.Sun"), TEXT("photo.Sun turn pitch red green blue strength sky [sky red green blue]: another time of day; the turn counts from the way the set looks"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	{
+		if (World == nullptr || A.Num() < 7) return;
+		for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+		{
+			It->GetLightComponent()->SetMobility(EComponentMobility::Movable);
+			It->SetActorRotation(FRotator(F(A, 1), Floor.Rotator().Yaw + F(A, 0), 0.f));
+			It->GetLightComponent()->SetLightColor(FLinearColor(F(A, 2), F(A, 3), F(A, 4)));
+			It->GetLightComponent()->SetIntensity(F(A, 5));
+		}
+		for (TActorIterator<ASkyLight> It(World); It; ++It)
+		{
+			It->GetLightComponent()->SetIntensity(F(A, 6));
+			if (A.IsValidIndex(9)) It->GetLightComponent()->SetLightColor(FLinearColor(F(A, 7), F(A, 8), F(A, 9)));
+		}
+	}));
+
+	static FAutoConsoleCommandWithWorldAndArgs Fog(TEXT("photo.Fog"), TEXT("photo.Fog density falloff red green blue"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	{
+		if (World == nullptr || A.Num() < 5) return;
+		for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
+		{
+			UExponentialHeightFogComponent* Air = It->GetComponent();
+			Air->SetFogDensity(F(A, 0)); Air->SetFogHeightFalloff(F(A, 1));
+			Air->SetFogInscatteringColor(FLinearColor(F(A, 2), F(A, 3), F(A, 4)));
+			Air->SetDirectionalInscatteringColor(FLinearColor(F(A, 2), F(A, 3), F(A, 4)));
+		}
+	}));
+
+	static FAutoConsoleCommandWithWorldAndArgs Dome(TEXT("photo.Dome"), TEXT("photo.Dome red green blue: everything on the sky ball times this; photo.Dome name value [g b]: one setting of its material"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	{
+		if (World == nullptr || A.Num() < 2) return;
+		for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+		{
+			UStaticMeshComponent* Ball = It->GetStaticMeshComponent();
+			if (Ball == nullptr || Ball->GetStaticMesh() == nullptr || Ball->Bounds.SphereRadius < 40000.f) continue;
+			UMaterialInstanceDynamic* Paint = Ball->CreateDynamicMaterialInstance(0);
+			if (Paint == nullptr) continue;
+			if (A.Num() > 3) Paint->SetVectorParameterValue(FName(*A[0]), FLinearColor(F(A, 1), F(A, 2), F(A, 3)));
+			else Paint->SetScalarParameterValue(FName(*A[0]), F(A, 1));
+		}
+	}));
+
+	/** Who walks or runs for the picture, and where to */
+	struct FGoer { TWeakObjectPtr<AShooterCharacter> Man; FVector Way; float Speed; };
+	static TArray<FGoer> Goers;
+	static FAutoConsoleCommandWithWorldAndArgs Go(TEXT("photo.Go"), TEXT("photo.Go mate|foe|me n ahead right speed: walks that way, until the picture is taken"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	{
+		AShooterCharacter* Man = A.Num() > 4 ? Who(World, A[0], (int32)F(A, 1)) : nullptr;
+		if (Man == nullptr) return;
+		Goers.RemoveAll([Man](const FGoer& G) { return !G.Man.IsValid() || G.Man == Man; });
+		Goers.Add({ Man, Floor.TransformVectorNoScale(FVector(F(A, 2), F(A, 3), 0.f)).GetSafeNormal(), F(A, 4) });
+		static bool bRuns = false;
+		if (bRuns) return;
+		bRuns = true;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float) { for (const FGoer& G : Goers) if (AShooterCharacter* M = G.Man.Get()) { M->GetCharacterMovement()->MaxWalkSpeed = G.Speed; M->GetCharacterMovement()->Velocity = G.Way * G.Speed + FVector(0.f, 0.f, M->GetCharacterMovement()->Velocity.Z); M->AddMovementInput(G.Way, 1.f, true); } return true; }));
+	}));
+
+	static FAutoConsoleCommandWithWorldAndArgs GunValue(TEXT("photo.Gun"), TEXT("photo.Gun mate|foe|me n name value: a value of the gun he holds, to fit a hand while looking at it. Vectors: x,y,z  curls: x,y,z,w  turns: p,y,r"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+	{
+		AShooterCharacter* Man = A.Num() > 3 ? Who(World, A[0], (int32)F(A, 1)) : nullptr;
+		AWeapon* Gun = Man ? Man->GetEqiuppedWeapon() : nullptr;
+		FProperty* What = Gun ? Gun->GetClass()->FindPropertyByName(FName(*A[2])) : nullptr;
+		if (What == nullptr) return;
+		TArray<FString> N;
+		A[3].ParseIntoArray(N, TEXT(","));
+		FString Text = A[3];
+		if (const FStructProperty* Many = CastField<FStructProperty>(What))
+			Text = Many->Struct->GetFName() == NAME_Rotator ? FString::Printf(TEXT("(Pitch=%s,Yaw=%s,Roll=%s)"), *N[0], *N[1], *N[2])
+				: N.Num() > 3 ? FString::Printf(TEXT("(X=%s,Y=%s,Z=%s,W=%s)"), *N[0], *N[1], *N[2], *N[3]) : FString::Printf(TEXT("(X=%s,Y=%s,Z=%s)"), *N[0], *N[1], *N[2]);
+		What->ImportText_InContainer(*Text, Gun, Gun, PPF_None);
 	}));
 
 	static FAutoConsoleCommandWithWorldAndArgs Flash(TEXT("photo.Flash"), TEXT("photo.Flash mate|foe|me n: the flame of a shot at that muzzle"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)

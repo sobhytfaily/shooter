@@ -26,6 +26,8 @@ struct FAttachPiece
 	UPROPERTY(EditAnywhere, Category = "Attachment") bool bGlass = false;
 	/** On the gun itself when the rest rides on a part that moves: the front sight stays when the machine gun's cover opens */
 	UPROPERTY(EditAnywhere, Category = "Attachment") bool bStays = false;
+	/** Folds away to the left when the player looks past it: the magnifier on its hinge (AimViews.cpp) */
+	UPROPERTY(EditAnywhere, Category = "Attachment") bool bFolds = false;
 };
 
 /** What aiming through it is like */
@@ -38,6 +40,8 @@ struct FAttachSight
 	UPROPERTY(EditAnywhere, Category = "Sight") FVector Middle = FVector::ZeroVector;
 	/** A glowing dot in the window */
 	UPROPERTY(EditAnywhere, Category = "Sight") bool bDot = true;
+	/** Degrees it leans to the right of the gun: a second sight on the side. The gun is rolled by as much to look through it */
+	UPROPERTY(EditAnywhere, Category = "Sight") float Lean = 0.f;
 	/** Its design (HUD/SightReticle.cpp) and colour, set by docs/weapons/attachment_stats.py. None: a plain dot */
 	UPROPERTY(EditAnywhere, Category = "Sight") FName Reticle;
 	UPROPERTY(EditAnywhere, Category = "Sight") FLinearColor ReticleTone = FLinearColor(1.f, 0.03f, 0.015f, 1.f);

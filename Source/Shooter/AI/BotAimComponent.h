@@ -34,7 +34,7 @@ public:
 	// Through a scope the first shot takes longer: whoever has just come into view gets a moment
 	bool IsReadyForScope() const;
 	// Current effective error in degrees (0 when no target)
-	float GetErrorDegrees() const { return bActive ? EffectiveErrorDeg : 0.f; }
+	float GetErrorDegrees() const { return bActive ? EffectiveErrorDeg + StrayDeg : 0.f; }
 
 private:
 	FBotDifficultyPreset Preset;
@@ -58,6 +58,12 @@ private:
 	float NextSpotTime = 0.f;
 	FVector AimPoint = FVector::ZeroVector;
 
+	// Rockets and grenades land well beside: another way each shot
+	FVector2D Stray = FVector2D::ZeroVector;
+	float StrayDeg = 0.f;
+	float StrayShot = -1.f;
+
 	void AcquireTarget(AActor* NewTarget, float Now);
+	void RerollStray();
 	void RerollOffset(float Now);
 };

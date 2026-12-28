@@ -56,11 +56,14 @@ public:
 	static UGunSetups* Get(const UObject* World);
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 
+	// Class: one of the player's weapon classes (GunClasses.h). A gun that has nothing of its own there is as in general
+	enum : int32 { General = -1, Open = -2 };   // Open: the one the page is at right now
+	int32 AtClass = General;
 	/** What is on this gun and has been opened by its level */
-	FThings On(const FString& Gun) const;
+	FThings On(const FString& Gun, int32 Class = Open) const;
 	void Put(const FString& Gun, const FThings& Things);
 	/** The paint it has, if that has been opened. None: as it was made */
-	FName CamoOf(const FString& Gun) const;
+	FName CamoOf(const FString& Gun, int32 Class = Open) const;
 	void PutCamo(const FString& Gun, FName Camo);
 
 	/** The gun from the side in white with what is on it in amber. Drawn once, then kept. Null: not ready */
@@ -71,6 +74,8 @@ public:
 	const FSlateBrush* Painted(UWorld* World, const class UStaticMeshComponent* Thing);
 
 private:
+	/** The entry that counts; null: nothing */
+	const FString* Entry(const FString& Gun, int32 Class, bool bCamo) const;
 	UPROPERTY(Transient) TObjectPtr<UGunSetupSave> Mine;
 	const FSlateBrush* Film(UWorld* World, TSubclassOf<AWeapon> Class, const FThings& Things, const FName* Camo, const class UStaticMeshComponent* Thing = nullptr);
 	struct FPicture { TSharedPtr<FSlateBrush> Brush; double Used = 0., Made = 0.; int32 Tries = 1; bool bSure = false; TArray<TSharedPtr<struct FFilmCheck, ESPMode::ThreadSafe>> Checks; };

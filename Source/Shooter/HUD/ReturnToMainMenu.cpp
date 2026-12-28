@@ -11,6 +11,7 @@
 #include "MultiplayerSessionsSubsystem.h"
 #include "Shooter/Game/BotMatchSubsystem.h"
 #include "Shooter/GameState/ShooterGameState.h"
+#include "Shooter/Loadout/PlayerGuns.h"
 #include "Shooter/Loadout/WeaponsPage.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
@@ -53,6 +54,8 @@ TArray<UReturnToMainMenu::ELine, TInlineAllocator<6>> UReturnToMainMenu::Lines()
 	for (int32 i = 0; i < (int32)ELine::Num; ++i) if (IsOffered((ELine)i)) Out.Add((ELine)i);
 	return Out;
 }
+
+bool UReturnToMainMenu::HasStage() const { return (WeaponsPage.IsValid() && WeaponsPage->HasStage()); }
 
 bool UReturnToMainMenu::IsOffered(ELine Line) const
 {
@@ -240,7 +243,7 @@ void UReturnToMainMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	for (int32 i = 0; i < (int32)ELine::Num; ++i) Lit[i] = FMath::FInterpTo(Lit[i], (ELine)i == Chosen ? 1.f : 0.f, Dt, 14.f);
 	if (!IsOffered(Chosen)) Pick(ELine::Resume);
 	// Nothing to blur when the camera is with the guns
-	if (Blur) Blur->SetBlurStrength(WeaponsPage.IsValid() && WeaponsPage->HasStage() ? 0.f : 9.f * PauseMenu::Ease(In));
+	if (Blur) Blur->SetBlurStrength(HasStage() ? 0.f : 9.f * PauseMenu::Ease(In));
 	// The result and the vote for the next match belong to everybody
 	if (!bWasOver && !bLeaving && IsOver()) { MenuTearDown(); return; }
 	APlayerController* PC = GetOwningPlayer();
@@ -304,7 +307,7 @@ int32 UReturnToMainMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Ge
 	using namespace PauseMenu;
 	using namespace HudColor;
 	const int32 L = Super::NativePaint(Args, Geometry, Culling, Out, Layer, Style, bEnabled) + 1;
-	if (WeaponsPage.IsValid() && WeaponsPage->HasStage()) return L;   // the camera is somewhere else
+	if (HasStage()) return L;   // the camera is somewhere else
 	const FVector2f Size(Geometry.GetLocalSize());
 	const float F = Scale(Size), X = Size.X * 0.5f, Life = float(FPlatformTime::Seconds() - Opened);
 	FHudPaint P(Geometry, Out, Face(TEXT("BoldCondensed"), 20.f, 60));

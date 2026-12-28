@@ -21,30 +21,34 @@ const float Small_ = SMALL, Big_ = Size * Small_;   // the fourth word of a look
 // Three times a pixel, each time a little beside it: the edges come out clean, and how the relief leans is known for every pixel.
 // The card itself only knows slopes for four pixels at once (ddx): in the hand every raised edge was a row of beads
 float3 stC_ = 0, stE_ = 0, stH_ = 0, stM_ = 0, stAx_ = ddx(At), stAy_ = ddy(At); const float2 stO_[3] = { float2(-.25, -.42), float2(.46, .02), float2(-.21, .40) };
-float3 C, E; float R, M, l, Hgt;
+float3 C, E; float R, M, l, Hgt, Gloss, Veil, stGl_ = 0;
 [unroll] for (int stI_ = 0; stI_ < 3; stI_++) {
-float3 p = (At + stAx_ * stO_[stI_].x + stAy_ * stO_[stI_].y) * Place.w + Place.xyz, n = normalize(Way + 1e-5), look = normalize(Eye);
+float3 p = (At + stAx_ * stO_[stI_].x + stAy_ * stO_[stI_].y) * Place.w + Place.xyz, n = normalize(Way + ddx(Way) * stO_[stI_].x + ddy(Way) * stO_[stI_].y + 1e-5), look = normalize(Eye);
 float u = saturate((p.y - Frame.x) / (Frame.y - Frame.x)), w = saturate((p.z - Frame.z) / (Frame.w - Frame.z)), t = Time, f = Rim;
 p *= Big_; float3 m_ = abs(n); float2 Heart = Heart4.xy * Small_;
 // The picture lies on its side and is folded over the edges: up over the top and round the back it goes on where the side ended. In the hand one looks along the gun, and sees mostly those
-float over_ = 2 * Big_ - abs(p.x); float2 q = m_.x >= max(m_.y, m_.z) * .8 ? p.yz : m_.z > m_.y ? float2(p.y, p.z + sign(n.z) * over_) : float2(p.y + sign(n.y) * over_, p.z);
+float over_ = min(2 * Big_, .625 * abs(p.x) / max(abs(n.x), .001)) - abs(p.x); float2 q = m_.x >= max(m_.y, m_.z) * .8 ? p.yz : m_.z > m_.y ? float2(p.y, p.z + sign(n.z) * over_) : float2(p.y + sign(n.y) * over_, p.z);
 float Heat = Live.x, Streak = Live.y, Rounds = Live.z, Health = Live.w, Head = More.x, Kill = More.y, Frost = More.z, Beat = More.w;
 float3 Plain = lerp(Sheet, Flat.rgb, Flat.a); l = lerp(.5, 1.12, saturate(sqrt(dot(Plain, float3(.3, .59, .11))) * 1.9));
-C = Plain; E = 0; R = .6; M = 0; Hgt = 0;   // Hgt: how far this spot stands out, in centimetres
+C = Plain; E = 0; R = .6; M = 0; Hgt = 0; Gloss = 0; Veil = .25;   // Hgt: how far this spot stands out, in centimetres
 '''
 # The lights of the game are strong: paint as bright as on a screen would be white in the sun, and a smooth flat side one single glare
-END = '\nstC_ += C / 3; stE_ += max(E, 0) / 3; stM_ += float3(R, M, l) / 3; stH_[stI_] = Hgt; }\nC = stC_; E = stE_; R = stM_.x; M = stM_.y; l = stM_.z;\nC *= l * lerp(.58, .80, saturate(M)); C = lerp(dot(C, float3(.3, .59, .11)).xxx, C, 1.14); Rough = clamp(R, lerp(.36, .22, saturate(M)), 1); Metal = saturate(M); Glow = max(E, 0); C = saturate(C); Shine = .12 * saturate(dot(C, float3(1.2, 2.4, .5))) * saturate(1 - dot(Glow, float3(1.5, 2.5, .8)));'
+END = '\nstC_ += C / 3; stE_ += max(E, 0) / 3; stM_ += float3(R, M, l) / 3; stGl_ += Gloss / 3; stH_[stI_] = Hgt; }\nC = stC_; E = stE_; R = stM_.x; M = stM_.y; l = stM_.z;\n\n// The gun\'s own fine surface shows through the paint: dark in the grooves, screws and letters, light on the edges. A look made of nothing but glow needs it most\nfloat stIn_ = lerp(1, lerp(DEEP, 1, smoothstep(.12, .92, Marks.r)), Fine), stOn_ = Marks.a * Fine; E *= stIn_; C *= stIn_; R = lerp(R, R * .7 + Marks.g * .3, Fine * (1 - stGl_));   // polished looks (Gloss) keep their own smoothness\n\nC *= l * lerp(.58, .80, saturate(M)); C = lerp(dot(C, float3(.3, .59, .11)).xxx, C, 1.14); Rough = clamp(R, lerp(lerp(.36, .22, saturate(M)), lerp(.18, .26, saturate(M * 2)), stGl_), 1); Metal = saturate(M); Glow = max(E, 0); C = saturate(C); Shine = .12 * saturate(dot(C, float3(1.2, 2.4, .5))) * saturate(1 - dot(Glow, float3(1.5, 2.5, .8)));'
 # The light of a photographer's studio goes with the gun: a long soft lamp above, one from the side, a bright edge, and a dark underside. No map gives it that,
 # and without it a painted gun is flat in the hand. Even takes the map's own brightness out, so it looks the same in the sun and in a cellar
 STUDIO = '''
 float3 stN_ = normalize(Face), stSee_ = normalize(See), stSx_ = ddx(Spot), stSy_ = ddy(Spot), stR1_ = cross(stSy_, stN_), stR2_ = cross(stN_, stSx_); float stDt_ = dot(stSx_, stR1_), stH1_ = (stH_.y - stH_.x) / Big_, stH2_ = (stH_.z - stH_.x) / Big_, stGx_ = (stH1_ * .82 - stH2_ * .44) / .5646, stGy_ = (stH2_ * .71 - stH1_ * .04) / .5646;
 float near_by = saturate(1.6 - length(stSx_) * 7); stN_ = normalize(abs(stDt_) * stN_ - sign(stDt_) * (stGx_ * stR1_ + stGy_ * stR2_) * near_by + stN_ * 1e-7);
 float3 stRt_ = ResolvedView.ViewRight, stUp_ = ResolvedView.ViewUp, stFw_ = ResolvedView.ViewForward, stF_ = reflect(-stSee_, stN_); float3 stV_ = float3(dot(stN_, stRt_), dot(stN_, stUp_), -dot(stN_, stFw_)), stG_ = float3(dot(stF_, stRt_), dot(stF_, stUp_), -dot(stF_, stFw_));
-float stKey_ = saturate(dot(stV_, normalize(float3(-.42, .74, .52))) * .82 + .16), stSoft_ = lerp(.03, .34, Rough); float stLong_ = smoothstep(.44 - stSoft_, .54 + stSoft_, stG_.y) * smoothstep(.96 + stSoft_, .84 - stSoft_, stG_.y); float stSide_ = smoothstep(.62 - stSoft_, .74 + stSoft_, -stG_.x) * smoothstep(-.55, .10, stG_.y) * .55; float stEdge_ = pow(1 - saturate(dot(stN_, stSee_)), 3.5) * (.45 + .55 * saturate(stV_.y + .5));
+float3 stPure_ = Glow; float stKey_ = saturate(dot(stV_, normalize(float3(-.42, .74, .52))) * .82 + .16), stSoft_ = lerp(.03, .34, Rough); float stLong_ = smoothstep(.44 - stSoft_, .54 + stSoft_, stG_.y) * smoothstep(.96 + stSoft_, .84 - stSoft_, stG_.y); float stSide_ = smoothstep(.62 - stSoft_, .74 + stSoft_, -stG_.x) * smoothstep(-.55, .10, stG_.y) * .55; float stEdge_ = pow(1 - saturate(dot(stN_, stSee_)), 3.5) * (.45 + .55 * saturate(stV_.y + .5));
 float stLight_ = saturate(dot(C + Glow, float3(.4, .6, .3)) * 3.0); float3 stMirror_ = lerp(.012 + .040 * stLight_ + C * .22, C * .95 + .04 * stLight_, Metal);   // black stays black, only its edges shine
-Glow = (Glow * lerp(1, .50 + .78 * stKey_ * stKey_ + .12 * stEdge_, saturate(Show * 1.6)) + Show * (C * stKey_ * stKey_ * KEY + stMirror_ * (stLong_ + stSide_) * LONG * (1.15 - .7 * Rough) + (C * .75 + Glow * .25 + .010 + .022 * stLight_) * stEdge_ * EDGE)) * Even; Glow = max(0, lerp(dot(Glow, float3(.3, .59, .11)).xxx, Glow, 1 + .16 * Show)); Shine *= lerp(1, .5, Show); return C;'''
-for word, much in (('KEY', '.55'), ('LONG', '1.6'), ('EDGE', '.9')): STUDIO = STUDIO.replace(word, os.environ.get('ST_' + word, much))
-END += STUDIO   # black stays black and light stays light, from every side
+Glow = (Glow * lerp(1, .50 + .78 * stKey_ * stKey_ + .12 * stEdge_, saturate(Show * 1.6)) + Show * (C * stKey_ * stKey_ * KEY + stMirror_ * (stLong_ + stSide_) * LONG * (1.15 - .7 * Rough) + (C * .75 + Glow * .25 + .010 + .022 * stLight_) * stEdge_ * EDGE)) * Even; Glow += stOn_ * lerp(.35, 1, Show) * (C * .9 + stPure_ * .55 + .05) * (.25 + stKey_) * RIM * Even; float stForm_ = lerp(1, lerp(FORMLOW, 1.22, smoothstep(-.35, .85, stV_.y + stV_.x * -.18 + stEdge_ * .2)), Fine * saturate(Show * 1.6)); stForm_ = lerp(stForm_, max(stForm_, .72), stGl_); Glow *= stForm_; C *= lerp(1, stForm_, .5); Glow = max(0, lerp(dot(Glow, float3(.3, .59, .11)).xxx, Glow, 1 + .16 * Show)); Shine *= lerp(1, .5, Show);
+// Gloss: a layer of clear polish over the paint. Lamps with hard edges mirrored in every facet, white whatever the paint is, and a room full of small lights that stands still while one turns, so facets flash
+float stBox_ = smoothstep(.40, .46, stG_.y) * smoothstep(.86, .80, stG_.y) * smoothstep(.75, .65, abs(stG_.x + .1)), stBar_ = smoothstep(.52, .57, -stG_.x) * smoothstep(.80, .75, -stG_.x) * smoothstep(-.35, -.2, stG_.y); float3 stWr_ = stF_ * float3(7.0, 7.0, 9.0) + float3(.3, 1.7, .9); float stTiny_ = smoothstep(.42, .70, sin(stWr_.x + 1.3 * sin(stWr_.z)) * sin(stWr_.y + 1.1 * sin(stWr_.x * .7)) * sin(stWr_.z));
+stBox_ = lerp(smoothstep(.56, .60, stG_.y) * smoothstep(.74, .70, stG_.y) * smoothstep(.75, .65, abs(stG_.x + .1)), stBox_, Veil); stBar_ *= lerp(.35, 1, Veil);   // Veil 1: the whole lamp lies on it, as on cut stones; low: a thin line of light, and the colours stay
+float stSkin_ = .15 + lerp(.40, .85, Veil) * pow(1 - saturate(dot(stN_, stSee_)), 4); Glow += Show * stGl_ * stIn_ * lerp(float3(1, 1, 1), saturate(C * 2.2), saturate(Metal * 2)) * (stBox_ * lerp(.38, .75, Veil) + stBar_ * .6 + stTiny_ * 2.2) * stSkin_ * LAC * Even; Shine = lerp(Shine, lerp(.24, .5, Veil), stGl_ * .67 * (1 - Metal)); return C;'''
+for word, much in (('KEY', '.55'), ('LONG', '1.6'), ('EDGE', '.9'), ('RIM', '1.0'), ('FORMLOW', '.30'), ('LAC', '1.07')): STUDIO = STUDIO.replace(word, os.environ.get('ST_' + word, much))
+END = END.replace('DEEP', os.environ.get('ST_DEEP', '.2')) + STUDIO   # black stays black and light stays light, from every side
 
 def make(key, code):
     small, code = code.split('\n', 1); start = START.replace('SMALL', small[6:])
@@ -61,13 +65,18 @@ def make(key, code):
     def smooth(c, y): a = node(c, y, -1100); b = node(X.MaterialExpressionVertexInterpolator, y); link(a, b); return b
     sheet = node(X.MaterialExpressionTextureSampleParameter2D, 0, parameter_name='Sheet', texture=unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
     bumps = node(X.MaterialExpressionTextureSampleParameter2D, 1500, parameter_name='Bumps', texture=unreal.load_asset('/Engine/EngineMaterials/FlatNormal'), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    # The renovated guns have a second layer: their relief, and grooves / roughness / material / edges in one picture. GunPaint.cpp hands both over; Fine 0 = this part has none
+    second = node(X.MaterialExpressionTextureCoordinate, 2200, -1300, coordinate_index=1)
+    relief = node(X.MaterialExpressionTextureSampleParameter2D, 2200, parameter_name='Relief', texture=unreal.load_asset('/Engine/EngineMaterials/FlatNormal'), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    marks = node(X.MaterialExpressionTextureSampleParameter2D, 2500, parameter_name='Marks', texture=unreal.load_asset('/Game/BluePrints/Weapon/Renovated/Textures/T_M4A1_Marks'), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    fine = node(X.MaterialExpressionScalarParameter, 2800, parameter_name='Fine', default_value=0.); link(second, relief, 'UVs'); link(second, marks, 'UVs')
     eye = node(X.MaterialExpressionCameraVectorWS, 500, -1300); near = node(X.MaterialExpressionTransform, 500, -1100, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL); link(eye, near)
     rim = node(X.MaterialExpressionFresnel, 620, exponent=1., base_reflect_fraction=0.)
     pins = [('Sheet', sheet, 'RGB'), ('At', smooth(X.MaterialExpressionPreSkinnedPosition, 200), ''), ('Way', smooth(X.MaterialExpressionPreSkinnedNormal, 350), ''), ('Eye', near, ''), ('Rim', rim, ''),
         ('Place', num('Place', 750, 0, 0, 0, 1), 'RGBA'), ('Frame', num('Frame', 900, -25, 66, -7, 19), 'RGBA'), ('Flat', num('Flat', 1050, 0, 0, 0, 0), 'RGBA'),
         ('Live', num('Live', 1200, 0, 0, 1, 1), 'RGBA'), ('More', num('More', 1350, 0, 0, 1, 0), 'RGBA'), ('Heart4', num('Heart', 1400, 10, 8, 0, 0), 'RGBA'), ('Size', node(X.MaterialExpressionScalarParameter, 1450, parameter_name='Size', default_value=1.), ''), ('Time', node(X.MaterialExpressionTime, 1650), ''),
         ('Face', node(X.MaterialExpressionPixelNormalWS, 1750), ''), ('See', eye, ''), ('Spot', node(X.MaterialExpressionWorldPosition, 1850, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE), ''),
-        ('Show', node(X.MaterialExpressionScalarParameter, 1950, parameter_name='Show', default_value=.4), ''), ('Even', node(X.MaterialExpressionEyeAdaptationInverse, 2050), '')]
+        ('Show', node(X.MaterialExpressionScalarParameter, 1950, parameter_name='Show', default_value=.4), ''), ('Even', node(X.MaterialExpressionEyeAdaptationInverse, 2050), ''), ('Marks', marks, 'RGBA'), ('Fine', fine, '')]
     c = node(X.MaterialExpressionCustom, 0, -400, code=start + code + END, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, description='Camo ' + key)
     ins = []
     for name, _, _ in pins: i = unreal.CustomInput(); i.set_editor_property('input_name', name); ins.append(i)
@@ -77,7 +86,11 @@ def make(key, code):
     for name, a, out in pins: link(a, c, name, out)
     for out, to in (('return', P.MP_BASE_COLOR), ('Rough', P.MP_ROUGHNESS), ('Metal', P.MP_METALLIC), ('Shine', P.MP_SPECULAR), ('Glow', P.MP_EMISSIVE_COLOR)):
         if not L.connect_material_property(c, out, to): log('NO OUTPUT', key, out)
-    L.connect_material_property(bumps, 'RGB', P.MP_NORMAL)
+    both = node(X.MaterialExpressionCustom, 1500, -400, code='return normalize(float3(Bumps.xy + Relief.xy * Fine, Bumps.z));', output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, description='Relief')
+    ins = []
+    for name in ('Bumps', 'Relief', 'Fine'): i = unreal.CustomInput(); i.set_editor_property('input_name', name); ins.append(i)
+    both.set_editor_property('inputs', ins); link(bumps, both, 'Bumps', 'RGB'); link(relief, both, 'Relief', 'RGB'); link(fine, both, 'Fine')
+    if not L.connect_material_property(both, '', P.MP_NORMAL): log('NO NORMAL', key)
 
     m.set_editor_property('two_sided', True)
     L.set_material_usage(m, unreal.MaterialUsage.MATUSAGE_SKELETAL_MESH)

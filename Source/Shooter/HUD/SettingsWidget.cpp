@@ -1029,6 +1029,16 @@ void USettingsWidget::BuildControlOptions(UVerticalBox* BodyBox)
 	{
 		AddSelectorRow(Box, Label, SettingsUI::OffOn, ShooterBindings::GetFlag(Key) ? 1 : 0, [this, Key](int32 I) { ShooterBindings::SetFlag(Key, I == 1); RefreshLook(); });
 	};
+	// On top of the aiming one, so 1.00 changes nothing
+	auto Scopes = [this, BodyBox, Times](const TCHAR* Device)
+	{
+		static const TCHAR* Names[3] = { TEXT("Scopes 2x to 4x"), TEXT("Scopes 5x to 8x"), TEXT("Scopes 10x and Up") };
+		for (int32 i = 0; i < 3; ++i)
+		{
+			const FString Key = FString(Device) + AShooterCharacter::ScopeSensitivityKeys[i];
+			AddSliderRow(BodyBox, Names[i], 0.3f, 2.f, ShooterBindings::GetValue(*Key, 1.f), Times, [this, Key](float V) { ShooterBindings::SetValue(*Key, V); RefreshLook(); });
+		}
+	};
 	AddSection(BodyBox, TEXT("VIEW"));
 	AddSliderRow(BodyBox, TEXT("Field of View"), 80.f, 120.f, UCombatComponent::GetSavedFov(), [](float V) { return FString::FromInt(FMath::RoundToInt(V)); },
 		[this](float V)
@@ -1045,12 +1055,14 @@ void USettingsWidget::BuildControlOptions(UVerticalBox* BodyBox)
 		[this](float V) { ShooterBindings::SetValue(TEXT("MouseSensitivity"), V); RefreshLook(); });
 	AddSliderRow(BodyBox, TEXT("Aiming Sensitivity"), 0.3f, 2.f, ShooterBindings::GetValue(TEXT("AimSensitivity"), 1.f), Times,
 		[this, PadAim](float V) { ShooterBindings::SetValue(TEXT("PadAimSensitivity"), ShooterBindings::GetValue(TEXT("PadAimSensitivity"), PadAim)); ShooterBindings::SetValue(TEXT("AimSensitivity"), V); RefreshLook(); });
+	Scopes(TEXT(""));
 	Flag(BodyBox, TEXT("Invert Vertical Look"), TEXT("InvertMouseY"));
 	AddSection(BodyBox, TEXT("CONTROLLER"));
 	AddSliderRow(BodyBox, TEXT("Sensitivity"), 0.3f, 3.f, ShooterBindings::GetValue(TEXT("PadSensitivity"), 1.f), Times,
 		[this](float V) { ShooterBindings::SetValue(TEXT("PadSensitivity"), V); RefreshLook(); });
 	AddSliderRow(BodyBox, TEXT("Aiming Sensitivity"), 0.3f, 2.f, PadAim, Times,
 		[this](float V) { ShooterBindings::SetValue(TEXT("PadAimSensitivity"), V); RefreshLook(); });
+	Scopes(TEXT("Pad"));
 	const float Assist = ShooterBindings::GetValue(TEXT("AimAssist"), 1.f);
 	AddSelectorRow(BodyBox, TEXT("Aim Assist"), { TEXT("OFF"), TEXT("LIGHT"), TEXT("STANDARD") }, Assist <= 0.f ? 0 : Assist < 1.f ? 1 : 2,
 		[this](int32 I) { ShooterBindings::SetValue(TEXT("AimAssist"), I * 0.5f); RefreshLook(); });

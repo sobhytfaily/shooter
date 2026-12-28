@@ -41,6 +41,22 @@ struct FFirePace
 		return true;
 	}
 };
+/** One way of aiming with a gun: where the eye goes and what is seen. AWeapon's fields of the same names always hold the one in use */
+struct FAimView
+{
+	EAttachSlot Of = EAttachSlot::Optic;
+	FVector Sight = FVector::ZeroVector;
+	FRotator Turn = FRotator::ZeroRotator;
+	float Distance = 24.f, OwnFov = 72.f, ZoomedFov = 30.f, ShoulderFov = 0.f, Opening = 0.f, Back = 0.f, Small = 1.f;
+	FString Label;
+	bool bDot = false, bScope = false;
+	FName Reticle;
+	FLinearColor Tone = FLinearColor::Red;
+	class USoundBase* In = nullptr;
+	class USoundBase* Out = nullptr;
+	TArray<int32> Times;
+};
+
 UCLASS()
 class SHOOTER_API AWeapon : public AActor
 {
@@ -194,10 +210,15 @@ public:
 	/** Where the knob of the bolt is now (world) */
 	FVector GetBoltKnob() const;
 	/** The same knob with the bolt shut, in the gun's own axes */
-	FVector GetBoltKnobAtRest() const { return LoadsBelt() ? FVector(-6., 12.5, 12.4) : FVector(-4.25, 5.35, 10.7); }
+	FVector GetBoltKnobAtRest() const { return LoadsBelt() ? FVector(-4.4, 18.3, 11.4) : FVector(-4.25, 5.35, 10.7); }
 	void EjectShell();
 	/** The bolt starts back: its sound, and the case right after */
 	void PullBolt();
+	/** The last round of a bolt gun: nobody works the bolt on an empty magazine. The case stays in until the reload pulls it */
+	bool bSpentInside = false;
+	void KeepSpent();
+	/** Every machine, while the shared reload clip runs: the pull at its end throws that case out */
+	void ReloadPulls(float Time);
 	/** One clip for back and home again, as long as the hand takes for it */
 	UPROPERTY(EditAnywhere, Category = "Combat")
 	class USoundBase* BoltSound = nullptr;
@@ -348,6 +369,8 @@ public:
 	bool bDestroyWeapon = false;
 	/** Server: a gun carried into a new round, made again as it was. Nobody dresses it */
 	bool bKeepsLook = false;
+	/** Server: it came with a weapon class. It is dressed as that class says, and once let go it does not lie around for ever */
+	bool bFromClass = false;
 	/** Dropped by somebody, not waiting at its place in the map */
 	bool IsLeftBehind() const { return WeaponState == EWeaponState::EWS_Dropped && GetOwner() == nullptr; }
 
@@ -670,6 +693,15 @@ public:
 	/** Of its kind or its own: up and sideways in degrees, share that comes back */
 	FVector GetRecoilTuning() const;
 	bool bHasLight = false;
+	/** The ways to look over this gun while aiming, the closest picture first: its sight or scope (through the magnifier, if there is one),
+	 *  the dot with the magnifier folded away, the second sight on the side. Empty on a bare gun. Weapon/AimViews.cpp */
+	TArray<FAimView> AimViews;
+	uint8 GetAimView() const { return AimView; }
+	/** Takes another one of them: at once on this machine, and for everybody if this is the server */
+	void SetAimView(uint8 New);
+	double AimViewAt = -100.;   // when it changed, World time
+	/** Size of the reticle: a small second sight has a small one */
+	float ReticleSize = 1.f;
 	/** Magnifications of the scope that is on, for the wheel. Empty: the sniper's own */
 	TArray<int32> ScopeTimes;
 	/** What the left hand holds in place of the gun's own grip; none = the gun's own */
@@ -685,6 +717,17 @@ private:
 	const FAttachMount* FindMount(const UWeaponAttachment* What, const FAttachFit** OutFit = nullptr) const;
 	void ApplyAttachments();
 	void TidyFlash(float Until);
+	UPROPERTY(ReplicatedUsing = OnRep_AimView) uint8 AimView = 0;
+	UFUNCTION() void OnRep_AimView();
+	FAimView GetView(EAttachSlot Of) const;      // what the gun is set to now
+	void UseView(const FAimView& View);          // and set to this
+	void Fold();                                 // the magnifier on its way to the side or back, a step each frame
+	void FoldOn(float Dt);
+	struct FFolding { TWeakObjectPtr<class UStaticMeshComponent> Part; FTransform At, Place, Rest; };
+	TArray<FFolding> Folding;
+	float Folded = 0.f;                          // 0 up, 1 at the side
+	bool bFoldTicks = false;
+	bool bPushedUp = false;                      // a hand has it out of its way
 	double HeldSince = -100.;
 	UPROPERTY(Transient) TArray<TObjectPtr<class UStaticMeshComponent>> AttachedParts;
 	TArray<TWeakObjectPtr<UPrimitiveComponent>> PartsAway;
@@ -711,7 +754,11 @@ public:
 	FORCEINLINE USkeletalMeshComponent* GetWeaponMesh() const { return WeaponMesh; }
 	EWeaponState GetWeaponState() const { return WeaponState; }
 	FORCEINLINE UWidgetComponent* GetPickUpWidget() const { return PickupWidget; }
-	FORCEINLINE float GetZoomedFov() { return ZoomedFov; }
+	FORCEINLINE float GetZoomedFov() const { return ZoomedFov; }
+	/** The magnifier: 0 behind the dot, 1 at the side */
+	FORCEINLINE float GetFolded() const { return Folded; }
+	/** A hand that needs the place where it hangs pushes it up, and flicks it back when it leaves. True: it moves now */
+	bool PushMagnifierUp(bool bUp);
 	FORCEINLINE float GetZoomInterpSpeed() { return ZoomInterpSpeed; }
 	FORCEINLINE bool IsEmpty() const { return Ammo <= 0; }
 	FORCEINLINE bool IsFull() { return Ammo == MagCapacity; }

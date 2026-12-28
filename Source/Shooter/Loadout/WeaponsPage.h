@@ -1,5 +1,7 @@
 // The WEAPONS page of the main menu: every gun of the game, and what is put on it. A gun hangs in the light (AGunStage) and can be turned;
-// lines lead to the places on it, a strip below shows what fits there. Drawn like the rest of the menu. docs/systems/weapons-page.md
+// lines lead to the places on it, its camos lie below, and the other guns stand above: everything about a gun on one page. A place that is
+// opened puts what fits there where the camos were. Drawn like the rest of the menu. docs/systems/weapons-page.md
+// Beside it, on the same page: the five weapon classes with all that is in them (WeaponsPageClasses.cpp). docs/systems/classes.md
 
 #pragma once
 
@@ -31,6 +33,7 @@ protected:
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnKeyChar(const FGeometry& Geometry, const FCharacterEvent& Event) override;
 	virtual FReply NativeOnAnalogValueChanged(const FGeometry& Geometry, const FAnalogInputEvent& Event) override;
 	virtual FNavigationReply NativeOnNavigation(const FGeometry& Geometry, const FNavigationEvent& Event, const FNavigationReply& Default) override { return FNavigationReply::Stop(); }
 
@@ -62,6 +65,43 @@ private:
 	struct FRow { FString Key, Name; int32 Level = 1, Open = 0, All = 0, Camos = 0, AllCamos = 0; float Lit = 0.f; };
 
 	void Leave();
+	enum class EView : uint8 { Guns, Classes };   // all the guns; the five classes
+	enum EPart : int32 { Big, Small, Tactical, Blade, NumParts };
+	EView View = EView::Guns;
+	int32 OfClass = INDEX_NONE;             // whose things are being looked at
+	int32 Part = 0;                         // of the class
+	/** What is on a gun of the class, small under its name: a press opens that place */
+	struct FTile { FSlateBrush Picture; FVector2f Size = FVector2f::ZeroVector; FString Name; EAttachSlot Slot = EAttachSlot::Optic; bool bCamo = false, bMore = false; float Lit = 0.f; };
+	TArray<FTile> Tiles[2];                 // of the big gun and of the small one
+	int32 Tile = INDEX_NONE;                // the one under the arrow
+	void LayTiles();
+	void OpenTile(int32 Which);
+	FVector2f TileAt(int32 InPart, int32 Which, FVector2f& Size) const;   // its middle on a screen of 1920 x 1080
+	int32 Over = INDEX_NONE;                // the class under the arrow
+	bool bNaming = false;
+	FString WasNamed;
+	float Kit = 0.f, List = 0.f;            // how much of the classes and of a list of guns is there
+	float PartLit[NumParts] = {}, ClassLit[8] = {};
+	TArray<int32> Listed;                   // which of the rows
+	FString Hung;                           // the gun on the stage
+	const class UStaticMeshComponent* Thrown[2] = {};   // smoke, flash
+	bool HasClasses() const;
+	void SetView(EView New);
+	void SetClass(int32 New);
+	void ShowGun();                         // the chosen one on the stage
+	void StepGun(int32 By);
+	void LayClass(bool bAnew);
+	void ChooseClass(int32 New);
+	void UsePart();                         // opens it, or the other thing to throw
+	void PutGun();                          // the chosen gun goes into the class
+	int32 RowOf(const FString& Key) const { return Rows.IndexOfByPredicate([&Key](const FRow& Row) { return Row.Key == Key; }); }
+	FString PartKey(int32 Which) const;
+	FString PartName(int32 Which) const;
+	int32 PartUnder(const FVector2f& Screen, const FVector2f& At, int32& OutTile) const;
+	int32 HeadUnder(const FVector2f& Screen, const FVector2f& At) const;
+	void PutParts(const FVector2f& Screen);
+	void PaintHead(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F) const;
+	void PaintClasses(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F, float Since) const;
 	bool IsKnife() const { return Rows.IsValidIndex(Gun) && Rows[Gun].Key == GunSetup::Knife; }   // no places on it, only the row of all there are
 	int32 NumKinds() const { return IsKnife() ? KnifeLook::All().Num() : 4; }
 	const TCHAR* KindName(int32 Kind) const;
@@ -77,13 +117,17 @@ private:
 	float RowTo(float Cell) const;          // as far as the row goes
 	void LoadCoats();                       // all the paints of this gun, while the page goes on
 	int32 PaintAt() const;                  // the camos among the places, the last of them
-	void ChooseTab(bool bNewCamos);
+	/** The camos lie there, whether one of them or a place on the gun is looked at */
+	bool RowUp() const { return bEdit && !bPlace && PaintAt() != INDEX_NONE; }
+	void ToCamos();                         // from the places to the row below
+	void ToPlaces(int32 Which);             // and up again
 	void StepCard(int32 MovedOut, int32 Down);
 	FVector2f CardAt(int32 Which, float& Size, float& Seen) const;   // middle of a camo in their row on a screen of 1920 x 1080, how large, how much of it there is
 	int32 KindUnder(const FVector2f& Screen, const FVector2f& At) const;
 	void ChooseKind(int32 Kind);
-	int32 TabUnder(const FVector2f& Screen, const FVector2f& At) const;
-	void PaintTabs(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F) const;
+	int32 GunUnder(const FVector2f& Screen, const FVector2f& At) const;    // of those above
+	float GunsApart() const { return FMath::Min(168.f, 1560.f / FMath::Max(1, Listed.Num())); }
+	void PaintGuns(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F) const;
 	void PaintWall(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F, double Time) const;
 	void Try(int32 Item);                   // on the gun in the picture only
 	void Take();                            // what is chosen goes on, or off again
@@ -121,13 +165,14 @@ private:
 	bool bEdit = false;
 	bool bPlace = false;     // a place on the gun is open: the row of what fits there is up. The way back: place, gun, list
 	float Strip01 = 0.f;     // the row on its way up
-	bool bCamos = false;     // the other side of a gun: its camos
-	float Wall = 0.f;        // on its way there
+	bool bCamos = false;     // the camos are looked at, not the places
+	float Wall = 0.f;        // the row of camos on its way up
 	float Slide = 0.f, SlideSpeed = 0.f;   // which camo is in the middle of their row, on its way
 	double CoatDue = 0.0;    // the gun is painted when the row has nearly come to rest, not for every one that goes by
 	TSharedPtr<struct FStreamableHandle> Coats;
 	float Under = 0.f;       // which kind the line is under, on its way
 	int32 Hover = INDEX_NONE;   // a camo under the arrow
+	int32 OverGun = INDEX_NONE; // a gun of those above
 	bool bLeaving = false;
 	bool bPad = false;
 	bool bDrag = false;

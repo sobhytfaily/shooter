@@ -18,6 +18,8 @@ public:
 	static void Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull = true, bool bSound = true);
 	/** A bullet in a soldier: a faint red mist and a few drops, gone in a moment. Way is where the bullet was going */
 	static void Blood(const UObject* Context, const FHitResult& Hit, const FVector& Way, float Size = 1.f, bool bFull = true, bool bSound = true);
+	/** A faint breath of gas, as from the port of a gun that has just thrown out its case */
+	static void Gas(const UObject* Context, const FVector& At, const FVector& Speed, float Size);
 	/** The killing hit: a bigger splash, where the last bullet went in (the chest if none just did) */
 	static void DeathBlood(const class AShooterCharacter* Victim);
 	/** What a thing is made of, as the sound sets are called: Stone, Rock, Metal, Steel, Wood, Glass, Dirt, Grass or Cloth */

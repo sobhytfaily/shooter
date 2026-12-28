@@ -295,7 +295,7 @@ void ULoadingScreens::Begin(const FString& Map, const FString& Options)
 	const bool bRange = Name.Contains(TEXT("ShootingRange")), bFlag = Mode.Contains(TEXT("Flag")) || Mode.Contains(TEXT("CTF")) || Name.Contains(TEXT("Flag"));
 	FString Rules, Goal;
 	if (bRange) {}   // before the modes: the rules may still name the last bot match
-	else if (Mode.Contains(TEXT("Search")) || Name.Contains(TEXT("OilTown"))) { Rules = TEXT("Search and Destroy"); Goal = TEXT("First to 6. One life per round"); }
+	else if (Mode.Contains(TEXT("Search")) || Name.Contains(TEXT("OilTown"))) { Rules = TEXT("Search and Destroy"); Goal = TEXT("First to 12. One life per round"); }
 	else if (bFlag) { Rules = TEXT("Capture the Flag"); Goal = TEXT("Steal the enemy flag and bring it home"); }
 	else if (Mode.Contains(TEXT("Teams")) || Name.Contains(TEXT("Teams"))) { Rules = TEXT("Team Deathmatch"); Goal = TEXT("Most kills wins"); }
 	else if (!Mode.IsEmpty() || Place == nullptr) { Rules = TEXT("Free for All"); Goal = TEXT("Most kills wins"); }

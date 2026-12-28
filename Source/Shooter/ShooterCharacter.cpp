@@ -465,6 +465,12 @@ void AShooterCharacter::Tick(float DeltaTime)
 			Controller->SetControlRotation(FMath::RInterpTo(View, FRotator(FMath::Max(Down.Pitch, -62.), Down.Yaw, 0.f), DeltaTime, 9.f));
 		}
 	}
+	// The key is down but it did not work yet: still in the air, a step outside the site, the reload, a teammate at it
+	if (bUseHeld && !bUsingBomb && IsLocallyControlled() && GetWorld()->GetTimeSeconds() >= NextUseTry)
+	{
+		NextUseTry = GetWorld()->GetTimeSeconds() + 0.1f;
+		TryUseBomb();
+	}
 	if (bUsingBomb && !HasAuthority() && IsLocallyControlled())
 	{
 		const ABomb* Bomb = ABomb::Get(this);
@@ -489,6 +495,7 @@ void AShooterCharacter::Tick(float DeltaTime)
 	CheckMovementSanity(DeltaTime);
 	TryStepOverSmallLip(DeltaTime);
 	UpdateInspect(DeltaTime);
+	UpdateMagnifier();
 	UpdateLyraGrip(DeltaTime);
 	UpdateReloadRound();
 	UpdateSpawnProtection();
@@ -734,7 +741,7 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 	{
 		// Fire mode and laser share a controller button too: on a gun with both a tap changes the mode and holding it switches the laser, on the others a tap does what there is
 		auto HasLamp = [this] { const AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr; return Gun && (Gun->bHasLaser || Gun->bHasLight); };
-		auto HasModes = [this] { const AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr; return Gun && (Gun->HasFireModes() || (IsScoped() && Combat->GetScopeSteps() > 1)); };
+		auto HasModes = [this] { const AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr; return Gun && (Gun->HasFireModes() || Combat->CanStepSight()); };
 		FTapHold Switch;
 		Switch.TapAction = "FireMode";
 		Switch.HoldAction = "Laser";
@@ -902,7 +909,9 @@ float AShooterCharacter::GetAimLookScale() const
 	// The closer the picture, the slower the turn, so a target is as easy to follow zoomed in as from the hip
 	const float Hip = FMath::Tan(FMath::DegreesToRadians(UCombatComponent::GetSavedFov() * 0.5f));
 	const float Now = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FollowCamera->FieldOfView, 5.f, 170.f) * 0.5f));
-	return FMath::Clamp(FMath::Sqrt(Now / Hip), 0.15f, 1.f) * (bLookFromPad ? CachedPadAimSensitivity : CachedAimSensitivity);
+	const int32 Times = Combat->GetMagnification();
+	const float Scope = Times < 2 ? 1.f : (bLookFromPad ? CachedPadScopeSensitivity : CachedScopeSensitivity)[Times <= 4 ? 0 : Times <= 8 ? 1 : 2];
+	return FMath::Clamp(FMath::Sqrt(Now / Hip), 0.15f, 1.f) * (bLookFromPad ? CachedPadAimSensitivity : CachedAimSensitivity) * Scope;
 }
 
 void AShooterCharacter::RefreshMouseSensitivity()
@@ -916,6 +925,11 @@ void AShooterCharacter::RefreshMouseSensitivity()
 	CachedAimSensitivity = ShooterBindings::GetValue(TEXT("AimSensitivity"), 1.f);
 	CachedPadAimSensitivity = ShooterBindings::GetValue(TEXT("PadAimSensitivity"), CachedAimSensitivity);   // one value for both until 0.10.0
 	CachedPadSensitivity = ShooterBindings::GetValue(TEXT("PadSensitivity"), 1.f);
+	for (int32 i = 0; i < 3; ++i)
+	{
+		CachedScopeSensitivity[i] = ShooterBindings::GetValue(ScopeSensitivityKeys[i], 1.f);
+		CachedPadScopeSensitivity[i] = ShooterBindings::GetValue(*(FString(TEXT("Pad")) + ScopeSensitivityKeys[i]), 1.f);
+	}
 	bInvertMouseY = ShooterBindings::GetFlag(TEXT("InvertMouseY"));
 	bInvertPadY = ShooterBindings::GetFlag(TEXT("InvertPadY"));
 	bSwapSticks = ShooterBindings::GetFlag(TEXT("SwapSticks"));
@@ -953,7 +967,7 @@ void AShooterCharacter::OnRep_UsingBomb()
 	if (!IsLocallyControlled()) return;
 	if (bUsingBomb && !bIsCrouched) { bKneltForBomb = true; Crouch(); }
 	else if (!bUsingBomb && bKneltForBomb) { bKneltForBomb = false; UnCrouch(); }
-	if (bUsingBomb && IsPlayerControlled() && GetWorld()) LookAtBombUntil = GetWorld()->GetTimeSeconds() + 0.6f;
+	if (bUsingBomb && IsPlayerControlled() && GetWorld()) LookAtBombUntil = GetWorld()->GetTimeSeconds() + 0.9f;
 	if (bUsingBomb && Combat)
 	{
 		Combat->FireButtonPressed(false);
@@ -975,8 +989,20 @@ void AShooterCharacter::ServerUseBomb_Implementation(bool bUse)
 	SetUsingBomb(bUse && Bomb && Bomb->WhatCanDo(this) != EBombUse::None);
 }
 
+bool AShooterCharacter::TryUseBomb()
+{
+	const ABomb* Bomb = ABomb::Get(this);
+	if (Bomb == nullptr || AreHandsLocked() || Bomb->WhatCanDo(this) == EBombUse::None) return false;
+	if (GetCombatState() == ECombatState::ECS_Reloading && Combat) Combat->CancelReload();   // the bomb is what matters now
+	if (GetCombatState() != ECombatState::ECS_Unoccupied) return false;
+	SetUsingBomb(true);
+	if (!HasAuthority()) ServerUseBomb(true);
+	return true;
+}
+
 void AShooterCharacter::EquipButtonReleased()
 {
+	bUseHeld = false;
 	StopUsingBomb();
 }
 
@@ -993,13 +1019,9 @@ void AShooterCharacter::EquipButtonPressed()
 	{
 		return;
 	}
+	bUseHeld = true;
 	// The bomb comes before a gun that happens to lie there
-	if (const ABomb* Bomb = ABomb::Get(this); Bomb && Bomb->WhatCanDo(this) != EBombUse::None && GetCombatState() == ECombatState::ECS_Unoccupied)
-	{
-		SetUsingBomb(true);
-		if (!HasAuthority()) ServerUseBomb(true);
-		return;
-	}
+	if (TryUseBomb()) return;
 	if (Combat)
 	{
 		if (Combat->bHoldingTheFlag)
@@ -1236,6 +1258,22 @@ bool AShooterCharacter::GetInspect(FVector& Move, FVector& Turn, bool bFromOutsi
 	return true;
 }
 
+void AShooterCharacter::UpdateMagnifier()
+{
+	if (GetNetMode() == NM_DedicatedServer) return;
+	AWeapon* Gun = Combat ? Combat->EquippedWeapon : nullptr;
+	if (AWeapon* Last = MagnifierGun.Get(); Last && Last != Gun) Last->PushMagnifierUp(false);
+	MagnifierGun = Gun;
+	if (Gun == nullptr) return;
+	const FInspectLook* Look = GetInspectLook();
+	// The machine gun: from the grip on the cover until it is slammed shut
+	const float Load = Gun->LoadsBelt() ? GetOwnReload() : -1.f;
+	const bool bUp = Look && Look->UpTo > 0. ? InspectTime >= Look->UpFrom && InspectTime < Look->UpTo : Load >= 0.015f && Load < 0.865f;
+	if (!Gun->PushMagnifierUp(bUp)) return;
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayBody(this, bUp ? TEXT("Magnifier_Up") : TEXT("Magnifier_Away"), 0.4f, 0.5f, ECarry::Tiny);
+	if (FirstPersonRig) FirstPersonRig->Jolt(1.2f);
+}
+
 void AShooterCharacter::UpdateInspect(float DeltaTime)
 {
 	if (InspectTime < 0.f) return;
@@ -1251,7 +1289,7 @@ void AShooterCharacter::UpdateInspect(float DeltaTime)
 		if (Look) for (const FInspectLook::FCue& Cue : Look->Cues)
 		{
 			if (Cue.At <= Before || Cue.At > InspectTime) continue;
-			if (USoundBase* Sound = FInspectMoves::FindSound(*Gun, Cue.Sound)) PlayCharacterSound(Sound, Cue.Volume, false, Cue.From, Cue.For);
+			if (USoundBase* Sound = FInspectMoves::FindSound(*Gun, Cue.Sound)) PlayCharacterSound(Sound, Cue.Volume, false, Cue.From, Cue.For, FMath::FRandRange(0.985f, 1.015f));
 			if (Cue.Jolt != 0.f && FirstPersonRig) FirstPersonRig->Jolt(Cue.Jolt);
 		}
 		else for (const FReloadCue& Cue : bInspectOver ? Gun->InspectCuesOver : Gun->InspectCues)
@@ -1430,7 +1468,7 @@ void AShooterCharacter::FireModeButtonPressed()
 {
 	if (bDisableGameplay || bElimed || Combat == nullptr) return;
 	if (UPlayerPurse::TakesKey(Cast<APlayerController>(Controller), "FireMode", bUsingGamepad)) return;
-	if (IsScoped() && Combat->GetScopeSteps() > 1) { Combat->StepScope(0); return; }   // a sniper has no fire modes, a rifle with a scope changes them from the hip
+	if (Combat->StepSight(0)) return;   // while aiming it is the next zoom or the next sight, where there is one: fire modes change from the hip then
 	Combat->NextFireMode();
 }
 void AShooterCharacter::LaserButtonPressed()
@@ -1657,6 +1695,27 @@ void AShooterCharacter::RecieveDamage(AActor* DamagedActor, float Damage, const 
 	}
 }
 
+void AShooterCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	HearKneel(TEXT("Kneel"));
+}
+
+void AShooterCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	HearKneel(TEXT("Stand"));
+}
+
+void AShooterCharacter::HearKneel(FName Set)
+{
+	// A slide has its own sounds; a move that is played again after a correction from the server is not heard twice
+	const UWorld* World = GetWorld();
+	if (World == nullptr || !World->IsGameWorld() || bElimed || IsSliding() || World->GetTimeSeconds() - KneelHeard < 0.25) return;
+	KneelHeard = World->GetTimeSeconds();
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayBody(this, Set, 0.8f, 0.7f, ECarry::Tiny);
+}
+
 void AShooterCharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);
@@ -1665,8 +1724,10 @@ void AShooterCharacter::Landed(const FHitResult& Hit)
 	if (!bElimed && GetNetMode() != NM_DedicatedServer)
 	{
 		const float Hard = FMath::GetMappedRangeValueClamped(FVector2D(250.f, 900.f), FVector2D(0.f, 1.f), FMath::Abs(GetVelocity().Z));
-		if (Hard > 0.f && Held && Held->LandRattle) PlayCharacterSound(Held->LandRattle, 0.35f + 0.65f * Hard);
-		if (UShooterAudioSubsystem* Audio = Hard > 0.f ? UShooterAudioSubsystem::Get(this) : nullptr) Audio->PlayLanding(this, Hard);
+		UShooterAudioSubsystem* Audio = Hard > 0.f ? UShooterAudioSubsystem::Get(this) : nullptr;
+		USoundBase* Shaken = Audio && Held ? Audio->Hand(TEXT("LandGun"), Held) : nullptr;
+		if (Hard > 0.f && Held) PlayCharacterSound(Shaken ? Shaken : Held->LandRattle.Get(), 0.35f + 0.65f * Hard, false, 0.f, 0.f, FMath::FRandRange(0.96f, 1.04f));
+		if (Audio) Audio->PlayLanding(this, Hard);
 	}
 
 	// Server-authoritative: only the server applies fall damage.
@@ -2066,7 +2127,7 @@ void AShooterCharacter::CheckSidePistol()
 	const TSubclassOf<AWeapon> Wanted = GetSidePistol();
 	AWeapon* Old = nullptr;
 	for (AWeapon* Each : { Combat->EquippedWeapon, Combat->SecondaryWeapon }) if (IsValid(Each) && Each->bDestroyWeapon) Old = Each;
-	if (Old == nullptr || Old->GetClass() == Wanted) return;
+	if (Old == nullptr || Old->bFromClass || Old->GetClass() == Wanted) return;
 	if (AWeapon* New = GetWorld()->SpawnActor<AWeapon>(Wanted, GetActorTransform()))
 	{
 		New->bDestroyWeapon = true;
@@ -2353,18 +2414,20 @@ void AShooterCharacter::UpdateReloadRound()
 	else if (Gun && Gun->ReloadSounds.Num() > 0)
 	{
 		// The shared clips: what the hands do is heard from the gun's own list, on every machine
-		const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
-		const int32 Section = ReloadMontage ? ReloadMontage->GetSectionIndex(ReloadSectionOf(*Gun)) : INDEX_NONE;
-		const float At = Anim && Section != INDEX_NONE && !bElimed && Anim->Montage_IsPlaying(ReloadMontage) ? Anim->Montage_GetPosition(ReloadMontage) : -1.f;
-		const float Time = At >= 0.f && ReloadMontage->GetSectionIndexFromPosition(At) == Section ? At - ReloadMontage->GetAnimCompositeSection(Section).GetTime() : -1.f;
+		const float Time = GetReloadTime();   // to its real end: the engine calls the clip over a quarter of a second early, and the slide of the pistol was never heard
+		if (Time < 0.f && Gun->ReloadHeard >= 0.f) UE_LOG(LogTemp, Verbose, TEXT("[Reload] %s heard until %.2f"), *Gun->GetName(), Gun->ReloadHeard);
 		if (Time >= 0.f && Gun->ReloadHeard < 0.f) Gun->bEmptyReload = Gun->IsEmpty();
+		Gun->ReloadPulls(Time);
 		// Shell by shell the clip jumps back to its first one
 		if (Time < Gun->ReloadHeard - 0.2f) Gun->ReloadHeard = Time;
+		const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+		const bool bFading = !(Anim && Anim->Montage_IsPlaying(ReloadMontage));   // the hands are on their way back: heard, but no more knocks, the calm end is wanted
+		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
 		if (Time >= 0.f) for (const FReloadCue& Cue : Gun->ReloadSounds)
 		{
 			if (Cue.At > Time || Cue.At <= Gun->ReloadHeard || (Cue.bEmptyOnly && !Gun->bEmptyReload)) continue;
-			PlayCharacterSound(Cue.Sound, Cue.Volume);
-			if (Cue.Jolt != 0.f && FirstPersonRig) FirstPersonRig->Jolt(Cue.Jolt);
+			if (Cue.Sound) PlayCharacterSound(Audio ? Audio->Another(Cue.Sound) : Cue.Sound.Get(), Cue.Volume, false, 0.f, 0.f, FMath::FRandRange(0.985f, 1.015f));
+			if (Cue.Jolt != 0.f && FirstPersonRig && !bFading) FirstPersonRig->Jolt(Cue.Jolt);
 		}
 		Gun->ReloadHeard = Time;
 	}
@@ -3394,7 +3457,7 @@ UShooterMovementComponent* AShooterCharacter::GetShooterMovement() const
 
 // ==================== AUDIO FUNCTIONS ====================
 
-void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultiplier, bool bWithMovement, float From, float For)
+void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultiplier, bool bWithMovement, float From, float For, float Pitch)
 {
 	if (!Sound) return;
 	UE_LOG(LogTemp, Verbose, TEXT("[Heard] %s %s %.2f"), *GetName(), *Sound->GetName(), VolumeMultiplier);
@@ -3405,8 +3468,8 @@ void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultip
 	// must use 3D sound, or the host would hear every bot's sounds at full volume (T-0018).
 	if (IsLocallyControlled() && IsPlayerControlled())
 	{
-		if (bWhole) UGameplayStatics::PlaySound2D(this, Sound, VolumeMultiplier, 1.f, From);
-		else Playing = UGameplayStatics::SpawnSound2D(this, Sound, VolumeMultiplier, 1.f, From);
+		if (bWhole) UGameplayStatics::PlaySound2D(this, Sound, VolumeMultiplier, Pitch, From);
+		else Playing = UGameplayStatics::SpawnSound2D(this, Sound, VolumeMultiplier, Pitch, From);
 	}
 	// For other characters (server or other clients), play 3D spatial sound
 	else
@@ -3415,8 +3478,8 @@ void AShooterCharacter::PlayCharacterSound(USoundBase* Sound, float VolumeMultip
 		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
 		USoundAttenuation* Carry = Audio && Sound->GetAttenuationSettingsToApply() == nullptr ? Audio->GetBodyAttenuation() : nullptr;
 		const float Loud = VolumeMultiplier * UShooterAudioSubsystem::Importance(this);
-		if (bWhole) UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation(), FRotator::ZeroRotator, Loud, 1.f, From, Carry);
-		else Playing = UGameplayStatics::SpawnSoundAtLocation(this, Sound, GetActorLocation(), FRotator::ZeroRotator, Loud, 1.f, From, Carry);
+		if (bWhole) UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation(), FRotator::ZeroRotator, Loud, Pitch, From, Carry);
+		else Playing = UGameplayStatics::SpawnSoundAtLocation(this, Sound, GetActorLocation(), FRotator::ZeroRotator, Loud, Pitch, From, Carry);
 	}
 	if (Playing && bWithMovement) MoveSounds.Add(Playing);
 	if (Playing && For > 0.f) Playing->StopDelayed(For);
@@ -4174,13 +4237,13 @@ void AShooterCharacter::CheckMovementSanity(float DeltaTime)
 void AShooterCharacter::WheelSwapWeapon()
 {
 	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
-	// Through the scope the wheel zooms
-	if (IsScoped() && Combat && !bDisableGameplay && !bElimed)
+	// While aiming the wheel zooms, folds the magnifier and goes over to the second sight
+	if (Combat && !bDisableGameplay && !bElimed && (IsScoped() || Combat->CanStepSight()))
 	{
 		const APlayerController* PC = Cast<APlayerController>(Controller);
 		if (Now - LastWheelSwapTime < 0.08f) return;
 		LastWheelSwapTime = Now;
-		Combat->StepScope(PC && PC->WasInputKeyJustPressed(EKeys::MouseScrollUp) ? 1 : PC && PC->WasInputKeyJustPressed(EKeys::MouseScrollDown) ? -1 : 0);
+		Combat->StepSight(PC && PC->WasInputKeyJustPressed(EKeys::MouseScrollUp) ? 1 : PC && PC->WasInputKeyJustPressed(EKeys::MouseScrollDown) ? -1 : 0);
 		return;
 	}
 	if (Now - LastWheelSwapTime < 0.25f) return;   // one swap per wheel flick

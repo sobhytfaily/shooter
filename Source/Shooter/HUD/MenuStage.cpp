@@ -5,14 +5,18 @@
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/Weapon.h"
 #include "Animation/AnimInstance.h"
-#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/AnimationPoseData.h"
+#include "AnimationRuntime.h"
+#include "BoneContainer.h"
+#include "TwoBoneIK.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
@@ -21,6 +25,7 @@
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "HAL/IConsoleManager.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace MenuStage
@@ -37,6 +42,79 @@ namespace MenuStage
 		{ Runner, ETeam::ET_GreenTeam, 0, TEXT("BP_AssualtRifle"), FVector(-8744.f, 7157.f, -27.5f), FVector(-7765.f, 9019.f, 100.f) },
 		{ Runner, ETeam::ET_GreenTeam, 1, TEXT("BP_AssualtRifle"), FVector(-8718.f, 6850.f, -27.5f), FVector(-7550.f, 9065.f, 100.f) },
 	};
+}
+
+namespace MenuHero
+{
+	constexpr float Pace = 0.92f;   // of the clips
+
+	struct FGrip
+	{
+		float Q[4], P[3], Fingers[15][4];
+		FQuat Turn() const { return FQuat(Q[0], Q[1], Q[2], Q[3]).GetNormalized(); }
+		FVector Place() const { return FVector(P[0], P[1], P[2]); }
+	};
+#include "Shooter/HUD/MenuHold.inl"
+
+	/** How he carries the rifle: low across the body, worked out by MapTools/menu/solve.py so that neither wrist is bent. In the space of his body while he stands still: he looks along Y, his left is X */
+	struct FTune
+	{
+		FVector At = FVector(-21.5, 2.0, 110.5);   // the right wrist
+		double Yaw = 29., Pitch = -35., Roll = 10.5;   // the barrel: to his left, up
+		double Round = 0., Slide = 0.;            // the left hand round the forend, along it
+		double Elbow[2] = { -20., 36. };         // left, right: swung out, degrees
+		double Follow = 0.75;                      // how much of the turning of his chest the rifle goes along with
+		float Sleeve = 0.5f;
+		float Forearm = 0.6f;                      // how much of the turn of his hand the whole forearm makes: the cuff is not wrung out
+		float Still = -1.f;                        // tests only: the plain clip stands at this second
+	};
+	static const FTransform Chest(FQuat(0.14674, -0.70362, 0.28225, 0.63540), FVector(-4.866, -2.803, 129.760));   // spine_03 while he stands still
+	static const FVector Forend(0., 25., 4.2);     // the middle of it, in the space of the gun
+
+	static FCompactPoseBoneIndex Find(const FBoneContainer& Bones, const FName& Name)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+		return PoseIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex));
+	}
+
+#if !UE_BUILD_SHIPPING
+	// Trying another hold without a build: menu.Hold carry x y z yaw pitch roll round slide left right  follow s  sleeve s  still seconds  tell
+	static FTune Tried;
+	static bool bTell = false;   // menu.Hold tell: writes the bend of both wrists into the log
+	static FAutoConsoleCommand TryHold(TEXT("menu.Hold"), TEXT("How the soldier in front carries his rifle"), FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A)
+	{
+		Tried = FTune();
+		auto Of = [&A](int32 i) { return A.IsValidIndex(i) ? FCString::Atod(*A[i]) : 0.; };
+		for (int32 i = 0; i < A.Num(); ++i)
+		{
+			if (A[i] == TEXT("carry"))
+			{
+				Tried.At = FVector(Of(i + 1), Of(i + 2), Of(i + 3));
+				Tried.Yaw = Of(i + 4); Tried.Pitch = Of(i + 5); Tried.Roll = Of(i + 6);
+				Tried.Round = Of(i + 7); Tried.Slide = Of(i + 8);
+				Tried.Elbow[0] = Of(i + 9); Tried.Elbow[1] = Of(i + 10);
+			}
+			else if (A[i] == TEXT("tell")) bTell = true;
+			else if (A[i] == TEXT("follow")) Tried.Follow = Of(i + 1);
+			else if (A[i] == TEXT("sleeve")) Tried.Sleeve = Of(i + 1);
+			else if (A[i] == TEXT("forearm")) Tried.Forearm = Of(i + 1);
+			else if (A[i] == TEXT("still")) Tried.Still = Of(i + 1);
+		}
+	}));
+	static FTune GetTune() { return Tried; }
+
+	static void Tell(const FTransform (&L)[3], const FTransform (&R)[3], const FTransform (&Want)[2])
+	{
+		static int32 Count = 0;
+		if (!bTell || Count++ % 15) return;
+		// The forearm as each hand has it in first person is a straight wrist
+		auto Bend = [](const FTransform (&A)[3], const FVector& Way) { return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp((A[2].GetLocation() - A[1].GetLocation()).GetSafeNormal() | A[2].GetRotation().RotateVector(Way).GetSafeNormal(), -1., 1.))); };
+		UE_LOG(LogTemp, Display, TEXT("[Hero] wrists %.0f %.0f short %.1f %.1f hands %s %s"), Bend(L, FVector(26.97, -2.6, -3.92)), Bend(R, FVector(-26.04, -1.98, -0.69)),
+			FVector::Dist(L[2].GetLocation(), Want[0].GetLocation()), FVector::Dist(R[2].GetLocation(), Want[1].GetLocation()), *Want[0].GetLocation().ToCompactString(), *Want[1].GetLocation().ToCompactString());
+	}
+#else
+	static FTune GetTune() { return FTune(); }
+#endif
 }
 
 TArrayView<const AMenuActor::FBeat> AMenuActor::Part(int32 Which)
@@ -61,6 +139,14 @@ AMenuActor::AMenuActor()
 		ConstructorHelpers::FObjectFinder<UAnimSequence> Clip(*Path);
 		Clips.Add(Clip.Object);
 	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Lens(TEXT("/Game/BluePrints/Maps/Menu/M_MN_Lens.M_MN_Lens"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Dark(TEXT("/Game/BluePrints/Maps/Menu/MI_MN_Bore.MI_MN_Bore"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Round(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	Glass = Lens.Object;
+	Bore = Dark.Object;
+	Disc = Round.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimationAsset> Fired(TEXT("/Game/BluePrints/Maps/Menu/A_MN_Shot.A_MN_Shot"));
+	Shot = Fired.Object;
 }
 
 void AMenuActor::Lens(UCameraComponent* Camera)
@@ -147,7 +233,11 @@ bool AMenuActor::Raise(UWorld* World)
 		Mind->From = Soldier->GetActorLocation();
 		Mind->Rest = 2.f + i * 1.7f;
 		Mind->Possess(Soldier);
-		if (Who.Part == Hero) Soldier->bDisableGameplay = true;   // no aiming over the clip; the left hand still holds on to the gun
+		if (Who.Part == Hero) 
+		{
+			Soldier->bDisableGameplay = true;
+			if (Soldier->GetMesh()) Soldier->GetMesh()->SetAnimInstanceClass(UMenuHeroAnim::StaticClass());   // not the body of a match: his own movements, and hands that are seen from close up
+		}
 		if (Who.Part == Runner) Soldier->SetActorHiddenInGame(true);
 		UClass* Gun = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), *Who.Gun, *Who.Gun));
 		AWeapon* Weapon = Gun ? World->SpawnActor<AWeapon>(Gun, Place, Params) : nullptr;
@@ -166,6 +256,12 @@ void AMenuActor::Tick(float DeltaTime)
 	if (Combat == nullptr) return;
 	if (Role == Hero) { Act(Soldier, DeltaTime); return; }
 	if (Role == Runner) { RunBy(Soldier, DeltaTime); return; }
+	if (!bGlazed && Shot && Combat->EquippedWeapon)
+	{
+		// The same shot with a weaker light: that of the game made the barrier he stands at blaze up
+		bGlazed = true;
+		if (const FObjectProperty* Own = FindFProperty<FObjectProperty>(Combat->EquippedWeapon->GetClass(), TEXT("FireAnimation"))) Own->SetObjectPropertyValue_InContainer(Combat->EquippedWeapon, Shot);
+	}
 	const TArrayView<const FBeat> Beats = Part(Role);
 	Left -= DeltaTime;
 	if (Left <= 0.f)
@@ -192,32 +288,184 @@ void AMenuActor::Tick(float DeltaTime)
 	Aim = FMath::VInterpTo(Aim, At + Wander, DeltaTime, bLook ? 1.2f : 3.f);
 }
 
+void AMenuActor::Glaze(AWeapon* Gun)
+{
+	// Close to the camera one looked right through the scope, which has no glass, and into a barrel that is lit from outside
+	auto Put = [&](USceneComponent* On, const FVector& At, double Radius, UMaterialInterface* Paint)
+	{
+		UStaticMeshComponent* New = NewObject<UStaticMeshComponent>(Gun, NAME_None, RF_Transient);
+		New->SetMobility(EComponentMobility::Movable);
+		New->SetStaticMesh(Disc);
+		New->SetMaterial(0, Paint);
+		New->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		New->SetCastShadow(false);
+		New->SetupAttachment(On);
+		New->SetRelativeTransform(FTransform(FRotator(0.f, 0.f, 90.f), At, FVector(Radius / 50., Radius / 50., 0.001)));   // the shape is 100 wide and stands on its end
+		New->RegisterComponent();
+	};
+	if (Disc == nullptr || Gun->GetWeaponMesh() == nullptr) return;
+	Put(Gun->GetWeaponMesh(), FVector(0., 87.7, 12.), 0.76, Bore);
+	TInlineComponentArray<UStaticMeshComponent*> Parts(Gun);
+	for (UStaticMeshComponent* Part : Parts) if (Part->GetStaticMesh() && Part->GetStaticMesh()->GetName() == TEXT("SM_L96_Scope"))
+	{
+		Put(Part, FVector(0., 25.2, 6.3), 2.45, Glass);
+		Put(Part, FVector(0., -21.7, 6.3), 1.9, Glass);
+	}
+}
+
 void AMenuActor::Act(AShooterCharacter* Soldier, float DeltaTime)
 {
 	using namespace MenuStage;
+	if (AWeapon* Gun = Soldier->GetEqiuppedWeapon(); Gun && !bGlazed) { bGlazed = true; Glaze(Gun); }
 	Left -= DeltaTime;
-	UAnimInstance* Anim = Soldier->GetMesh() ? Soldier->GetMesh()->GetAnimInstance() : nullptr;
+	UMenuHeroAnim* Anim = Soldier->GetMesh() ? Cast<UMenuHeroAnim>(Soldier->GetMesh()->GetAnimInstance()) : nullptr;
 	if (Left > 0.f || Anim == nullptr) return;
 	static const uint8 Order[] = { Rests, Looks, Rests, Rests, Looks };
-	const float Ease = Beat < 0 ? 0.f : 0.75f;
+	const float Ease = Beat < 0 ? 0.f : 0.9f;
 	Beat = (Beat + 1) % UE_ARRAY_COUNT(Order);
 	UAnimSequence* Clip = Clips.IsValidIndex(Order[Beat]) ? Clips[Order[Beat]].Get() : nullptr;
-#if !UE_BUILD_SHIPPING
-	// Trying other clips without a build: -MenuClips=/Game/A,/Game/B
-	FString Try;
-	TArray<FString> Names;
-	if (FParse::Value(FCommandLine::Get(), TEXT("-MenuClips="), Try, false) && Try.ParseIntoArray(Names, TEXT(","))) Clip = LoadObject<UAnimSequence>(nullptr, *Names[Beat % Names.Num()]);
-#endif
 	if (Clip == nullptr) { Left = 1.f; return; }
-	// Each clip goes over into the next one before it ends: he never snaps back into the plain pose of a match
-	if (UAnimMontage* Next = UAnimMontage::CreateSlotAnimationAsDynamicMontage(Clip, FName(TEXT("DefaultSlot")), Ease, 0.6f, 0.92f, 2))
-	{
-		Anim->Montage_Play(Next, 1.f);
-		Left = Clip->GetPlayLength() / 0.92f - 0.05f;
+	Anim->Play(Clip, Ease);
+	Left = FMath::Max(Clip->GetPlayLength() / MenuHero::Pace - 0.95f, 0.5f);   // goes over into the next one before it ends
+}
+
+// ---------------------------------------------------------------- the soldier in front
+
+void UMenuHeroAnim::Play(UAnimSequence* Next, float Seconds)
+{
+	Clip[0] = Clip[1];
+	Time[0] = Time[1];
+	Clip[1] = Next;
+	Time[1] = 0.f;
+	Ease = Seconds;
+	Share = Clip[0] && Seconds > 0.f ? 0.f : 1.f;
+}
+
+void UMenuHeroAnim::NativeUpdateAnimation(float DeltaTime)
+{
+	for (int32 i = 0; i < 2; ++i) if (Clip[i]) Time[i] = FMath::Fmod(Time[i] + DeltaTime * MenuHero::Pace, FMath::Max(Clip[i]->GetPlayLength(), 0.1f));
+	Share = Ease > 0.f ? FMath::Min(Share + DeltaTime / Ease, 1.f) : 1.f;
+}
+
+void FMenuHeroProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
+{
+	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
+	const UMenuHeroAnim* Me = Cast<UMenuHeroAnim>(InAnimInstance);
+	if (Me == nullptr) return;
+	for (int32 i = 0; i < 2; ++i) { Clip[i] = Me->Clip[i]; Time[i] = Me->Time[i]; }
+	Share = FMath::SmoothStep(0.f, 1.f, Me->Share);
 #if !UE_BUILD_SHIPPING
-		if (Names.Num() > 1) Left = 2.f;
+	if (const float Still = MenuHero::GetTune().Still; Still >= 0.f) { Share = 1.f; Time[1] = FMath::Fmod(Still, 100.f); Clip[1] = Still < 100.f ? Me->Clip[1].Get() : Me->Clip[0].Get(); }   // 100 and more: the clip before
 #endif
+	AShooterCharacter* Soldier = Cast<AShooterCharacter>(Me->TryGetPawnOwner());
+	const AWeapon* Gun = Soldier ? Soldier->GetEqiuppedWeapon() : nullptr;
+	const USkeletalMeshSocket* Socket = Soldier && Soldier->GetMesh() ? Soldier->GetMesh()->GetSocketByName(TEXT("RightHandSocket")) : nullptr;
+	bGun = Gun && Gun->GetWeaponMesh() && Socket && Gun->GetAttachParentActor() == Soldier && Gun->GetAttachParentSocketName() == TEXT("RightHandSocket");
+	if (bGun) GunOnHand = Gun->GetWeaponMesh()->GetComponentTransform().GetRelativeTransform(Gun->GetActorTransform()) * Gun->GetRootComponent()->GetRelativeTransform() * Socket->GetSocketLocalTransform();
+}
+
+bool FMenuHeroProxy::Evaluate(FPoseContext& Output)
+{
+	if (Clip[1] == nullptr) { Output.ResetToRefPose(); return true; }
+	{
+		FAnimationPoseData Data(Output);
+		Clip[1]->GetAnimationPose(Data, FAnimExtractContext(double(Time[1]), false));
+		if (Clip[0] && Share < 1.f)
+		{
+			FPoseContext Before(Output), Now(Output);
+			Now = Output;
+			FAnimationPoseData Old(Before), New(Now);
+			Clip[0]->GetAnimationPose(Old, FAnimExtractContext(double(Time[0]), false));
+			FAnimationRuntime::BlendTwoPosesTogether(New, Old, Share, Data);
+		}
 	}
+	// The clips come from a body with other toes
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	for (const TCHAR* Toe : { TEXT("ball_l"), TEXT("ball_r") })
+	{
+		const FCompactPoseBoneIndex Index = MenuHero::Find(Bones, Toe);
+		if (Index.IsValid()) Output.Pose[Index] = Bones.GetRefPoseTransform(Index);
+	}
+	if (bGun) Hold(Output);
+	return true;
+}
+
+void FMenuHeroProxy::Hold(FPoseContext& Output) const
+{
+	using namespace MenuHero;
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	static const FName Names[2][4] = { { TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), TEXT("lowerarm_twist_01_l") }, { TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), TEXT("lowerarm_twist_01_r") } };
+	static const TCHAR* const Fingers[] = { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	FCompactPoseBoneIndex Index[2][3] = { { Find(Bones, Names[0][0]), Find(Bones, Names[0][1]), Find(Bones, Names[0][2]) }, { Find(Bones, Names[1][0]), Find(Bones, Names[1][1]), Find(Bones, Names[1][2]) } };
+	FTransform Arm[2][3];
+	for (int32 Side = 0; Side < 2; ++Side) for (int32 i = 0; i < 3; ++i)
+	{
+		if (!Index[Side][i].IsValid()) return;
+		Arm[Side][i] = Pose.GetComponentSpaceTransform(Index[Side][i]);
+	}
+	const FTune Tune = GetTune();
+	const FCompactPoseBoneIndex Spine = Find(Bones, TEXT("spine_03"));
+	if (!Spine.IsValid()) return;
+	// The gun first. It goes with his chest: breathing, turning, shifting his weight. The clip's own hands are made for another gun
+	const FTransform Now = Pose.GetComponentSpaceTransform(Spine);
+	const FTransform Along(FQuat::Slerp(FQuat::Identity, Now.GetRotation() * Chest.GetRotation().Inverse(), Tune.Follow));
+	auto Go = [&](const FVector& P) { return Now.GetLocation() + Along.TransformVectorNoScale(P - Chest.GetLocation()); };
+	const FVector Barrel = FRotator(Tune.Pitch, 90. - Tune.Yaw, 0.).Vector();
+	const FVector Up = (FVector::UpVector - Barrel * Barrel.Z).GetSafeNormal(), Side0 = Barrel ^ Up;
+	const double C = FMath::Cos(FMath::DegreesToRadians(Tune.Roll)), S = FMath::Sin(FMath::DegreesToRadians(Tune.Roll));
+	const FVector X = Side0 * C + Up * S;
+	const FQuat Lies = Along.GetRotation() * FMatrix(X, Barrel, X ^ Barrel, FVector::ZeroVector).ToQuat();
+	FTransform Want[2];
+	Want[1] = FTransform((Lies * GunOnHand.GetRotation().Inverse()).GetNormalized(), Go(Tune.At));
+	const FTransform Gun = GunOnHand * Want[1];
+	const FGrip& Left = Grips[0];
+	const FQuat Round(FVector::YAxisVector, FMath::DegreesToRadians(Tune.Round));
+	Want[0] = FTransform((Gun.GetRotation() * Round * Left.Turn()).GetNormalized(), Gun.TransformPosition(Forend + Round.RotateVector(Left.Place() - Forend) + FVector(0., Tune.Slide, 0.)));
+	TArray<FBoneTransform> Moved;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		// Elbows hang down and a little out, swung to the side by so many degrees
+		const FVector Shoulder = Arm[Side][0].GetLocation(), Line = (Want[Side].GetLocation() - Shoulder).GetSafeNormal();
+		const FVector Hang = Along.TransformVectorNoScale(FVector(Side == 0 ? 0.35 : -0.35, -0.25, -1.));
+		const FVector Down = (Hang - Line * (Hang | Line)).GetSafeNormal(), Aside = Line ^ Down;
+		const double Out = FMath::DegreesToRadians(Tune.Elbow[Side]);
+		const FVector Pole = (Shoulder + Want[Side].GetLocation()) * 0.5 + (Down * FMath::Cos(Out) + Aside * FMath::Sin(Out)) * 60.;
+		AnimationCore::SolveTwoBoneIK(Arm[Side][0], Arm[Side][1], Arm[Side][2], Pole, Want[Side].GetLocation(), false, 1., 1.);
+		Arm[Side][2].SetRotation(Want[Side].GetRotation());
+		FQuat Swing, Roll;
+		(Arm[Side][1].GetRotation().Inverse() * Want[Side].GetRotation() * Bones.GetRefPoseTransform(Index[Side][2]).GetRotation().Inverse()).ToSwingTwist(FVector::XAxisVector, Swing, Roll);
+		Roll.EnforceShortestArcWith(FQuat::Identity);
+		Arm[Side][1].SetRotation((Arm[Side][1].GetRotation() * FQuat::Slerp(FQuat::Identity, Roll, Tune.Forearm)).GetNormalized());
+		for (int32 i = 0; i < 3; ++i) Moved.Emplace(Index[Side][i], Arm[Side][i]);
+	}
+	Moved.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Moved, 1.f);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
+
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		// The sleeve turns halfway with the hand instead of being wrung out at the wrist
+		if (const FCompactPoseBoneIndex Twist = Find(Bones, Names[Side][3]); Twist.IsValid())
+		{
+			const FQuat Off = Output.Pose[Index[Side][2]].GetRotation() * Bones.GetRefPoseTransform(Index[Side][2]).GetRotation().Inverse();
+			FQuat Swing, Roll;
+			Off.ToSwingTwist(FVector::XAxisVector, Swing, Roll);
+			Roll.EnforceShortestArcWith(FQuat::Identity);
+			Output.Pose[Twist].SetRotation((FQuat::Slerp(FQuat::Identity, Roll, Tune.Sleeve) * Bones.GetRefPoseTransform(Twist).GetRotation()).GetNormalized());
+		}
+		for (int32 i = 0; i < 15; ++i)
+		{
+			const FCompactPoseBoneIndex Part = Find(Bones, *FString::Printf(TEXT("%s_0%d_%s"), Fingers[i / 3], i % 3 + 1, Side == 0 ? TEXT("l") : TEXT("r")));
+			if (!Part.IsValid()) continue;
+			const float* Q = Grips[Side].Fingers[i];
+			Output.Pose[Part].SetRotation(FQuat(Q[0], Q[1], Q[2], Q[3]).GetNormalized());
+		}
+	}
+#if !UE_BUILD_SHIPPING
+	Tell(Arm[0], Arm[1], Want);
+#endif
 }
 
 void AMenuActor::RunBy(AShooterCharacter* Soldier, float DeltaTime)
@@ -270,15 +518,25 @@ AMenuHelicopter::AMenuHelicopter()
 	Beam = CreateDefaultSubobject<USpotLightComponent>(TEXT("Beam"));
 	Beam->SetupAttachment(RootComponent);
 	Beam->SetMobility(EComponentMobility::Movable);
-	Beam->SetRelativeLocation(FVector(0.f, 470.f, -45.f));   // under the nose
+	Beam->SetRelativeLocation(FVector(0.f, 350.f, 78.f));   // under the nose
 	Beam->SetIntensityUnits(ELightUnits::Candelas);
 	Beam->SetIntensity(1500.f);
 	Beam->SetAttenuationRadius(6500.f);
 	Beam->SetInnerConeAngle(2.f);
 	Beam->SetOuterConeAngle(6.5f);
 	Beam->SetLightColor(FLinearColor(0.80f, 0.90f, 1.f));
-	Beam->SetVolumetricScatteringIntensity(6.f);
+	Beam->SetVolumetricScatteringIntensity(4.f);
 	Beam->SetCastShadows(false);
+	Lamp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Lamp"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Ball(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Bright(TEXT("/Game/BluePrints/Maps/Menu/M_MN_Lamp.M_MN_Lamp"));
+	Lamp->SetStaticMesh(Ball.Object);
+	Lamp->SetMaterial(0, Bright.Object);
+	Lamp->SetRelativeLocation(FVector(0.f, 350.f, 84.f));
+	Lamp->SetRelativeScale3D(FVector(0.22f));
+	Lamp->SetCastShadow(false);
+	Lamp->SetupAttachment(RootComponent);
+	Lamp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	for (UMeshComponent* Each : { (UMeshComponent*)Pilot, (UMeshComponent*)Tail })
 	{
 		Each->SetupAttachment(RootComponent);
@@ -338,6 +596,7 @@ void AMenuHelicopter::Crew(UWorld* World)
 	}
 	for (TActorIterator<AActor> It(World); It; ++It) if (It->ActorHasTag(TEXT("Searched"))) Crew->Mark = It->GetActorLocation();
 	Crew->Beam->SetVisibility(!Crew->Mark.IsZero());
+	Crew->Lamp->SetVisibility(!Crew->Mark.IsZero());
 }
 
 void AMenuHelicopter::Point(FName Bone, FName Next, const FVector& Way)

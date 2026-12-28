@@ -29,6 +29,9 @@ namespace GunStage
 	constexpr float Fov = 24.f;            // like a long lens: no part of the gun looks bigger than it is
 	constexpr float RestYaw = 20.f, RestLean = 5.f;
 	constexpr float LightsOut = 0.13f, LightsUp = 0.55f;
+	constexpr float RiseTime = 0.55f;      // what comes up from below
+	/** How far below its place it still is, in shares of the screen's height */
+	float DownAt(float Here) { return FMath::Pow(1.f - Here, 3.f) * 0.5f; }
 	constexpr float Alone = 4.f, TableTurns = 16.f;   // seconds, degrees a second
 
 	/** Yaw: the barrel to the right and away; Lean: the top towards the camera */
@@ -148,6 +151,7 @@ void AGunStage::EndPlay(const EEndPlayReason::Type Reason)
 	if (Gun) Gun->Destroy();
 	if (Blade) Blade->Destroy();
 	if (Spare) Spare->Destroy();
+	for (const FExtra& Each : Extras) if (Each.Actor.IsValid()) Each.Actor->Destroy();
 	for (const TPair<TWeakObjectPtr<USkyLightComponent>, float>& Each : Sky) if (Each.Key.IsValid()) Each.Key->SetIntensity(Each.Value);
 	Super::EndPlay(Reason);
 }
@@ -211,7 +215,7 @@ void AGunStage::Ready(TSubclassOf<AWeapon> Class, const FThings& Things, FName N
 		Gun = One;
 		One->Dress(Things);
 		One->SetCamo(New);
-		SetUpParts();
+		SetUpParts(Gun);
 		Gun = nullptr;
 		Spare = One;
 	}
@@ -248,6 +252,9 @@ void AGunStage::Swap()
 	Slides.Reset();
 	bNext = false;
 	Now = NextThings;
+	Come = bExtras ? 0.f : 1.f;
+	Waited = 0.f;
+	if (bExtras) TakeExtras(true);
 	// Built before and known to the graphics card. A new one is plain white for its first moments
 	const bool bReady = IsValid(Spare) && SpareClass == Next && SpareCamo == Camo;
 	if (bReady) Spare->SetActorLocation(GetActorLocation());
@@ -266,7 +273,7 @@ void AGunStage::Swap()
 		Gun->Dress(Now);
 		Gun->SetCamo(Camo);
 		if (Gun->Paint) { Gun->Paint->bShowOff = true; if (bReady) Gun->Paint->Restart(); }
-		SetUpParts();
+		SetUpParts(Gun);
 	}
 	Spare = nullptr;
 	Measure();
@@ -275,22 +282,157 @@ void AGunStage::Swap()
 	Reset();
 	Pose = GunStage::Hung(GunStage::RestYaw - (bFirst ? 70.f : 38.f), GunStage::RestLean + 4.f);   // it comes round into its place while the light goes up
 	Focus = Middle;
-	if (bFirst) { Shift = WantShift; Share = WantShare; }
+	if (bFirst || Come <= 0.f) { Shift = WantShift; Share = WantShare; }   // it is where it belongs from the start
 	bFirst = false;
+}
+
+AActor* AGunStage::SpawnHook()
+{
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AActor* Hook = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), FTransform(GetActorLocation()), Params);
+	USceneComponent* Root = NewObject<USceneComponent>(Hook, TEXT("Root"));
+	Root->SetMobility(EComponentMobility::Movable);
+	Hook->SetRootComponent(Root);
+	Root->RegisterComponent();
+	return Hook;
+}
+
+// ---------------------------------------------------------------- what hangs beside it
+
+void AGunStage::LayOut(const TArray<FStageExtra>& All)
+{
+	bExtras = All.Num() > 0;
+	bExtrasGo = !bExtras;
+	NextExtras = All;
+}
+
+void AGunStage::PutExtra(int32 Which, const FVector2f& Where, float Part, float Tall, float Much)
+{
+	if (!Extras.IsValidIndex(Which)) return;
+	Extras[Which].Where = Where;
+	Extras[Which].Share = Part;
+	Extras[Which].Room = Tall;
+	Extras[Which].Much = Much;
+}
+
+void AGunStage::TakeExtras(bool bAnew)
+{
+	bExtras = false;
+	TArray<FExtra> Before = MoveTemp(Extras);
+	Extras.Reset();
+	for (const FStageExtra& What : NextExtras)
+	{
+		FExtra& Each = Extras.AddDefaulted_GetRef();
+		const int32 Had = Before.IndexOfByPredicate([&What](const FExtra& One) { return One.What == What && One.Actor.IsValid(); });
+		if (Had != INDEX_NONE)
+		{
+			Each = Before[Had];
+			if (bAnew) Each.Here = 0.f;
+			Before.RemoveAt(Had);
+			continue;
+		}
+		if (Before.IsValidIndex(Extras.Num() - 1)) { const FExtra& Old = Before[Extras.Num() - 1]; Each.Where = Old.Where; Each.Share = Old.Share; Each.Room = Old.Room; }
+		Each.What = What;
+		FBox Box(ForceInit);
+		if (What.Class)
+		{
+			AWeapon* One = GunSetup::SpawnForShow(GetWorld(), What.Class, GetActorLocation() - FVector(0., 0., 500.));
+			if (One == nullptr || One->GetWeaponMesh() == nullptr || One->GetWeaponMesh()->GetSkeletalMeshAsset() == nullptr) continue;
+			One->Dress(What.Things);
+			One->SetCamo(What.Camo);
+			if (One->Paint) One->Paint->bShowOff = true;
+			SetUpParts(One);
+			Each.Actor = One;
+			Box = One->GetWeaponMesh()->GetSkeletalMeshAsset()->GetBounds().GetBox();
+			TArray<FBox> Parts;
+			for (const UWeaponAttachment* Thing : What.Things) One->GetBoxes(Thing, Parts);
+			for (const FBox& Part : Parts) Box += Part;
+		}
+		else
+		{
+			AActor* Hook = SpawnHook();
+			Each.Actor = Hook;
+			auto SetUp = [Hook](UStaticMeshComponent* Part)
+			{
+				Part->SetupAttachment(Hook->GetRootComponent());
+				Part->SetLightingChannels(false, true, false);
+				Part->bForceMipStreaming = true;
+				Part->SetTextureForceResidentFlag(true);
+			};
+			if (What.Thrown)
+			{
+				UStaticMeshComponent* Copy = NewObject<UStaticMeshComponent>(Hook, NAME_None, RF_Transient);
+				Copy->SetMobility(EComponentMobility::Movable);
+				Copy->SetStaticMesh(What.Thrown->GetStaticMesh());
+				for (int32 i = 0; i < What.Thrown->GetNumMaterials(); ++i) Copy->SetMaterial(i, What.Thrown->GetMaterial(i));
+				Copy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				SetUp(Copy);
+				Copy->RegisterComponent();
+				if (What.Thrown->GetStaticMesh()) Box = What.Thrown->GetStaticMesh()->GetBoundingBox();
+			}
+			else
+			{
+				FName Kind = TEXT("field"), Finish;
+				KnifeLook::Read(What.Camo.ToString(), Kind, Finish);
+				Each.Knife.Take(Hook, Kind, Finish, SetUp, 0.9f);
+				Each.Knife.Show(true);
+				Box = Each.Knife.GetBox();
+			}
+		}
+		if (!Box.IsValid) Box = FBox(FVector(-5.), FVector(5.));
+		Each.Middle = Box.GetCenter();
+		Each.Long = FMath::Max(Box.GetSize().Y, 1.);
+		Each.High = FMath::Max(Box.GetSize().Z, 1.);
+	}
+	for (const FExtra& Each : Before) if (Each.Actor.IsValid()) Each.Actor->Destroy();
+}
+
+bool AGunStage::Unready() const
+{
+	auto Busy = [](const AActor* One)
+	{
+		if (One == nullptr) return false;
+		TInlineComponentArray<UPrimitiveComponent*> Parts(One);
+		for (const UPrimitiveComponent* Part : Parts) if (Part->IsRegistered() && Part->IsVisible() && Part->IsPSOPrecaching()) return true;
+		return false;
+	};
+	if (Busy(Gun)) return true;
+	for (const FExtra& Each : Extras) if (Busy(Each.Actor.Get())) return true;
+	return false;
+}
+
+void AGunStage::MoveExtras(float Dt, double Tall)
+{
+	for (int32 i = 0; i < Extras.Num(); ++i)
+	{
+		FExtra& Each = Extras[i];
+		AActor* Actor = Each.Actor.Get();
+		if (Actor == nullptr) continue;
+		Each.Here = FMath::Clamp(Each.Here + Dt / (bExtrasGo ? -0.22f : GunStage::RiseTime), 0.f, 1.f);
+		Each.Lit = FMath::FInterpTo(Each.Lit, Each.Much, Dt, 10.f);
+		// It takes the same room on the screen however near the camera is, so its size goes with that
+		const double Size = FMath::Min(Tall * 16. / 9. * Each.Share / Each.Long, Tall * Each.Room / Each.High) * (1. + 0.05 * Each.Lit);
+		const float Down = GunStage::DownAt(Each.Here);
+		const FVector At = GetActorLocation() + FVector(0., (Each.Where.X - Shift.X) * Tall, (Shift.Y - Each.Where.Y - Down) * Tall);
+		const FQuat Way = GunStage::Hung(GunStage::RestYaw + FMath::Sin(Clock * 0.5f + i * 1.9f) * 2.4f - 14.f * Each.Lit - 60.f * Down, GunStage::RestLean + (Each.What.Thrown ? 6.f : 0.f));
+		const FTransform Place(Way, At - Way.RotateVector(Each.Middle * Size), FVector(Size));
+		if (Each.Knife.Pieces.Num()) Each.Knife.Place(Place, { 0.f, 0.f });
+		else Actor->SetActorTransform(Place);
+	}
+	if (bExtrasGo && Extras.Num() && !Extras.ContainsByPredicate([](const FExtra& Each) { return Each.Here > 0.f && Each.Actor.IsValid(); }))
+	{
+		for (const FExtra& Each : Extras) if (Each.Actor.IsValid()) Each.Actor->Destroy();
+		Extras.Reset();
+	}
 }
 
 void AGunStage::TakeKnife()
 {
 	if (Blade == nullptr)
 	{
-		FActorSpawnParameters Params;
-		Params.ObjectFlags |= RF_Transient;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		Blade = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), FTransform(GetActorLocation()), Params);
-		USceneComponent* Root = NewObject<USceneComponent>(Blade, TEXT("Root"));
-		Root->SetMobility(EComponentMobility::Movable);
-		Blade->SetRootComponent(Root);
-		Root->RegisterComponent();
+		Blade = SpawnHook();
 		Knife = FKnifeParts();
 	}
 	FName Kind = TEXT("field"), Finish;
@@ -331,9 +473,9 @@ void AGunStage::Measure()
 	WantLong = FMath::Max(Box.GetSize().Y, 20.);
 }
 
-void AGunStage::SetUpParts()
+void AGunStage::SetUpParts(AWeapon* Of)
 {
-	Gun->ForEachComponent<UPrimitiveComponent>(false, [](UPrimitiveComponent* Each)
+	Of->ForEachComponent<UPrimitiveComponent>(false, [](UPrimitiveComponent* Each)
 	{
 		Each->SetLightingChannels(false, true, false);
 		Each->SetRenderCustomDepth(false);
@@ -350,7 +492,7 @@ void AGunStage::Dress(const FThings& Things)
 	Now = Things;
 	Slides.Reset();
 	Gun->Dress(Now);
-	SetUpParts();
+	SetUpParts(Gun);
 	Measure();
 	for (const UWeaponAttachment* What : Now)
 	{
@@ -518,7 +660,7 @@ void AGunStage::TakePictures(const FString& Folder)
 	{
 		Gun = GunSetup::SpawnForShow(GetWorld(), GunSetup::ClassOf(Each.Key), GetActorLocation());
 		if (Gun == nullptr) continue;
-		SetUpParts();
+		SetUpParts(Gun);
 		FBox Box(ForceInit);
 		TArray<UMeshComponent*> Parts;
 		Gun->ForEachComponent<UMeshComponent>(false, [&](UMeshComponent* Part)
@@ -612,12 +754,24 @@ void AGunStage::Tick(float DeltaTime)
 		}
 	}
 #endif
+	bool bHold = false;
 	if (bNext)
 	{
 		Light = FMath::Max(0.f, Light - Dt / LightsOut);
 		if (Light <= 0.f) Swap();
 	}
-	else Light = FMath::Min(1.f, Light + Dt / LightsUp);
+	else
+	{
+		if (bExtras) TakeExtras(false);
+		// The first time after an install a part is drawn only when its shaders are done. All come up together or none
+		bHold = Come <= 0.f && Waited < 2.f && Unready();
+		if (bHold) Waited += Dt;
+		else
+		{
+			if (Come <= 0.f && Waited > 0.f) UE_LOG(LogTemp, Display, TEXT("[Stage] waited %.2f s for the shaders"), Waited);
+			Light = FMath::Min(1.f, Light + Dt / LightsUp);
+		}
+	}
 	Flash = FMath::Max(0.f, Flash - Dt / 0.35f);
 	const float Glow = FMath::SmoothStep(0.f, 1.f, Light) * (1.f + 0.35f * Flash * Flash);
 	for (int32 i = 0; i < Lights.Num(); ++i) Lights[i]->SetIntensity(Strength[i] * Glow * (i == 1 ? FMath::SmoothStep(0.3f, 1.f, Light) : 1.f));
@@ -690,9 +844,7 @@ void AGunStage::Tick(float DeltaTime)
 	const float Still = 1.f - Turning;
 	const FQuat Shown = FQuat(FVector::XAxisVector, FMath::DegreesToRadians(Bank)) * FQuat(FVector::YAxisVector, FMath::DegreesToRadians(FMath::Sin(Clock * 0.41f) * 0.6f * Still))
 		* FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(FMath::Sin(Clock * 0.55f) * 2.2f * Still)) * Pose;
-	const FVector Hangs = GetActorLocation() - Shown.RotateVector(Focus);
-	if (Gun) Gun->SetActorLocationAndRotation(Hangs, Shown);
-	else Knife.Place(FTransform(Shown, Hangs), { 0.f, 0.f });
+	FVector Hangs = GetActorLocation() - Shown.RotateVector(Focus);
 
 	// A pistol is not shown as big as a rifle, but nearly
 	const double Half = FMath::Tan(FMath::DegreesToRadians(Fov * 0.5));                          // of the width at 16:9
@@ -701,6 +853,11 @@ void AGunStage::Tick(float DeltaTime)
 	const double Away = Fills / (2. * Half * FMath::Max(Share, 0.1f)) / Close;
 	const double Tall = 2. * Away * Half * 9. / 16.;
 	Eye->SetRelativeLocation(FVector(-Away, -Shift.X * Tall, Shift.Y * Tall) + Jolt);
+	if (!bHold) Come = FMath::Min(1.f, Come + Dt / RiseTime);
+	Hangs.Z -= DownAt(Come) * Tall;
+	if (Gun) Gun->SetActorLocationAndRotation(Hangs, Shown);
+	else Knife.Place(FTransform(Shown, Hangs), { 0.f, 0.f });
+	MoveExtras(bHold ? 0.f : Dt, Tall);
 	// The glow behind it stays behind it
 	Back->SetRelativeLocationAndRotation(FVector(220., 0., -6.), FRotator(90., 0., 0.));
 	Back->SetRelativeScale3D(FVector(14., 14., 1.));

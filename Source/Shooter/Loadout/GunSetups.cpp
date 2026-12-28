@@ -1,4 +1,5 @@
 #include "GunSetups.h"
+#include "GunClasses.h"
 #include "GunPaint.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -115,6 +116,7 @@ namespace GunSetup
 		if (A->Slot == B->Slot) return true;
 		auto Zooms = [](const UWeaponAttachment* What) { return What->Slot == EAttachSlot::Optic && (What->Sight.Fov > 0.f || What->Sight.ScopeTimes.Num() > 0); };
 		if ((A->Slot == EAttachSlot::Magnifier && Zooms(B)) || (B->Slot == EAttachSlot::Magnifier && Zooms(A))) return true;
+		if ((A->Slot == EAttachSlot::Canted && B->Slot == EAttachSlot::Optic) || (B->Slot == EAttachSlot::Canted && A->Slot == EAttachSlot::Optic)) return false;   // placed beside every scope there is by eye: the box round a long one covers the whole rail
 		constexpr double Touch = 0.8;   // cm; closer is still side by side
 		TArray<FBox> Mine, Theirs;
 		Plain.GetBoxes(A, Mine);
@@ -177,20 +179,28 @@ void UGunSetups::Initialize(FSubsystemCollectionBase& Collection)
 #endif
 }
 
-FThings UGunSetups::On(const FString& Gun) const
+const FString* UGunSetups::Entry(const FString& Gun, int32 Class, bool bCamo) const
+{
+	if (Class == Open) Class = AtClass;
+	const UGunClasses* Classes = Class >= 0 ? GetGameInstance()->GetSubsystem<UGunClasses>() : nullptr;
+	const FString* Own = Classes ? (bCamo ? Classes->At(Class).Camos : Classes->At(Class).Guns).Find(Gun) : nullptr;
+	return Own ? Own : (bCamo ? Mine->Camos : Mine->Guns).Find(Gun);
+}
+
+FThings UGunSetups::On(const FString& Gun, int32 Class) const
 {
 	FThings Things;
-	const FString* Saved = Mine->Guns.Find(Gun);
+	const FString* Saved = Entry(Gun, Class, false);
 	if (Saved == nullptr) return Things;
 	const ULevelSubsystem* Levels = GetGameInstance()->GetSubsystem<ULevelSubsystem>();
-	const TSubclassOf<AWeapon> Class = GunSetup::ClassOf(Gun);
+	const TSubclassOf<AWeapon> Kind = GunSetup::ClassOf(Gun);
 	TArray<FString> Ids;
 	Saved->ParseIntoArray(Ids, TEXT(","));
 	for (const FString& Id : Ids)
 	{
 		if (Levels && !Levels->IsOpen(Gun, Id)) continue;
 		// Kept from a time when the gun still took it: gone
-		if (UWeaponAttachment* What = GunSetup::Find(Id); What && Class && Class.GetDefaultObject()->CanAttach(What)) Things.Add(What);
+		if (UWeaponAttachment* What = GunSetup::Find(Id); What && Kind && Kind.GetDefaultObject()->CanAttach(What)) Things.Add(What);
 	}
 	return Things;
 }
@@ -198,14 +208,20 @@ FThings UGunSetups::On(const FString& Gun) const
 void UGunSetups::Put(const FString& Gun, const FThings& Things)
 {
 	const FString Ids = FString::JoinBy(Things, TEXT(","), [](const UWeaponAttachment* What) { return GunSetup::IdOf(What); });
+	if (UGunClasses* Classes = AtClass >= 0 ? GetGameInstance()->GetSubsystem<UGunClasses>() : nullptr)
+	{
+		Classes->Change(AtClass).Guns.Add(Gun, Ids);   // also when it is nothing: bare in this class
+		Classes->Save();
+		return;
+	}
 	if (Mine->Guns.FindRef(Gun) == Ids) return;
 	if (Ids.IsEmpty()) Mine->Guns.Remove(Gun); else Mine->Guns.Add(Gun, Ids);
 	UGameplayStatics::AsyncSaveGameToSlot(Mine, GunSetup::Slot(), 0);
 }
 
-FName UGunSetups::CamoOf(const FString& Gun) const
+FName UGunSetups::CamoOf(const FString& Gun, int32 Class) const
 {
-	const FString* Saved = Mine->Camos.Find(Gun);
+	const FString* Saved = Entry(Gun, Class, true);
 	const ULevelSubsystem* Levels = GetGameInstance()->GetSubsystem<ULevelSubsystem>();
 	if (Saved == nullptr || (Levels && !Levels->IsOpen(Gun, *Saved))) return NAME_None;
 	FName Knife, Finish;
@@ -214,6 +230,12 @@ FName UGunSetups::CamoOf(const FString& Gun) const
 
 void UGunSetups::PutCamo(const FString& Gun, FName Camo)
 {
+	if (UGunClasses* Classes = AtClass >= 0 ? GetGameInstance()->GetSubsystem<UGunClasses>() : nullptr)
+	{
+		Classes->Change(AtClass).Camos.Add(Gun, Camo.IsNone() ? FString() : Camo.ToString());
+		Classes->Save();
+		return;
+	}
 	if (Mine->Camos.FindRef(Gun) == (Camo.IsNone() ? FString() : Camo.ToString())) return;
 	if (Camo.IsNone()) Mine->Camos.Remove(Gun); else Mine->Camos.Add(Gun, Camo.ToString());
 	UGameplayStatics::AsyncSaveGameToSlot(Mine, GunSetup::Slot(), 0);

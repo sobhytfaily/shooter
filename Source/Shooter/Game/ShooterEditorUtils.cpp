@@ -337,6 +337,30 @@ int32 UShooterEditorUtils::KeepOnlyBones(USkeletalMesh* Mesh, const TArray<FName
 #endif
 }
 
+int32 UShooterEditorUtils::MovePoints(USkeletalMesh* Mesh, const FVector& Min, const FVector& Max, const FVector& By)
+{
+	int32 Count = 0;
+#if WITH_EDITOR
+	FMeshDescription Desc;
+	if (Mesh == nullptr || !Mesh->CloneMeshDescription(0, Desc)) return -1;
+	const TVertexAttributesRef<FVector3f> Places = Desc.VertexAttributes().GetAttributesRef<FVector3f>(MeshAttribute::Vertex::Position);
+	const FBox Area(Min, Max);
+	for (const FVertexID V : Desc.Vertices().GetElementIDs())
+	{
+		if (!Area.IsInsideOrOn(FVector(Places[V]))) continue;
+		Places[V] += FVector3f(By);
+		++Count;
+	}
+	if (Count == 0) return 0;
+	Mesh->Modify();
+	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+	if (!Mesh->CommitMeshDescription(0)) return -1;
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+#endif
+	return Count;
+}
+
 int32 UShooterEditorUtils::GivePiecesToBone(USkeletalMesh* Mesh, const FVector& Min, const FVector& Max, FName Bone)
 {
 #if WITH_EDITOR

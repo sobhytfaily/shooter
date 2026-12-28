@@ -148,7 +148,7 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		if (!bFlashKnown && Character->IsPlayerControlled())
 		{
 			bFlashKnown = true;
-			if (ShooterBindings::GetFlag(TEXT("UseFlash")) != bFlash && !SearchShop::IsHere(GetWorld())) SetFlash(!bFlash);
+			if (UPlayerGuns::WantsFlash(Character->GetController(), ShooterBindings::GetFlag(TEXT("UseFlash"))) != bFlash && !SearchShop::IsHere(GetWorld())) SetFlash(!bFlash);
 			if (ShooterBindings::GetFlag(TEXT("LaserOff")) == bLaserOn) SetLaser(!bLaserOn);
 		}
 		// Update grenade trajectory while aiming
@@ -190,7 +190,7 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 			HUDPackage.bDotOnly = bAiming || bKnife;
 			HUDPackage.OpticAlpha = !bKnife && EquippedWeapon && EquippedWeapon->bOpticReticle && Character->FirstPersonRig ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
 			HUDPackage.OpticLabel = EquippedWeapon ? EquippedWeapon->OpticLabel : FString();
-			if (EquippedWeapon) { HUDPackage.Reticle = EquippedWeapon->Reticle; HUDPackage.ReticleTone = EquippedWeapon->ReticleTone; }
+			if (EquippedWeapon) { HUDPackage.Reticle = EquippedWeapon->Reticle; HUDPackage.ReticleTone = EquippedWeapon->ReticleTone; HUDPackage.ReticleSize = EquippedWeapon->ReticleSize; }
 			const bool bHasScope = !bKnife && Character->FirstPersonRig && EquippedWeapon && EquippedWeapon->bThroughScope;
 			HUDPackage.ScopeAlpha = bHasScope && Character->IsScoped() ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
 			HUDPackage.ScopeKick = bHasScope ? Character->FirstPersonRig->GetKick() : 0.f;
@@ -256,6 +256,44 @@ void UCombatComponent::StepScope(int32 Way)
 	bKnowsScopeZoom = bKnowsScopeZoom || Next != ScopeStep;
 	ScopeStep = Next;
 }
+bool UCombatComponent::CanStepSight() const
+{
+	if (Character == nullptr || !bAiming || EquippedWeapon == nullptr || bHoldingTheFlag || KnifeOut()) return false;
+	return EquippedWeapon->AimViews.Num() > 1 || (Character->IsScoped() && GetScopeSteps() > 1);
+}
+bool UCombatComponent::StepSight(int32 Way)
+{
+	if (!CanStepSight()) return false;
+	const int32 View = EquippedWeapon->GetAimView(), Views = FMath::Max(EquippedWeapon->AimViews.Num(), 1);
+	const bool bZooms = EquippedWeapon->bThroughScope && GetScopeSteps() > 1;
+	const int32 Zoom = FMath::Min(ScopeStep, GetScopeSteps() - 1);
+	if (bZooms && (Views < 2 || Way > 0 || (Way < 0 && Zoom > 0) || (Way == 0 && Zoom < GetScopeSteps() - 1))) { StepScope(Way); return true; }
+	const int32 Next = Way == 0 ? (View + 1) % Views : FMath::Clamp(View - Way, 0, Views - 1);
+	if (Next == View) return true;
+	const bool bFolds = EquippedWeapon->AimViews[0].Of == EAttachSlot::Magnifier && (Next == 0) != (View == 0);
+	EquippedWeapon->SetAimView((uint8)Next);
+	if (!Character->HasAuthority()) ServerSetAimView(EquippedWeapon, (uint8)Next);
+	if (Way == 0 && EquippedWeapon->bThroughScope) ScopeStep = 0;   // round again from the widest
+	ScopeSteppedAt = FPlatformTime::Seconds();
+	bKnowsSights = true;
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this))
+	{
+		if (bFolds) Audio->PlayBody(Character, Next == 0 ? TEXT("Magnifier_Up") : TEXT("Magnifier_Away"), 0.5f, 0.6f, ECarry::Tiny);
+		else if (USoundBase* Over = Audio->Hand(Next > View ? TEXT("AimIn") : TEXT("AimOut"), EquippedWeapon)) UGameplayStatics::PlaySound2D(this, Over, 0.8f, FMath::FRandRange(0.97f, 1.03f));
+	}
+	if (Character->FirstPersonRig) Character->FirstPersonRig->Jolt(bFolds ? 2.2f : 0.8f);
+	return true;
+}
+void UCombatComponent::ServerSetAimView_Implementation(AWeapon* Gun, uint8 View)
+{
+	if (Gun && (Gun == EquippedWeapon || Gun == SecondaryWeapon) && Gun->AimViews.IsValidIndex(View)) Gun->SetAimView(View);
+}
+int32 UCombatComponent::GetMagnification() const
+{
+	if (EquippedWeapon == nullptr || !bAiming || Character == nullptr) return 1;
+	if (EquippedWeapon->bThroughScope) return Character->IsScoped() ? GetScopeTimes() : 1;
+	return Character->IsInFirstPersonView() ? FMath::Max(1, FCString::Atoi(*EquippedWeapon->OpticLabel)) : 1;
+}
 void UCombatComponent::InterpFov(float DeltaTime)
 {
 	if (Character == nullptr) return;
@@ -320,6 +358,8 @@ void UCombatComponent::StartFireTimer()
 	if (EquippedWeapon == nullptr || Character == nullptr ) return;
 	// A breath after each burst
 	float Pause = EquippedWeapon->FireDelay + (GetFireMode() == EFireMode::Burst && BurstLeft == 0 ? 0.14f : 0.f);
+	// The last round of a bolt gun: no bolt to wait for, a look at the hit and the reload begins
+	if (EquippedWeapon->bSpentInside) Pause = FMath::Min(Pause, 0.6f);
 	const double Now = GetWorld()->GetTimeSeconds();
 	// The timer goes off with the picture after its time. What it was late comes off the next pause, or a rifle of ten shots a second fires eight at 60 frames
 	const double Late = Now - NextShotAt;
@@ -892,7 +932,9 @@ void UCombatComponent::SetAiming(bool bisAiming)
 	if (IsHumanControlled() && bWasAiming != bisAiming && EquippedWeapon)
 	{
 		// The scope itself is drawn by the first-person rig
-		UGameplayStatics::PlaySound2D(this, bisAiming ? EquippedWeapon->ScopeInSound : EquippedWeapon->ScopeOutSound);
+		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
+		USoundBase* Raise = Audio ? Audio->Hand(bisAiming ? TEXT("AimIn") : TEXT("AimOut"), EquippedWeapon) : nullptr;   // the sniper has none: its scope brings its own
+		UGameplayStatics::PlaySound2D(this, Raise ? Raise : (bisAiming ? EquippedWeapon->ScopeInSound : EquippedWeapon->ScopeOutSound).Get(), 1.f, FMath::FRandRange(0.97f, 1.03f));
 	}
 	if (Character->IsLocallyControlled())
 	{
@@ -1813,7 +1855,7 @@ void UCombatComponent::SwitchTactical()
 	SetFlash(!bFlash);
 	if (bWas == bFlash) return;
 	TacticalChanged = FPlatformTime::Seconds();
-	ShooterBindings::SetFlag(TEXT("UseFlash"), bFlash);
+	if (!UPlayerGuns::HasClasses(Cast<APlayerController>(Character->GetController()))) ShooterBindings::SetFlag(TEXT("UseFlash"), bFlash);   // a class brings its own
 	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"));
 }
 

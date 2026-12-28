@@ -942,7 +942,16 @@ void ULevelSubsystem::ShowUnlock(const FString& Gun, const FOpened& What)
 	UE_LOG(LogLevels, Log, TEXT("Unlocked %s for %s"), *What.Name, *LevelGuns::Label(Gun));
 	if (Note == nullptr) Note = CreateWidget<UUnlockNote>(GetGameInstance());
 	if (Note == nullptr) return;
-	Note->Show(Gun, What);
+	// The last four camos of a gun are the long way: they sound like it
+	int32 Later = 0;
+	bool bSeen = false;
+	for (const FUnlock& Each : GetTable(Gun))
+	{
+		if (!Each.bCamo || Each.By == FUnlock::Pack) continue;
+		if (bSeen) ++Later;
+		bSeen |= Each.Id == What.Id;
+	}
+	Note->Show(Gun, What, What.bCamo && bSeen && Later < 4);
 	if (!Note->IsInViewport()) Note->AddToViewport(40);
 }
 

@@ -44,4 +44,6 @@ private:
 	void Hold(float Share);
 	class USkeletalMeshComponent* GetBody() const;
 	float Age = -1.f;
+	float DownSpeed = 0.f;   // how fast the hips went down so far, until the ground was heard
+	static constexpr float HearSeconds = 3.f;
 };

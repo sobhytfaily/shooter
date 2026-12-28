@@ -48,6 +48,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideMaxSpeed = 1500.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideSteering = 0.25f;     // 0 = no steering
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideCooldown = 0.7f;
+	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideStepHeight = 30.f;    // a slide goes over a lip or a step this high
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Slide") float SlideInputGrace = 0.2f;    // crouch this soon after slowing down still slides
 
 	/** The gun in the hands is part of a jump and of a slide, as of running: known alike on the player's machine and the server */
@@ -83,6 +84,9 @@ private:
 	bool bCrouchWanted = false;         // crouch was wanted last update (a fresh press in the air queues a slide)
 	bool bSlideOnLand = false;          // crouch pressed mid-jump: slide as the feet touch down
 	float SlideOnLandSpeed = 0.f;       // the run's speed when it was pressed, held until landing
+	bool bSlideGoesOn = false;          // a slide went over an edge: it goes on below, without a second push
+	/** How much the ground rises (above 0) or falls over the next steps, as a share of the way. Stairs are level under the feet and a slope all the same */
+	float GetSlopeAhead(const FVector& Way) const;
 	bool bJustLanded = false;
 	FVector LandVelocity = FVector::ZeroVector;
 	float LastFastSpeed = 0.f;

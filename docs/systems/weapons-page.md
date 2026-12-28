@@ -14,17 +14,17 @@ Menu line WEAPONS: every gun, its level and numbers, and a page to change what i
 - While the page is open in a match, the view belongs to it (`AShooterPlayerController::HoldView`): the respawn, the cameras for watching and the opening wait until it is let go. The rest of the screen is moved out of the picture. When the match ends the page closes.
 - What was earned in the match that is being played says so. It is there when the server has settled the match.
 
-## Two tabs
+## Everything on one page
 
-One gun has the tabs ATTACHMENTS and CAMOS (mouse, Tab, Triangle / Y). How camos are made: [camos](../weapons/camos/README.md).
+On top the other guns (click, Q / E, L1 / R1), around the gun its places, below it the camos. A place that is pressed puts what fits there where the camos were; pressed again, or with Esc, the camos are back. Tab or Triangle / Y goes from the places to the camos and back, down and up do the same. How camos are made: [camos](../weapons/camos/README.md).
 
-**ATTACHMENTS:** what is open stands on the left, what is still locked on the right. Both sides keep the same order by kind: small dots before holos before scopes, muzzle brakes before silencers, and so on, with a thin line between kinds. The order is `Families` in `WeaponsPage.cpp`; a new attachment that is missing there goes to the end and the log says "has no place in the order".
+**What fits in a place:** what is open stands on the left, what is still locked on the right. Both sides keep the same order by kind: small dots before holos before scopes, muzzle brakes before silencers, and so on, with a thin line between kinds. The order is `Families` in `WeaponsPage.cpp`; a new attachment that is missing there goes to the end and the log says "has no place in the order".
 
-**CAMOS:** one row of cards that slides, the chosen camo large in the middle. Under it the four kinds: PATTERNS, PRECIOUS, LIVING (earned with the gun) and PACKS (from [packs](packs.md)). Left and right change the camo, up and down the kind, the wheel does both. A click puts an open one on; a locked one shows what it takes and how far one is.
+**CAMOS:** one row of cards that slides, the chosen camo large in the middle. Under it the four kinds: PATTERNS, PRECIOUS, LIVING (earned with the gun) and PACKS (from [packs](packs.md)). Left and right change the camo, down the kind, up goes back to the places, the wheel moves the row. A click puts an open one on; a locked one shows what it takes and how far one is.
 
-**The way back** goes one step at a time (Esc, circle / B, right mouse button): from an open place or from CAMOS to the whole gun with all its places, from there to the list, from the list to the menu. What was only looked at is off again. Pressing what is worn already changes nothing: X / square or the empty one takes it off.
+**The way back** goes one step at a time (Esc, circle / B, right mouse button): from an open place to the whole gun with all its places, from there to the list, from the list to the menu. What was only looked at is off again. Pressing what is worn already changes nothing: X / square or the empty one takes it off.
 
-**The rows** follow a damped spring (`CriticallyDampedSmoothing` in `NativeTick`): they keep their speed from one step to the next. Pictures in a row are drawn without snapping to whole pixels. A camo is painted onto the gun when the row has nearly come to rest, and all paints of a gun load in the background as soon as CAMOS opens.
+**The rows** follow a damped spring (`CriticallyDampedSmoothing` in `NativeTick`): they keep their speed from one step to the next. Pictures in a row are drawn without snapping to whole pixels. A camo is painted onto the gun when the row has nearly come to rest, and all paints of a gun load in the background as soon as its page opens.
 
 A camo covers the gun, its magazine, stock, muzzle or silencer, grip and bipod. Sights, lasers, lights and charms stay as they are: glass and reticles must stay readable.
 

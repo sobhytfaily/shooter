@@ -82,10 +82,17 @@ public:
 	static constexpr int32 ScopeTimes[3] = { 4, 8, 14 };
 	/** The scope in hand: how many magnifications it has, and the one it is set to. One that was put on the gun brings its own */
 	int32 GetScopeSteps() const;
+	/** While aiming, through everything the gun offers: closer (1), wider (-1) or the next one round (0). First the zoom steps of the scope, then past
+	 *  the magnifier, then the second sight on the side. False: there is nothing to change */
+	bool StepSight(int32 Way);
+	bool CanStepSight() const;
+	/** How many times closer the picture in the sight in hand is; 1 = not at all */
+	int32 GetMagnification() const;
 	int32 GetScopeTimes() const;
 	float GetScopeFov() const;
 	inline static int32 ScopeStep = 1;              // this player's, kept over lives and rounds
 	double ScopeSteppedAt = -100.0;   // FPlatformTime
+	inline static bool bKnowsSights = false;        // has looked past the magnifier or over to the second sight
 	inline static bool bKnowsScopeZoom = false;     // has used it: no more hint
 	UFUNCTION(BlueprintCallable)
 	void ShotgunShellReload();
@@ -125,6 +132,8 @@ protected:
 	void SetAiming(bool bisAiming);
 	UFUNCTION(Server, Reliable)
 	void SeverSetAiming(bool bisAiming);
+	UFUNCTION(Server, Reliable)
+	void ServerSetAimView(AWeapon* Gun, uint8 View);
 
 	UFUNCTION(Server, Reliable)
 	void ServerSwapWeapon();

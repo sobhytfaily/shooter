@@ -106,6 +106,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 GivePiecesToBone(USkeletalMesh* Mesh, const FVector& Min, const FVector& Max, FName Bone);
 
+	/** Moves every point inside the box (mesh space): makes a handle longer, a part shorter. Returns how many points. */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 MovePoints(USkeletalMesh* Mesh, const FVector& Min, const FVector& Max, const FVector& By);
+
 	/** For a clip that ends one frame short of its start: adds that closing frame, a copy of the first. bEaseLast also halves the step before it. */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 AddClosingFrame(UAnimSequence* Sequence, bool bEaseLast);

@@ -10,7 +10,9 @@ R"IM(
 #   g time open roll tip                        the trigger hand takes its hold anew: little, ring and middle finger and the thumb open so many degrees, one after the other, and then
 #                                               the gun lies turned a little in the hand (about its barrel, about its width)
 #   l time open                                 the left hand on its grip the same, its first finger as well
-#   s time sound volume jolt [from for]         a sound out of the gun's own lists (- for none), and a knock through the gun; from, for: only this part of the sound, seconds
+#   m time time                                 a magnifier folded to the side hangs where the left hand has to go: it pushes it up at the first time and flicks it back at the second
+#   s time sound volume jolt [from for]         a sound of the hands on this gun (/Game/Sound/Hands: Lift, Turn, Grip, Pat, Rest, Pull, Home ..., where a hand lands it does so .06 s into
+#                                               the sound) or one out of the gun's own lists (- for none), and a knock through the gun; from, for: only this part of the sound, seconds
 # trigger <gun>: where the three joints of the trigger finger point while it lies beside the gun. part <gun> <bone> [x z [x y z share]]: what is pulled, if it is not Slide_Bone, the line it
 # turns about, and the knob a hand holds it at: it goes where the knob goes and turns with it for this share only
 # hangs <gun> <bone> <y> <y>: the first bone of a sling (...01, ...02), and how far before the hands it stays, bare and with a grip mounted
@@ -51,7 +53,7 @@ shape look_srpalm curl 7 18 13 7 21 15 17 29 19 23 33 21 thumb 11.2 6.9 1.0
 shape look_srbolt curl 31 45 27  45 57 34  54 65 39  60 70 42  thumb 9.5 3.5 5.9
 shape look_srnear curl 16 26 16  34 44 26  45 54 32  52 60 36  thumb 9.0 6.2 3.6
 shape look_srout curl 6 12 8  16 26 16  20 32 19  24 36 21  spread 3 thumb 8.4 6.8 1.4
-shape look_lmbolt curl 26 46 27  42 54 33  53 59 36  58 62 38  thumb 9.9 2.7 5.9
+shape look_lmrack curl 38 57 36 39 74 43 55 76 44 62 77 46 thumb 9.6 1.4 4.3
 shape look_lmnear curl 14 18 12  20 28 17  28 38 23  34 46 28  spread 2 thumb 9.6 6.0 3.6
 shape look_gldrum curl 42 20 15  27 35 22  25 48 29  28 45 28  thumb 5.5 5.7 6.5
 shape look_glnear curl 14 12 8  12 18 12  14 24 15  16 26 16  spread 2 thumb 7.6 6.6 3.4
@@ -92,12 +94,15 @@ p 3.50 0
 p 3.76 1.8
 p 3.94 2.0
 p 3.97 0
-s 0.10 SW_Hand_Turn_Small 0.9 0
-s 1.74 SW_Hand_Turn_Small 0.6 0
-s 3.51 SW_Glock_SlideEase 0.7 1
-s 3.94 SW_GlockB_SlideShut 0.75 1
+s 0.04 Lift 0.9 0
+s 0.74 Grip 0.9 0
+s 1.66 Turn 0.9 0
+s 2.32 Grip 0.9 0
+s 3.44 Pat 0.7 0
+s 3.52 Ease 0.8 1
+s 3.91 Home 0.75 1
 s 3.97 - 0 8
-s 4.28 SW_Hand_Back_Small 0.8 0
+s 4.42 Rest 0.9 0
 
 look BP_Glock rack
 b 0.00  0 0 0  0 0 0
@@ -139,12 +144,15 @@ p 2.43 0
 p 2.57 3.7
 p 2.67 3.7
 p 2.70 0
-s 0.10 SW_Hand_Turn_Small 0.9 0
-s 1.76 SW_Hand_Turn_Small 0.6 0
-s 2.43 SW_GlockB_SlideBack 0.7 3
-s 2.68 SW_GlockB_SlideShut 0.8 1
+s 0.04 Lift 0.9 0
+s 1.66 Turn 0.9 0
+s 2.32 Pat 0.7 0
+s 2.43 Pull 0.85 3
+s 2.64 Home 0.9 1
 s 2.70 - 0 10
-s 4.14 SW_Hand_Back_Small 0.8 0
+s 3.18 Grip 0.9 0
+s 3.80 Lift 0.5 0
+s 4.30 Rest 0.9 0
 )IM"
 R"IM(
 
@@ -184,12 +192,16 @@ p 2.36 0
 p 2.60 1.8
 p 2.78 2.0
 p 2.81 0
-s 0.10 SW_Hand_Turn_Small 0.9 0
-s 2.37 SW_Hand_Slide_Check 0.8 1
-s 2.78 SW_Pistol_Slide 0.5 1
+s 0.04 Lift 0.9 0
+s 0.74 Grip 0.9 0
+s 1.66 Turn 0.7 0
+s 2.26 Pat 0.7 0
+s 2.38 Ease 0.85 1
+s 2.75 Home 0.75 1
 s 2.81 - 0 8
-s 3.06 SW_Hand_Turn_Small 0.6 0
-s 4.42 SW_Hand_Back_Small 0.8 0
+s 2.98 Turn 0.8 0
+s 3.52 Grip 0.9 0
+s 4.58 Rest 0.9 0
 
 look BP_Pistol rack
 b 0.00  0 0 0  0 0 0
@@ -227,12 +239,15 @@ p 0.93 0
 p 1.08 4.4
 p 1.18 4.4
 p 1.21 0
-s 0.10 SW_Hand_Turn_Small 0.9 0
-s 0.93 SW_Hand_Slide_Check 0.8 3
-s 1.18 SW_Pistol_Slide 0.8 1
+s 0.04 Lift 0.8 0
+s 0.70 Pat 0.7 0
+s 0.95 Pull 0.85 3
+s 1.15 Home 0.9 1
 s 1.21 - 0 10
-s 2.76 SW_Hand_Turn_Small 0.6 0
-s 4.10 SW_Hand_Back_Small 0.8 0
+s 1.76 Grip 0.9 0
+s 2.72 Turn 0.9 0
+s 3.24 Grip 0.9 0
+s 4.26 Rest 0.9 0
 
 look BP_SMG knob
 b 0.00  0 0 0  0 0 0
@@ -272,12 +287,15 @@ p 2.48 0
 p 2.76 1.4
 p 2.96 1.5
 p 2.99 0
-s 0.10 SW_Hand_Turn_Small 0.9 0
-s 1.88 SW_Hand_Turn_Small 0.6 0
-s 2.49 SW_Hand_SMG_Flick 0.7 1
-s 2.67 SW_SMG_Bolt 0.75 2  0 0.13
-s 2.98 SW_SMG_Bolt 0.75 8  0.19 0.15
-s 4.48 SW_Hand_Back_Small 0.9 0
+s 0.04 Lift 0.9 0
+s 0.76 Grip 0.9 0
+s 1.76 Turn 0.9 0
+s 2.38 Pat 0.7 0
+s 2.48 Ease 0.9 2
+s 2.93 Home 0.8 8
+s 3.12 Turn 0.5 0
+s 3.62 Grip 0.9 0
+s 4.64 Rest 0.9 0
 
 look BP_SMG cock
 b 0.00  0 0 0  0 0 0
@@ -316,12 +334,16 @@ p 0.96 0
 p 1.07 1.6
 p 1.15 1.6
 p 1.18 0
-s 0.10 SW_Hand_Turn_Small 0.9 0
-s 0.97 SW_SMG_Bolt 0.75 3
+s 0.04 Lift 0.9 0
+s 0.70 Pat 0.7 0
+s 0.965 Pull 0.9 3
+s 1.12 Home 0.9 0
 s 1.18 - 0 10
-s 2.24 SW_Hand_Turn_Small 0.6 0
-s 3.36 SW_Hand_SMG_Flick 0.55 0
-s 4.14 SW_Hand_Back_Small 0.9 0
+s 1.74 Grip 0.9 0
+s 2.12 Turn 0.9 0
+s 2.82 Grip 0.9 0
+s 3.34 Turn 0.35 0
+s 4.32 Rest 0.9 0
 
 look BP_AK bolt 0.7
 b 0.00  0 0 0  0 0 0
@@ -370,14 +392,18 @@ p 4.34 3
 p 4.42 3
 p 4.455 2
 p 4.485 0
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 2.08 SW_Hand_Turn_1 0.6 0
-s 3.24 SW_AK_Bolt 0.8 5 0 0.21
-s 3.562 SW_AK_Bolt 0.85 4 0.23 0.28
-s 4.21 SW_AK_Bolt 0.4 1.5 0 0.12
-s 4.453 SW_AK_Bolt 0.65 2.5 0.23 0.28
-s 5.22 SW_Hand_AR_Tap 0.5 2
-s 5.70 SW_Hand_Back_Rifle 0.9 0
+s 0.04 Lift 0.9 0
+s 0.92 Grip 0.9 0
+s 1.24 Grip 0.7 0
+s 1.94 Turn 0.9 0
+s 2.92 Pat 0.7 0
+s 3.24 SW_AK_Bolt 0.8 5 0 .21
+s 3.562 SW_AK_Bolt 0.85 4 .23 .28
+s 4.04 Pat 0.4 0
+s 4.21 SW_AK_Bolt 0.4 1.5 0 .12
+s 4.453 SW_AK_Bolt 0.65 2.5 .23 .28
+s 5.20 Pat 0.9 2
+s 5.86 Rest 0.95 0
 
 look BP_AK turn 0.7
 b 0.00  0 0 0  0 0 0
@@ -397,10 +423,13 @@ g 2.94 14  1.6 -1.0
 g 4.10 0  0 0
 l 1.42 17
 l 3.26 12
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 2.10 SW_Hand_Turn_1 0.6 0
-s 3.40 SW_Hand_AK_Shake 0.7 2
-s 4.42 SW_Hand_Back_Rifle 0.9 0
+s 0.04 Lift 0.9 0
+s 1.00 Grip 0.9 0
+s 1.36 Grip 0.7 0
+s 1.98 Turn 0.95 0
+s 2.88 Grip 0.9 0
+s 3.36 Shake 0.75 2
+s 4.58 Rest 0.95 0
 )IM"
 R"IM(
 
@@ -434,18 +463,24 @@ h 2.46 look_arnear gun  8.4 0.4 15.6  -0.95 0.28 0.12  -0.20 -0.92 0.33
 h 2.70 look_open gun  10.0 23.0 -1.0  -0.55 0.62 0.55  0.65 -0.05 0.72
 h 2.96 grip grip
 h 5.12 grip grip
+m 0.74 2.56
 p 1.24 0
 p 1.62 3.2
 p 1.80 2.8
 p 2.10 3.3
 p 2.28 3.2
 p 2.35 0
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 1.13 SW_Hand_AR_Tap 0.25 0
-s 2.28 SW_AR_Bolt 0.75 2
+s 0.04 Lift 0.9 0
+s 0.40 Grip 0.7 0
+s 1.08 Pat 0.7 0
+s 1.24 Pull 0.75 1
+s 1.76 Grip 0.8 0
+s 2.24 Home 0.9 2
 s 2.35 - 0 9
-s 2.94 SW_Hand_AR_Tap 0.45 2
-s 4.52 SW_Hand_Back_Rifle 0.9 0
+s 2.48 Turn 0.8 0
+s 2.90 Pat 0.9 2
+s 3.46 Grip 0.8 0
+s 4.68 Rest 0.95 0
 
 look BP_AssualtRifle slap 0.8
 b 0.00  0 0 0  0 0 0
@@ -474,11 +509,13 @@ h 1.84 look_pat gun  6.8 15.2 5.4  -0.12 -0.16 0.98  0.02 -0.98 -0.18
 h 2.02 look_open gun  9.6 22.6 0.4  -0.45 0.50 0.74  0.40 -0.65 0.64
 h 2.24 grip grip
 h 4.78 grip grip
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 1.56 SW_Hand_AR_Tap 0.8 7
-s 2.22 SW_Hand_AR_Tap 0.3 1
-s 2.40 SW_Hand_Turn_2 0.6 0
-s 4.20 SW_Hand_Back_Rifle 0.9 0
+s 0.04 Lift 0.9 0
+s 1.00 Grip 0.8 0
+s 1.50 Slap 0.9 7
+s 2.18 Pat 0.8 1
+s 2.28 Turn 0.9 0
+s 3.14 Grip 0.8 0
+s 4.34 Rest 0.95 0
 
 look BP_shotgun check 0.7
 b 0.00  0 0 0  0 0 0
@@ -525,14 +562,18 @@ p 2.84 3
 p 2.92 3
 p 2.955 2
 p 2.985 0
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 1.46 SW_Hand_Shell_Tick 0.45 0
-s 1.63 SW_LMG_Charge 0.75 5 0 0.28
-s 2.07 SW_M4_BoltShut 0.75 4
-s 2.66 SW_LMG_Charge 0.4 1.5 0 0.17
-s 2.968 SW_M4_BoltShut 0.6 2.5
-s 3.74 SW_Hand_Turn_2 0.6 0
-s 5.52 SW_Hand_Back_Shotgun 0.9 0
+s 0.04 Lift 0.9 0
+s 0.86 Grip 0.7 0
+s 1.42 Pat 0.7 0
+s 1.58 Pull 0.85 5
+s 2.02 Home 0.8 4
+s 2.54 Pat 0.4 0
+s 2.62 Nudge 0.8 1.5
+s 2.925 Home 0.55 2.5
+s 3.62 Turn 0.85 0
+s 3.70 Pat 0.7 0
+s 4.40 Grip 0.9 0
+s 5.70 Rest 0.95 0
 
 look BP_shotgun heft 0.7
 b 0.00  0 0 0  0 0 0
@@ -553,11 +594,13 @@ g 3.90 0  0 0
 l 1.16 15
 l 1.94 13
 l 3.22 14
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 1.68 SW_Hand_Shell_Tick 1.0 2
-s 1.86 SW_Hand_Shell_Tick 0.7 3
-s 2.32 SW_Hand_Turn_2 0.6 0
-s 4.26 SW_Hand_Back_Shotgun 0.9 0
+s 0.04 Lift 0.9 0
+s 1.10 Grip 0.9 0
+s 1.54 Shells 0.9 2
+s 1.76 Shells 1 3
+s 2.26 Turn 0.9 0
+s 3.00 Grip 0.9 0
+s 4.44 Rest 0.95 0
 
 look BP_SniperRifle bolt 0.6
 b 0.00  0 0 0  0 0 0
@@ -593,13 +636,16 @@ p 2.80 7.0 58
 p 2.98 0 58
 p 3.02 0 58
 p 3.12 0 0
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 1.51 SW_Sniper_Bolt 0.8 3 0 0.38
+s 0.04 Lift 0.9 0
+s 1.38 Pat 0.6 0
+s 1.51 SW_Sniper_Bolt 0.8 3 0 .38
 s 1.83 - 0 4
-s 2.92 SW_Sniper_Bolt 0.9 0 0.42 0.24
+s 2.70 Grip 0.7 0
+s 2.92 SW_Sniper_Bolt 0.9 0 .42 .24
 s 2.98 - 0 7
-s 3.42 SW_Hand_Turn_2 0.6 0
-s 5.20 SW_Hand_Back_Rifle 0.9 0
+s 3.36 Turn 0.9 0
+s 3.68 Pat 0.6 0
+s 5.44 Rest 0.95 0
 
 look BP_SniperRifle turn 0.6
 b 0.00  0 0 0  0 0 0
@@ -620,42 +666,67 @@ g 4.44 0  0 0
 l 1.34 14
 l 2.42 12
 l 3.80 14
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 1.58 SW_Hand_Turn_2 0.5 0
-s 2.86 SW_Hand_Turn_2 0.6 0
-s 4.88 SW_Hand_Back_Rifle 0.9 0
+s 0.04 Lift 0.9 0
+s 1.18 Grip 0.9 0
+s 1.60 Turn 0.8 0
+s 2.36 Grip 0.8 0
+s 2.90 Turn 0.9 0
+s 3.54 Grip 0.8 0
+s 5.06 Rest 0.95 0
+
+# rack <gun>: the trigger hand at the handle in a reload that has keys of its own, in seconds of the reload; the gun's clip moves the handle, p says how
+rack BP_LMG
+p 4.224 0
+p 4.392 7
+r 3.93 grip grip
+r 4.05 look_srout gun  -9.4 5.6 7.0  -0.02 0.94 0.30  0.45 -0.28 0.85
+r 4.20 look_lmrack part  -8.00 13.71 11.83  0.189 0.865 0.464  0.989 -0.128 0.068
+r 4.425 look_lmrack part  -8.00 13.71 11.83  0.189 0.865 0.464  0.989 -0.128 0.068
+r 4.427 look_lmrack gun  -8.00 7.41 11.83  0.189 0.865 0.464  0.989 -0.128 0.068
+r 4.51 look_akfree gun  -10.58 6.76 12.10  0.189 0.865 0.464  0.989 -0.128 0.068
+r 4.62 look_srout gun  -9.2 4.4 6.4  -0.04 0.94 0.33  0.40 -0.30 0.87
+r 4.775 grip grip
 
 look BP_LMG charge 0.6
 b 0.00  0 0 0  0 0 0
 b 0.20  -1.0 0.6 -2.0  -5 3 -4
 b 1.08  13.0 -8.4 4.4  32 -7 -36
 b 1.52  13.8 -8.8 3.4  34 -5 -41
-b 1.90  12.2 -8.0 3.8  30 -9 -33
-b 2.12  15.0 -8.8 2.8  33 -6 -38
-b 2.42  13.8 -8.6 4.2  32 -7 -36
-b 2.76  13.6 -8.4 3.2  30 -10 -34
+b 1.96  12.0 -7.9 3.7  30 -9 -33
+b 2.19  15.0 -8.8 2.9  33 -6 -38
+b 2.50  13.8 -8.6 4.2  32 -7 -36
+b 2.84  13.6 -8.4 3.2  30 -10 -34
 b 3.62  13.8 -9.8 6.4  15 -57 2
 b 4.14  14.4 -10.2 5.0  19 -52 9
 b 5.06  -0.8 0.3 -1.6  -3 1 3
 b 5.50  0 0 0  0 0 0
 r 0.92 grip grip
 r 1.16 look_srout gun  -8.8 2.8 3.6  -0.06 0.93 0.35  0.12 -0.34 0.93
-r 1.46 look_lmbolt part  -9.68 15.03 9.31  0.157 0.890 0.429  0.536 -0.349 0.769
-r 2.34 look_lmbolt part  -9.68 15.03 9.31  0.157 0.890 0.429  0.536 -0.349 0.769
-r 2.62 look_srout gun  -8.8 2.8 3.6  -0.06 0.93 0.35  0.12 -0.34 0.93
-r 2.90 grip grip
+r 1.48 look_lmrack part  -8.00 13.71 11.83  0.189 0.865 0.464  0.989 -0.128 0.068
+r 2.05 look_lmrack part  -8.00 13.71 11.83  0.189 0.865 0.464  0.989 -0.128 0.068
+r 2.052 look_lmrack gun  -8.00 5.97 11.83  0.189 0.865 0.464  0.989 -0.128 0.068
+r 2.16 look_akfree gun  -10.68 5.46 12.20  0.189 0.865 0.464  0.989 -0.128 0.068
+r 2.36 look_akfree gun  -11.38 5.46 11.50  0.189 0.865 0.464  0.989 -0.128 0.068
+r 2.68 look_srout gun  -8.8 2.8 3.6  -0.06 0.93 0.35  0.12 -0.34 0.93
+r 2.96 grip grip
 p 1.62 0
-p 1.92 8.6
-p 1.97 8.6
-p 2.12 0
-l 2.96 14
-g 3.70 14  1.3 -1.0
+p 1.95 8.6
+p 2.08 8.6
+p 2.125 5.6
+p 2.165 0
+l 3.02 14
+g 3.70 -3  1.3 -1.0
 g 4.30 0  0 0
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 1.60 SW_LMG_Charge 0.9 6
-s 2.10 - 0 9
-s 3.00 SW_Hand_LMG_Belt 0.7 0
-s 4.80 SW_Hand_Back_Heavy 0.9 0
+s 0.04 Lift 0.9 0
+s 0.86 Grip 0.8 0
+s 1.42 Pat 0.7 0
+s 1.60 SW_LMG_Charge 0.9 6 0 .25
+s 2.125 SW_LMG_Charge 0.9 9 .265 .33
+s 2.90 Pat 0.8 0
+s 3.02 Turn 0.9 0
+s 3.14 Belt 0.8 0
+s 3.64 Grip 0.8 0
+s 4.98 Rest 0.95 0
 
 look BP_LMG box 0.6
 b 0.00  0 0 0  0 0 0
@@ -678,13 +749,16 @@ h 1.66 look_pat gun  8.40 12.6 1.6  -0.06 0.46 0.88  0.08 -0.88 0.46
 h 1.81 look_pat gun  13.2 14.8 -1.0  -0.20 0.48 0.85  0.26 -0.80 0.54
 h 2.00 look_open gun  12.0 23.6 -2.2  -0.62 0.66 0.42  0.62 0.30 0.72
 h 2.24 grip grip
-g 2.62 14  1.3 -1.0
+g 2.62 -3  1.3 -1.0
 g 4.20 0  0 0
 l 3.50 14
-s 0.10 SW_Hand_Turn_1 0.9 0
-s 1.56 SW_Hand_LMG_Belt 1.0 8
-s 2.60 SW_LMG_BeltRattle 0.35 0
-s 4.70 SW_Hand_Back_Heavy 0.9 0
+s 0.04 Lift 0.9 0
+s 1.52 Slap 0.9 8
+s 2.18 Pat 0.7 0
+s 2.62 Turn 0.9 0
+s 2.74 Belt 0.8 0
+s 3.44 Grip 0.8 0
+s 4.88 Rest 0.95 0
 )IM"
 R"IM(
 
@@ -720,10 +794,13 @@ p 2.10 0 240
 g 2.60 14  1.4 -1.0
 g 4.22 0  0 0
 l 3.50 14
-s 0.10 SW_Hand_Turn_1 0.8 0
-s 1.55 SW_Hand_Drum_Spin 1.0 3
-s 2.62 SW_Hand_Turn_2 0.6 0
-s 4.66 SW_Hand_Back_Tube 0.8 0
+s 0.04 Lift 0.9 0
+s 1.46 Pat 0.8 0
+s 1.51 Drum 1 3
+s 2.18 Pat 0.7 0
+s 2.62 Turn 0.9 0
+s 3.44 Grip 0.9 0
+s 4.84 Rest 0.95 0
 
 look BP_GranadeLuncher turn 0.7
 b 0.00  0 0 0  0 0 0
@@ -740,9 +817,12 @@ b 5.30  0 0 0  0 0 0
 l 1.20 14
 g 2.90 14  -1.4 1.0
 g 4.30 0  0 0
-s 0.12 SW_Hand_Turn_2 0.8 0
-s 2.06 SW_Hand_Turn_1 0.8 0
-s 4.62 SW_Hand_Back_Tube 0.8 0
+s 0.04 Lift 0.9 0
+s 1.14 Grip 0.9 0
+s 2.02 Turn 0.95 0
+s 2.84 Grip 0.9 0
+s 3.40 Turn 0.6 0
+s 4.82 Rest 0.95 0
 
 look BP_RocketLuncher knock 0.6
 b 0.00  0 0 0  0 0 0
@@ -768,12 +848,13 @@ h 2.44 grip grip
 g 2.80 14  1.2 -1.0
 g 4.60 0  0 0
 l 3.70 14
-s 0.12 SW_Hand_Turn_1 0.8 0
-s 1.63 SW_Hand_Tube_Knock 1.0 0
-s 1.72 - 0 4
-s 1.84 - 0 5
-s 2.78 SW_Hand_Turn_2 0.7 0
-s 5.06 SW_Hand_Back_Tube 0.9 0
+s 0.04 Lift 0.9 0
+s 1.66 Knock 1 4
+s 1.78 Knock 0.7 5
+s 2.38 Pat 0.8 0
+s 2.70 Turn 0.95 0
+s 3.64 Grip 0.9 0
+s 5.26 Rest 0.95 0
 
 look BP_RocketLuncher heave 0.6
 b 0.00  0 0 0  0 0 0
@@ -791,8 +872,11 @@ b 5.86  0 0 0  0 0 0
 l 1.34 14
 g 3.02 14  -1.3 1.0
 g 4.62 0  0 0
-s 0.12 SW_Hand_Turn_2 0.8 0
-s 2.30 SW_Hand_Turn_1 0.8 0
-s 3.78 SW_Hand_Land_Tube 0.6 4
-s 5.12 SW_Hand_Back_Tube 0.9 0
+s 0.04 Lift 0.9 0
+s 1.28 Grip 0.9 0
+s 2.22 Turn 0.95 0
+s 2.96 Grip 0.9 0
+s 3.72 Pat 1 4
+s 4.02 Grip 0.7 0
+s 5.32 Rest 0.95 0
 )IM"

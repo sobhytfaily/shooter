@@ -85,6 +85,26 @@ void AShotMarks::Burst(const FVector& At, const FVector& Out, ESurface Surface, 
 	SetActorTickEnabled(true);
 }
 
+void AShotMarks::Gas(const UObject* Context, const FVector& At, const FVector& Speed, float Size)
+{
+	UWorld* World = Context ? Context->GetWorld() : nullptr;
+	if (World == nullptr || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer) return;
+	TActorIterator<AShotMarks> It(World);
+	AShotMarks* Me = It ? *It : World->SpawnActor<AShotMarks>();
+	if (Me == nullptr) return;
+	FBit& Bit = Me->DustBits[Me->NextDust];
+	Me->NextDust = (Me->NextDust + 1) % NumBits;
+	Bit.Age = 0.f;
+	Bit.Life = FMath::FRandRange(0.28f, 0.42f);
+	Bit.At = At;
+	Bit.Speed = Speed;
+	Bit.Size = 11.f * FMath::FRandRange(0.8f, 1.2f) * Size;
+	Bit.Strength = 0.16f;
+	Bit.Colour = FLinearColor(0.62f, 0.62f, 0.62f);
+	Bit.Turn = FQuat(FVector::UpVector, FMath::FRandRange(0.f, UE_TWO_PI));
+	Me->SetActorTickEnabled(true);
+}
+
 void AShotMarks::Bleed(const FVector& At, const FVector& Way, float Scale, bool bFull)
 {
 	// Dark, not bright red: in this light a bright one looks like paint

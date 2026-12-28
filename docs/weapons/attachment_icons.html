@@ -21,7 +21,8 @@ names.forEach((name,n)=>{
  // a drum is a narrow edge from the side: half turned it shows its round face
  if(name.endsWith('_Drum')){const C=Math.cos(.98),D=Math.sin(.98);tr=tr.map(v=>[v[0]*C-v[1]*D,v[0]*D+v[1]*C,v[2]])}
  // seen from the side, the barrel to the right like the gun icons
- const P=tr.map(v=>[v[1],-v[2],-v[0]]);let a=[1e9,1e9],b=[-1e9,-1e9];P.forEach(p=>{for(let i=0;i<2;i++){a[i]=Math.min(a[i],p[i]);b[i]=Math.max(b[i],p[i])}})
+ const P=tr.map(it.slot=='Canted'?v=>[-v[0],-v[2],-v[1]]:v=>[v[1],-v[2],-v[0]]);   // canted sights from behind, or one would not see that they lean
+ let a=[1e9,1e9],b=[-1e9,-1e9];P.forEach(p=>{for(let i=0;i<2;i++){a[i]=Math.min(a[i],p[i]);b[i]=Math.max(b[i],p[i])}})
  const s=Math.min(21*Q,(w-20*Q)/(b[0]-a[0]),(h-16*Q)/(b[1]-a[1])),ox=(w-s*(a[0]+b[0]))/2,oy=(h-s*(a[1]+b[1]))/2
  const O=new Uint8Array(w*h),Z=new Float32Array(w*h).fill(-1e9),N=new Float32Array(w*h*3)
  for(let i=0;i<P.length;i+=3){const p=[0,1,2].map(k=>[P[i+k][0]*s+ox,P[i+k][1]*s+oy,P[i+k][2]]),u=[0,1,2].map(k=>P[i+1][k]-P[i][k]),v=[0,1,2].map(k=>P[i+2][k]-P[i][k])

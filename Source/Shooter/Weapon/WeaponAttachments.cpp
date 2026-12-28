@@ -25,6 +25,8 @@ namespace WeaponAttachments
 {
 	/** The body is drawn at this size and everything in its hands with it: from the gun's mesh to cm in the hands */
 	constexpr double InHands = 0.954;
+	/** The same on each axis: what hangs on the hand is drawn a little flatter than wide, which moves the middle of a sight that stands at a slant */
+	const FVector Drawn(1., 0.999, 0.95);
 	/** A tube sight's opening takes this share of half the screen's width: the machine gun's own sight */
 	constexpr double Window = 0.285;
 
@@ -191,6 +193,7 @@ void AWeapon::ApplyAttachments()
 	OWN_VALUE(LeftHandOffset); OWN_VALUE(LeftHandRotation); OWN_VALUE(LeftFingerCurl); OWN_VALUE(LeftThumb);
 #undef OWN_VALUE
 	ScopeTimes.Reset();
+	ReticleSize = 1.f;
 	SilentShots = FAttachShots();
 	MuzzleShift = FVector::ZeroVector;
 	FlashShare = HeardShare = 1.f;
@@ -215,6 +218,9 @@ void AWeapon::ApplyAttachments()
 	// In the order of their places, whatever went on first: what is seen through a magnifier has the last word on the dot behind it
 	InOrder.StableSort([](const UWeaponAttachment& A, const UWeaponAttachment& B) { return A.Slot < B.Slot; });
 	TArray<FName> SlotsAway;
+	Folding.Reset();
+	TOptional<FAimView> Behind;   // the dot, for when the magnifier is out of the way
+	TArray<FAimView> Second;
 	for (const UWeaponAttachment* What : InOrder)
 	{
 		const FAttachFit* Fit = nullptr;
@@ -263,6 +269,7 @@ void AWeapon::ApplyAttachments()
 				New->SetRenderCustomDepth(WeaponMesh->bRenderCustomDepth && !Piece.bGlass);
 				New->RegisterComponent();
 				AttachedParts.Add(New);
+				if (Piece.bFolds) Folding.Add({ New, Piece.At, Place, BoneRest });
 				if (bHangs)
 				{
 					New->ComponentTags.Add(UCharmSwing::Tag);
@@ -282,6 +289,7 @@ void AWeapon::ApplyAttachments()
 		const double Size = InHands * CarriedSize;
 		if (What->Sight.bSight && (What->Slot == EAttachSlot::Optic || What->Slot == EAttachSlot::Magnifier))
 		{
+			if (What->Slot == EAttachSlot::Magnifier) Behind = GetView(EAttachSlot::Optic);
 			const FAttachSight& Sight = What->Sight;
 			const FVector Middle = Place.TransformPosition(Sight.Middle);
 			bThroughScope = Sight.ScopeTimes.Num() > 0;
@@ -307,6 +315,28 @@ void AWeapon::ApplyAttachments()
 				FirstPersonAimFov = 2. * FMath::RadiansToDegrees(FMath::Atan(OpticOpening / (Window * FMath::Max(Glass, 10.))));
 			}
 			else if (Plain->OpticOpening > 0.f) FirstPersonAimFov = 65.f;   // the machine gun's own is made for its tube
+		}
+		if (What->Sight.bSight && What->Slot == EAttachSlot::Canted)
+		{
+			// Rolled over to it, both eyes open: no magnification, whatever is on top
+			const FAttachSight& Sight = What->Sight;
+			const FAttachPiece* Leaning = What->Pieces.FindByPredicate([](const FAttachPiece& Each) { return Each.bGlass; });
+			const FTransform At = (Leaning ? Leaning->At : FTransform::Identity) * Place;
+			const FVector InIt = (Leaning ? Leaning->At : FTransform::Identity).InverseTransformPosition(Sight.Middle);
+			const FVector Middle = (At.GetTranslation() * Drawn + At.TransformVectorNoScale(InIt * At.GetScale3D() * Drawn)) * CarriedSize;
+			FAimView& New = Second.AddDefaulted_GetRef();
+			New.Of = EAttachSlot::Canted;
+			New.Sight = FVector(Middle.X, Plain->bThroughScope ? 0. : Plain->FirstPersonSight.Y, Middle.Z);
+			New.Turn = FRotator(0.f, 0.f, -Sight.Lean);
+			New.Distance = (Plain->bThroughScope ? FAimView().Distance : Plain->FirstPersonAimDistance) - 5.f;   // it stands further ahead than the sight on top: the gun comes in for it
+			New.Small = 0.62f;
+			New.OwnFov = Plain->bThroughScope || Plain->OpticOpening > 0.f ? 65.f : Plain->FirstPersonAimFov;
+			New.ZoomedFov = Plain->ShoulderZoomFov > 0.f ? Plain->ShoulderZoomFov : FMath::Max(Plain->ZoomedFov, 58.f);   // the sniper's own is that of its scope
+			New.bDot = Sight.bDot;
+			New.Reticle = Sight.Reticle;
+			New.Tone = Sight.ReticleTone;
+			New.In = Sight.InSound;
+			New.Out = Sight.OutSound;
 		}
 		if (What->Slot == EAttachSlot::Muzzle)
 		{
@@ -340,6 +370,14 @@ void AWeapon::ApplyAttachments()
 		}
 	}
 	HideSlots(SlotsAway);
+	AimViews.Reset();
+	AimViews.Add(GetView(Behind ? EAttachSlot::Magnifier : EAttachSlot::Optic));
+	if (Behind) AimViews.Add(*Behind);
+	AimViews.Append(Second);
+	// The one that was in use, if it is still there
+	if (!AimViews.IsValidIndex(AimView)) AimView = 0;
+	UseView(AimViews[AimView]);
+	FoldOn(0.f);
 	Sum.Close();
 	ReloadSpeed *= Sum.Reload;
 	const int32 Before = MagCapacity;

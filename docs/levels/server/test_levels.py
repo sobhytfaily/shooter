@@ -81,11 +81,20 @@ class Rules(unittest.TestCase):
     def test_limits(self):
         self.assertEqual(self.play(['1'], bots=5, numbers={'1': (500, 0, 0, 2)})['1']['earned'], 4500)
         for _ in range(4): last = self.play(['1'], bots=5, numbers={'1': (500, 0, 0, 2)})
-        self.assertEqual((last['1']['earned'], last['1']['why'], last['1']['xp']), (2000, 'day is full', 20000))
+        self.assertEqual((last['1']['earned'], last['1']['xp']), (4500, 22500))
+        for _ in range(4): last = self.play(['1'], bots=5, numbers={'1': (500, 0, 0, 2)})
+        self.assertEqual((last['1']['earned'], last['1']['why'], last['1']['xp']), (4000, 'day is full', 40000))
         self.assertEqual(self.play(['1', '2'])['1']['why'], 'day is full')   # two could have made it up
-        self.assertEqual(self.play(['1', '2', '3'])['1']['earned'], 2100)   # people still count
+        self.s.rules['most_per_day'] = 60000; self.assertEqual(self.play(['1', '2', '3'])['1']['earned'], 2100)   # people still count
         self.now += 86401; self.assertEqual(self.play(['1'], bots=5)['1']['earned'], 1260)
         self.assertEqual(self.play(['1', '2'], minutes=1)['1']['why'], 'too short')
+
+    def test_full_day_takes_only_xp(self):
+        self.s.rules['most_per_day_bots'] = 0; before = quests.make; quests.make = lambda *_: {'theme': 'Quiet', 'line': '', 'packs': 1, 'tasks': [{'kind': 'kills', 'name': 'x', 'need': 10, 'xp': 300}] + [{'kind': 'plants', 'name': 'y', 'need': 99 + i, 'xp': 0} for i in range(2)]}
+        try: r = self.play(['1', '2'], numbers={'1': (10, 0, 5, 2, {'ak': [10, 3]}, {'ak': [1000, 0, 0, 0, 0]})})['1']
+        finally: quests.make = before
+        self.assertEqual(r['why'], 'day is full'); self.assertEqual([t['xp'] for t in r['finished']], [300]); self.assertEqual(r['earned'], 300)   # the task, nothing of the match
+        self.assertEqual((r['guns']['ak']['kills'], r['guns']['ak']['heads'], r['guns']['ak']['damage']), (10, 3, 1000)); self.assertGreater(r['guns']['ak']['xp'], 0)
 
     def test_guns(self):
         r = self.play(['1', '2'], numbers={'1': (10, 2, 5, 2, {'ak': [7, 3], 'grenade': [3, 0]})})['1']

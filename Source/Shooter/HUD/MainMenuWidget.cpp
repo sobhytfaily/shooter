@@ -51,10 +51,11 @@ namespace MainMenu
 
 TArrayView<const UMainMenuWidget::ELine> UMainMenuWidget::LinesOf(EPage Which)
 {
-	static const ELine Home[] = { ELine::PlayBots, ELine::Multiplayer, ELine::Range, ELine::Weapons, ELine::Packs, ELine::Settings, ELine::Exit };
+	static const ELine Home[] = { ELine::Play, ELine::Weapons, ELine::Packs, ELine::Settings, ELine::Exit };
+	static const ELine Play[] = { ELine::Multiplayer, ELine::PlayBots, ELine::Range, ELine::Back };
 	static const ELine Bots[] = { ELine::BotMode, ELine::BotMap, ELine::BotCount, ELine::BotSkill, ELine::BotEven, ELine::BotStart, ELine::Back };
 	static const ELine Host[] = { ELine::HostMode, ELine::HostMap, ELine::HostPlayers, ELine::HostAccess, ELine::HostPassword, ELine::HostBots, ELine::HostBotCount, ELine::HostBotSkill, ELine::HostStart, ELine::Back };
-	return Which == EPage::Home ? TArrayView<const ELine>(Home) : Which == EPage::Bots ? TArrayView<const ELine>(Bots) : TArrayView<const ELine>(Host);
+	return Which == EPage::Home ? TArrayView<const ELine>(Home) : Which == EPage::Play ? TArrayView<const ELine>(Play) : Which == EPage::Bots ? TArrayView<const ELine>(Bots) : TArrayView<const ELine>(Host);
 }
 
 UMainMenuWidget::EKind UMainMenuWidget::KindOf(ELine Line)
@@ -101,6 +102,7 @@ FString UMainMenuWidget::NameOf(ELine Line) const
 {
 	switch (Line)
 	{
+	case ELine::Play: return TEXT("PLAY");
 	case ELine::PlayBots: return TEXT("PLAY VS BOTS");
 	case ELine::Multiplayer: return TEXT("MULTIPLAYER");
 	case ELine::Weapons: return TEXT("WEAPONS");
@@ -189,9 +191,9 @@ void UMainMenuWidget::OpenPage(EPage New)
 void UMainMenuWidget::Leave()
 {
 	if (Page == EPage::Home || IsBusy()) return;
-	const bool bHost = Page == EPage::Host;
-	OpenPage(EPage::Home);
-	Chosen = bHost ? ELine::Multiplayer : ELine::PlayBots;
+	const bool bHost = Page == EPage::Host, bPlay = Page == EPage::Play;
+	OpenPage(bPlay ? EPage::Home : EPage::Play);
+	Chosen = bPlay ? ELine::Play : bHost ? ELine::Multiplayer : ELine::PlayBots;
 	if (bHost && Menu.IsValid()) Menu->OnCreatePageClosed();
 }
 
@@ -213,6 +215,7 @@ void UMainMenuWidget::Use(ELine Line, int32 Step)
 	Status.Reset();
 	switch (Line)
 	{
+	case ELine::Play: OpenPage(EPage::Play); return;
 	case ELine::PlayBots: OpenPage(EPage::Bots); return;
 	case ELine::Multiplayer: Menu->OpenServerList(); return;
 	case ELine::Weapons: Weapons = UWeaponsPage::Open(PC); return;
@@ -461,14 +464,14 @@ TArray<UMainMenuWidget::FPlace> UMainMenuWidget::Arrange(const FVector2f& Screen
 {
 	const float F = Scale(Screen);
 	TArray<FPlace> Places;
-	float Y = Page == EPage::Home ? MainMenu::HomeTop * Screen.Y : MainMenu::PageTop * Screen.Y + 88.f * F;
+	float Y = IsList(Page) ? MainMenu::HomeTop * Screen.Y : MainMenu::PageTop * Screen.Y + 88.f * F;
 	const float Less = Page == EPage::Host ? 4.f : 0.f;   // ten lines have to end above the version number
 	for (const ELine Line : LinesOf(Page))
 	{
 		const float Here = Open[(int32)Line];
 		const bool bFirstAction = Line == ELine::BotStart || Line == ELine::HostStart;
 		if (bFirstAction) Y += 22.f * F;
-		const float H = (Page == EPage::Home ? 76.f : (KindOf(Line) == EKind::Action ? 54.f : 48.f) - Less) * F * Here;
+		const float H = (IsList(Page) ? 76.f : (KindOf(Line) == EKind::Action ? 54.f : 48.f) - Less) * F * Here;
 		Places.Add({ Line, Y + H * 0.5f, H, Here });
 		Y += H;
 	}
@@ -514,7 +517,7 @@ int32 UMainMenuWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
 			// Whose page this is
 			const float In = Ease(Since / 0.3f), Y = PageTop * S.Y;
 			P.Alpha = Shown * In;
-			P.Text(L + 2, FVector2f(X0 - 14.f * F * (1.f - In), Y), Page == EPage::Bots ? TEXT("PLAY VS BOTS") : TEXT("CREATE MATCH"), Face(TEXT("BoldCondensed"), 30.f * F, 60), White, 0.f, 0.5f);
+			P.Text(L + 2, FVector2f(X0 - 14.f * F * (1.f - In), Y), Page == EPage::Play ? TEXT("PLAY") : Page == EPage::Bots ? TEXT("PLAY VS BOTS") : TEXT("CREATE MATCH"), Face(TEXT("BoldCondensed"), 30.f * F, 60), White, 0.f, 0.5f);
 			P.Box(L + 2, FVector2f(X0, Y + 36.f * F), FVector2f(44.f * F * In, 2.f * F), Amber);
 		}
 
@@ -532,7 +535,7 @@ int32 UMainMenuWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
 
 			if (Kind == EKind::Action)
 			{
-				const bool bHome = Page == EPage::Home;
+				const bool bHome = IsList(Page);
 				const float Run = bHome ? 40.f : 28.f, Step = (bHome ? 58.f : 42.f) * T;
 				P.Box(L + 2, FVector2f(X, Y - 1.f * F), FVector2f(Run * T, 2.f) * F, Amber);
 				const float W = P.Text(L + 3, FVector2f(X + Step * F, Y), NameOf(Each.Line), Face(TEXT("BoldCondensed"), (bHome ? 29.f : 21.f) * F, 70), FMath::Lerp(Idle, White, T), 0.f, 0.5f).X;
@@ -583,7 +586,7 @@ int32 UMainMenuWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geom
 		}
 
 		// What the chosen line means, or what is going on
-		if (Page != EPage::Home && Places.Num())
+		if (!IsList(Page) && Places.Num())
 		{
 			P.Alpha = Shown * Ease((Since - 0.2f) / 0.3f);
 			const FVector2f At(X0, Places.Last().Mid + 62.f * F);

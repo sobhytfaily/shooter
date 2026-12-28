@@ -74,6 +74,12 @@
     "need": 7500
    },
    {
+    "id": "Canted_Dot",
+    "name": "Canted Micro Dot",
+    "by": "damage",
+    "need": 10000
+   },
+   {
     "id": "Flashlight_02",
     "name": "Flashlight",
     "by": "damage",
@@ -212,6 +218,12 @@
     "need": 225
    },
    {
+    "id": "Canted_Big",
+    "name": "Canted Big Dot",
+    "by": "kills",
+    "need": 250
+   },
+   {
     "id": "Charm_Dice",
     "name": "Lucky Dice",
     "by": "kills",
@@ -228,6 +240,12 @@
     "name": "Folding Grip",
     "by": "kills",
     "need": 275
+   },
+   {
+    "id": "Canted_Reflex",
+    "name": "Canted Reflex",
+    "by": "heads",
+    "need": 60
    },
    {
     "id": "Charm_Eight",
@@ -764,6 +782,12 @@
     "need": 7500
    },
    {
+    "id": "Canted_Dot",
+    "name": "Canted Micro Dot",
+    "by": "damage",
+    "need": 10000
+   },
+   {
     "id": "Flashlight_02",
     "name": "Flashlight",
     "by": "damage",
@@ -896,6 +920,12 @@
     "need": 225
    },
    {
+    "id": "Canted_Big",
+    "name": "Canted Big Dot",
+    "by": "kills",
+    "need": 250
+   },
+   {
     "id": "Charm_Dice",
     "name": "Lucky Dice",
     "by": "kills",
@@ -918,6 +948,12 @@
     "name": "Folding Grip",
     "by": "kills",
     "need": 275
+   },
+   {
+    "id": "Canted_Reflex",
+    "name": "Canted Reflex",
+    "by": "heads",
+    "need": 60
    },
    {
     "id": "Charm_Eight",
@@ -3311,6 +3347,12 @@
     "need": 7500
    },
    {
+    "id": "Canted_Dot",
+    "name": "Canted Micro Dot",
+    "by": "damage",
+    "need": 10000
+   },
+   {
     "id": "Mag_Sniper_Ext",
     "name": "Extended Magazine",
     "by": "damage",
@@ -3401,6 +3443,12 @@
     "need": 225
    },
    {
+    "id": "Canted_Big",
+    "name": "Canted Big Dot",
+    "by": "kills",
+    "need": 250
+   },
+   {
     "id": "Charm_Dice",
     "name": "Lucky Dice",
     "by": "kills",
@@ -3435,6 +3483,12 @@
     "name": "Long Range Scope",
     "by": "kills",
     "need": 400
+   },
+   {
+    "id": "Canted_Reflex",
+    "name": "Canted Reflex",
+    "by": "heads",
+    "need": 90
    },
    {
     "id": "Charm_Eight",

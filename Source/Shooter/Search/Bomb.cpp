@@ -104,6 +104,7 @@ EBombUse ABomb::WhatCanDo(const AShooterCharacter* Who) const
 {
 	const AShooterGameState* GS = GetWorld() ? GetWorld()->GetGameState<AShooterGameState>() : nullptr;
 	if (GS == nullptr || !IsValid(Who) || Who->IsElimed() || Who->getDisabledGameplay() || Who->GetCharacterMovement()->IsFalling()) return EBombUse::None;
+	if (IsValid(User) && User != Who && !User->IsElimed()) return EBombUse::None;   // one pair of hands at a time
 	const ESearchPhase Phase = GS->Search.Phase;
 	if (Phase == ESearchPhase::Live && State == EBombState::Carried && Carrier == Who)
 	{
@@ -327,7 +328,11 @@ void ABomb::UpdateServer()
 	if (User)
 	{
 		const EBombUse Use = IsValid(User) && User->IsUsingBomb() ? WhatCanDo(User) : EBombUse::None;
-		if (Use == EBombUse::None || User->GetVelocity().SizeSquared2D() > FMath::Square(180.f))
+		// Whoever came running needs a moment to stand; the bomb goes down where they do
+		const float Speed = IsValid(User) ? User->GetVelocity().Size2D() : 0.f;
+		const bool bSettled = Now - UseStart > SettleSeconds;
+		if (Use == EBombUse::Plant && !bLaid && (Speed < 60.f || bSettled)) LayForPlanting();
+		if (Use == EBombUse::None || (bSettled && Speed > 180.f))
 		{
 			if (IsValid(User)) User->SetUsingBomb(false);
 			User = nullptr;
@@ -335,6 +340,8 @@ void ABomb::UpdateServer()
 			ForceNetUpdate();
 			return;
 		}
+		// Two pressed it in the same moment: the other one gets up again
+		for (TActorIterator<AShooterCharacter> It(GetWorld()); It; ++It) if (*It != User && It->IsUsingBomb()) It->SetUsingBomb(false);
 		if (Now - UseStart < UseLength) return;
 		AShooterCharacter* Who = User;
 		Who->SetUsingBomb(false);
@@ -359,12 +366,21 @@ void ABomb::UpdateServer()
 		User = *It;
 		UseStart = Now;
 		UseLength = Use == EBombUse::Plant ? PlantSeconds : Mode() && Mode()->HasKit(User) ? KitDefuseSeconds : DefuseSeconds;
-		// It goes on the ground at once and is armed there
-		if (Use == EBombUse::Plant) { PutDown(User->GetActorLocation() + User->GetActorForwardVector() * 38.f); OnRep_State(); }
+		// It goes on the ground as soon as they stand and is armed there
+		bLaid = false;
+		if (Use == EBombUse::Plant && It->GetVelocity().SizeSquared2D() < FMath::Square(60.f)) LayForPlanting();
 		ForceNetUpdate();
 		UAISense_Hearing::ReportNoiseEvent(this, It->GetActorLocation(), 0.6f, *It, 0.f, TEXT("Bomb"));
 		break;
 	}
+}
+
+void ABomb::LayForPlanting()
+{
+	bLaid = true;
+	PutDown(User->GetActorLocation() + User->GetActorForwardVector() * 38.f);
+	OnRep_State();
+	ForceNetUpdate();
 }
 
 void ABomb::Explode()

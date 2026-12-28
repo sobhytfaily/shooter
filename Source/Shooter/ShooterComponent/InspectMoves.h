@@ -34,6 +34,7 @@ struct FInspectLook
 	FVector Trigger[3];            // the trigger finger off the trigger: where its three joints point, in the gun's axes (X left, Y barrel, Z up)
 	bool bTrigger = false;
 	double Live = 1.;              // how much it sways while it is shown; a heavy gun in both hands less
+	double UpFrom = 0., UpTo = 0.; // a folded magnifier is in the way of the left hand: it pushes it up at UpFrom and back at UpTo
 	double End = 0.;
 };
 
@@ -46,6 +47,8 @@ public:
 	static const FInspectLook* Find(const AWeapon& Gun, bool bFirst);
 	/** Development: the file again if it was changed. The looks are other ones afterwards, so only between two uses */
 	static void Refresh();
+	/** The trigger hand at the handle at the end of a reload with keys of its own: only its keys, in seconds of the reload. nullptr: none */
+	static const FInspectLook* FindRack(const AWeapon& Gun);
 	/** Where the gun is, never quite still. Size: a look is never quite as large as the one before */
 	static void GunAt(const FInspectLook& Look, double Time, double Size, FVector& Move, FVector& Turn);
 	/** How far the part is back, and turned */

@@ -12,6 +12,9 @@
 #include "Misc/CommandLine.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/CaptureTheFlag/FlagZone.h"
+#include "Shooter/Levels/LevelGuns.h"
+#include "Shooter/Loadout/GunClasses.h"
+#include "Shooter/Loadout/PlayerGuns.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/GameState/ShooterGameState.h"
@@ -168,6 +171,7 @@ void AMatchIntroCamera::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 	if (!IsValid(Player)) { Destroy(); return; }
 	Age += DeltaTime;
+	if (!IsDiving()) ChooseClass();
 	if (bRespawn && !bWatching)
 	{
 		// A moment with the body first
@@ -240,6 +244,20 @@ void AMatchIntroCamera::Tick(float DeltaTime)
 			HiddenNear.Add(Each);
 		}
 	}
+}
+
+void AMatchIntroCamera::ChooseClass()
+{
+	UGunClasses* Classes = UPlayerGuns::HasClasses(Player) && !Player->bShowMouseCursor ? UGunClasses::Get(this) : nullptr;
+	if (Classes == nullptr) return;
+	const int32 Was = Classes->GetChosen();
+	static const FKey Numbers[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five };
+	for (int32 i = 0; i < GunClasses::Num; ++i) if (Player->WasInputKeyJustPressed(Numbers[i])) Classes->Choose(i);
+	const int32 Step = int32(Player->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Right) || Player->WasInputKeyJustPressed(EKeys::Right)) - int32(Player->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Left) || Player->WasInputKeyJustPressed(EKeys::Left));
+	if (Step) Classes->Choose((Classes->GetChosen() + Step + GunClasses::Num) % GunClasses::Num);
+	if (Was == Classes->GetChosen()) return;
+	if (UPlayerGuns* Guns = Player->FindComponentByClass<UPlayerGuns>()) Guns->TellClass();
+	if (UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this)) Audio->PlayInterface(TEXT("SW_Cook_Tick"), 0.6f);
 }
 
 void AMatchIntroCamera::Fly(const FMinimalViewInfo& Low, float T)
@@ -438,6 +456,21 @@ int32 UMatchIntroWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	const FString Line = bNewTeam ? FString(TEXT("You changed teams")) : !bRespawn ? MatchIntro::Goal(Mode) : PC->GetLastKiller().IsEmpty() ? FString(TEXT("")) : PC->WasLastHeadShot() ? FString(TEXT("Headshot")) : FString(TEXT(""));
 	P.Text(L + 2, FVector2f(Side + 22.f + Slide, S.Y - 134.f), Title, P.Font(40), White, 0.f, 0.5f);
 	P.Text(L + 2, FVector2f(Side + 23.f + Slide, S.Y - 86.f), Line, FHudPaint::Plain(15, false), FLinearColor(0.85f, 0.84f, 0.82f), 0.f, 0.5f);
+
+	// ---- which class comes next, bottom middle ----
+	const UGunClasses* Classes = UPlayerGuns::HasClasses(PC) && !Cam->IsDiving() && bPlaying == bRespawn ? UGunClasses::Get(this) : nullptr;
+	for (int32 i = 0; Classes && i < GunClasses::Num; ++i)
+	{
+		const FGunClass& Each = Classes->At(i);
+		const bool bThis = i == Classes->GetChosen();
+		constexpr float Wide = 150.f;
+		const float X = S.X * 0.5f + (i - (GunClasses::Num - 1) * 0.5f) * Wide;
+		P.Alpha = In * (bThis ? 1.f : 0.6f);
+		P.Text(L + 2, FVector2f(X, S.Y - 134.f), FString::FromInt(i + 1), FHudPaint::Plain(11), bThis ? Amber : Muted, 0.5f, 0.5f);
+		P.Text(L + 2, FVector2f(X, S.Y - 111.f), Each.Name, FHudPaint::Plain(14), bThis ? White : Muted, 0.5f, 0.5f);
+		P.Text(L + 2, FVector2f(X, S.Y - 89.f), LevelGuns::Label(Each.Big), FHudPaint::Plain(11, false), Muted, 0.5f, 0.5f);
+		if (bThis) P.Box(L + 2, FVector2f(X - 22.f, S.Y - 74.f), FVector2f(44.f, 2.f), Amber);
+	}
 
 	// ---- when it starts, bottom right ----
 	if (!Cam->IsDiving() && bPlaying == bRespawn)

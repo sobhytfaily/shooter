@@ -18,7 +18,7 @@ AActor
 │  ├─ AProjectileRocket            Weapon/ProjectileRocket.* + URocketMovementComponent (BP_Rocket)
 │  └─ AProjectileGranade           Weapon/ProjectileGranade.*              (BP_ProjectileGranade, BP_ThrowGernade)
 │     └─ AProjectileSmokeGranade   Weapon/ProjectileSmokeGranade.*         (BP_SmokeGrenade)
-└─ ABulletShell                    Weapon/BulletShell.*                    (BulletShells/BP_*)
+└─ ABulletShell                    Weapon/BulletShell.*                    only its class is still read: a gun with one throws cases
 ```
 Which C++ class each weapon BP derives from is set in the editor — confirm in the BP before relying on the mapping above.
 
@@ -54,7 +54,7 @@ SMG is special-cased (strap physics: `QueryAndPhysics` + gravity, ignores all ch
 overlaps it; otherwise it hands the prompt to that weapon (T-0014). Touching your own team's dropped flag calls
 `AFlag::ReturnToBaseIfDropped` (server).
 
-**Firing base:** `Fire` (:562) plays `FireAnimation`, spawns `BulletShellClass` at `AmmoEject`, calls `SpendRound`.
+**Firing base:** `Fire` (:562) plays `FireAnimation`, throws the empty case (`ASpentShells`), calls `SpendRound`.
 Subclasses call `Super::Fire` then do their own trace/spawn.
 
 **Scatter:** `TraceEndWithScatter` (:236) – random point in a sphere `*DistanceToSphere` in front of the muzzle,
@@ -144,7 +144,8 @@ the barrel that is drawn, up to what the bullet is about to hit. Speed, length, 
     everything else translucent in or behind it, under what is in front (one's own flash and shells). Beams that reach in from outside end at the
     core: solid blocks a metre inside, never seen, that write depth. A new effect with a sort priority above 0 shines through.
   - Third person: the haze also reaches from the camera to one's own body (`Own` in `Show`), or nobody would see himself in there.
-- `ABulletShell`: physics casing, plays `ShellSound` and destroys on first hit.
+- `ASpentShells` (Weapon/SpentShells.*): one actor for a world moves all empty cases itself, no physics. The table `Ways` says how each gun throws them; the socket `AmmoEject` gives only the place. They bounce by surface, ring once (`Shell_*` sets), roll, lie 14 s; at most 72, none beyond 26 m. Models: docs/weapons/make_shells.py.
+- Gun models: all ten use `Renovated/Smooth` (docs/weapons/use_smooth_guns.py; SMOOTH_BACK=1 goes back to the boxier ones). Their materials carry their own colour sheet, so camos need no line in DA_GunPaint.
 
 ## Open issues
 See `docs/KNOWN_ISSUES.md`. All fixes from T-0003/T-0004/T-0014/T-0015 are unverified in the editor.

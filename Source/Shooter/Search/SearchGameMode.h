@@ -46,9 +46,9 @@ public:
 	virtual EBotMatchMode GetMode() const override;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	int32 RoundsToWin = 7;   // best of twelve
+	int32 RoundsToWin = 12;   // whoever has twelve rounds first
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
-	int32 RoundsPerHalf = 6;   // at 6 - 6 one more round decides, with full pockets for both
+	int32 RoundsPerHalf = 11;   // at 11 - 11 one more round decides, with full pockets for both
 	UPROPERTY(EditDefaultsOnly, Category = "Search")
 	float PrepareSeconds = 15.f;   // time to buy
 	UPROPERTY(EditDefaultsOnly, Category = "Search")

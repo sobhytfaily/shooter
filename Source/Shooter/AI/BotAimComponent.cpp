@@ -1,4 +1,5 @@
 #include "BotAimComponent.h"
+#include "Shooter/Weapon/GunLight.h"
 #include "Shooter/AI/BotBrainComponent.h"
 #include "Shooter/AI/ShooterAIController.h"
 #include "Shooter/ShooterCharacter.h"
@@ -14,6 +15,11 @@
 static TAutoConsoleVariable<int32> CVarBotDebugAim(
 	TEXT("bot.DebugAim"), 0,
 	TEXT("1 = draw bot aim point and error cone."),
+	ECVF_Cheat);
+
+static TAutoConsoleVariable<int32> CVarBotStray(
+	TEXT("bot.Stray"), 1,
+	TEXT("Test: 0 = bots aim rockets and grenades as well as bullets, as they did before."),
 	ECVF_Cheat);
 
 UBotAimComponent::UBotAimComponent()
@@ -37,6 +43,14 @@ void UBotAimComponent::RerollOffset(float Now)
 	const float Radius = FMath::FRandRange(0.4f, 1.f);
 	OffsetGoal = FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius;
 	NextOffsetTime = Now + (bInScope ? FMath::FRandRange(0.5f, 0.9f) : FMath::FRandRange(0.25f, 0.5f));
+}
+
+void UBotAimComponent::RerollStray()
+{
+	// To the side more than up and down, never close: 60 to 100 % of BlastMiss
+	const float Side = FMath::RandBool() ? 1.f : -1.f;
+	const float Tilt = FMath::FRandRange(-0.5f, 0.7f);
+	Stray = FVector2D(Side * FMath::Cos(Tilt), FMath::Sin(Tilt)) * FMath::FRandRange(0.6f, 1.f);
 }
 
 void UBotAimComponent::AcquireTarget(AActor* NewTarget, float Now)
@@ -105,6 +119,8 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 		if (Gun && Gun->bAutomatic) Effective *= 1.f + 0.2f * FMath::Clamp(Gun->FirstPersonRecoil - 1.f, 0.f, 1.5f);
 	}
 	Effective += Preset.ScopeErrorDeg * ScopeSway;
+	// A flashlight in the face: a player sees little else, so they shoot worse too
+	if (const AShooterCharacter* Them = Cast<AShooterCharacter>(VisibleTarget)) Effective += 3.f * AGunLight::Blinds(*Them, *MyPawn);
 	EffectiveErrorDeg = FMath::Min(Effective, 30.f);
 
 	// Slowly wandering offset direction so the error is not a fixed bias
@@ -157,6 +173,18 @@ void UBotAimComponent::UpdateAim(float DeltaTime, AActor* VisibleTarget)
 	const FVector Up = FVector::CrossProduct(Dir, Right);
 	const float Radius = Distance * FMath::Tan(FMath::DegreesToRadians(EffectiveErrorDeg));
 	AimPoint = BasePoint + (Right * OffsetCurrent.X + Up * OffsetCurrent.Y) * Radius;
+
+	const AWeapon* Held = Holder ? const_cast<AShooterCharacter*>(Holder)->GetEqiuppedWeapon() : nullptr;
+	const EWeaponType Kind = Held ? Held->GetWeaponTypeConst() : EWeaponType::EWT_AssualtRifle;
+	StrayDeg = 0.f;
+	if ((Kind == EWeaponType::EWT_RocketLuncher || Kind == EWeaponType::EWT_GranadeLuncher) && CVarBotStray.GetValueOnGameThread() != 0)
+	{
+		if (Held->FiredAt != StrayShot) { StrayShot = Held->FiredAt; RerollStray(); }
+		// A grenade reaches less far than a rocket but rolls on towards them. Near by nobody aims more than this many degrees beside
+		const double Miss = FMath::Min(Preset.BlastMiss * (Kind == EWeaponType::EWT_GranadeLuncher ? 1.05 : 1.), Distance * FMath::Tan(FMath::DegreesToRadians(24.)));
+		AimPoint += (Right * Stray.X + Up * Stray.Y) * Miss;
+		StrayDeg = FMath::RadiansToDegrees(FMath::Atan(Miss / Distance));
+	}
 
 #if ENABLE_DRAW_DEBUG
 	if (CVarBotDebugAim.GetValueOnGameThread() > 0)

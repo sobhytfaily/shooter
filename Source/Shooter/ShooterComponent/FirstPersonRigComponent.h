@@ -113,6 +113,7 @@ private:
 	void PoseMag(const TArray<FTransform>& Pose, const struct FReferenceSkeleton& Skeleton);
 	// A reload led by the hand itself: grip, magazine, pouch, magazine, bolt (HandShapes.inl)
 	TSharedPtr<class FHandShapes> Shapes;
+	TSharedPtr<class FInspectHands> RackHands;   // the trigger hand at the handle of the machine gun, last thing in its reload
 	TSharedPtr<class FInspectHands> LookHands;   // looking the gun over (InspectMoves.inl)
 	FString GunName;            // its class, as the lists of holds and reloads know it
 	float WorkTime = -1.f;      // seconds into it, -1 = not at it
@@ -181,6 +182,13 @@ private:
 	void GuessHold(const AWeapon* Weapon);
 	UMeshComponent* MakeCopy(UMeshComponent* Source);
 	float GetFurtherAway() const;
+	/** Where the eye goes on the gun in hand: the gun's own values, or on the way from the sight before to the one after it (AWeapon::AimViews) */
+	struct FSightPose { FQuat Turn = FQuat::Identity; FVector Sight = FVector::ZeroVector; float Distance = 24.f, OwnFov = 72.f, Scope = 0.f; };
+	FSightPose SightNow, SightFrom;
+	float ViewBlend = 1.f;
+	double SightAt = -100.;
+	TWeakObjectPtr<const AWeapon> SightOf;
+	void FollowSight(const AWeapon& Weapon, float DeltaTime);
 	/** Gun pose relative to the camera */
 	FTransform ComputeGunView(const AWeapon* Weapon, float DeltaTime);
 	/** The fire animation lights the flash on the real gun, which its owner does not see: only the others get that one */

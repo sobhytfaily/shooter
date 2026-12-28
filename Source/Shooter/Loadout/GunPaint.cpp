@@ -10,6 +10,7 @@
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 #include "Shooter/Weapon.h"
 
 UGunPaint::UGunPaint()
@@ -67,6 +68,13 @@ void UGunPaint::Refresh(AWeapon* Gun)
 	}
 	UGunPaint& Me = *Gun->Paint;
 	Me.Undo();
+	Me.bWaiting = Look && !Me.IsReady(Gun, Look);
+	if (Me.bWaiting)
+	{
+		Me.SetComponentTickInterval(0.f);
+		Me.SetComponentTickEnabled(true);
+		return;
+	}
 	const UGunPaintTable* List = Table();
 	USkeletalMeshComponent* Mesh = Gun->GetWeaponMesh();
 	Me.bLiving = Look && List && List->Living.Contains(Gun->GetCamo());
@@ -91,6 +99,47 @@ void UGunPaint::Refresh(AWeapon* Gun)
 		for (const FName Slot : Body) if (Part->ComponentHasTag(Slot)) { Me.Cover(Part, Frame, Size); break; }
 	}
 	Me.TickComponent(0.f, LEVELTICK_All, nullptr);
+}
+
+bool UGunPaint::IsReady(AWeapon* Gun, UMaterialInterface* Look)
+{
+	if (!Gun->GetIsReplicated()) return true;   // on the stage of a page, which waits by itself
+#if !UE_BUILD_SHIPPING
+	static const bool bNever = FParse::Param(FCommandLine::Get(), TEXT("NoCamoWait"));   // to see how it was
+	if (bNever) return true;
+#endif
+	UMeshComponent* Kinds[2] = { Gun->GetWeaponMesh(), nullptr };
+	TInlineComponentArray<UStaticMeshComponent*> Parts(Gun);
+	for (UStaticMeshComponent* Part : Parts) if (Gun->IsAttachedPart(Part) && Part->GetStaticMesh() && !Part->ComponentHasTag(TEXT("Glass"))) { Kinds[1] = Part; break; }
+	const int32 Now = Kinds[1] ? 2 : 1;
+	if (Trying.Get() != Look || TriedKinds < Now)
+	{
+		Trying = Look;
+		TriedKinds = Now;
+		TryingSince = FPlatformTime::Seconds();
+		Twins.Reset();
+		// Each kind of mesh as others see it and as the copy in one's own view: the shaders depend on both
+		for (UMeshComponent* Each : Kinds) for (int32 Own = 0; Each && Own < 2; ++Own)
+		{
+			USkeletalMeshComponent* Skinned = Cast<USkeletalMeshComponent>(Each);
+			UMeshComponent* Twin = NewObject<UMeshComponent>(Gun->GetWorld(), Skinned ? USkeletalMeshComponent::StaticClass() : UStaticMeshComponent::StaticClass(), NAME_None, RF_Transient);
+			Twin->SetMobility(EComponentMobility::Movable);
+			Twin->CastShadow = Own ? false : Each->CastShadow;
+			Twin->bReceivesDecals = Own ? false : Each->bReceivesDecals;
+			Twin->bRenderCustomDepth = Each->bRenderCustomDepth;
+			Twin->bAffectDynamicIndirectLighting = Each->bAffectDynamicIndirectLighting;
+			Twin->bAffectDistanceFieldLighting = Each->bAffectDistanceFieldLighting;
+			if (Own) Twin->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+			if (Skinned) CastChecked<USkeletalMeshComponent>(Twin)->SetSkeletalMeshAsset(Skinned->GetSkeletalMeshAsset());
+			else CastChecked<UStaticMeshComponent>(Twin)->SetStaticMesh(CastChecked<UStaticMeshComponent>(Each)->GetStaticMesh());
+			for (int32 i = 0; i < Twin->GetNumMaterials(); ++i) Twin->OverrideMaterials.Add(Look);
+			Twin->PrecachePSOs();
+			Twins.Add(Twin);
+		}
+	}
+	if (FPlatformTime::Seconds() - TryingSince < 10.) for (const UMeshComponent* Twin : Twins) if (Twin && Twin->IsPSOPrecaching()) return false;
+	Twins.Reset();
+	return true;
 }
 
 void UGunPaint::Undo()
@@ -123,6 +172,14 @@ void UGunPaint::Cover(UMeshComponent* Part, const FVector4f& Frame, float Size)
 			if (Own->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("Sheet")), Sheet) && Sheet) New->SetTextureParameterValue(TEXT("Sheet"), Sheet);
 			else New->SetVectorParameterValue(TEXT("Flat"), FLinearColor(0.12f, 0.12f, 0.12f, 1.f));
 		}
+		// Its fine surface goes with it, or a camo turns the gun back into the plain blocks underneath
+		UTexture* Relief = nullptr; UTexture* Marks = nullptr;
+		if (Own->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("Relief")), Relief) && Own->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("Marks")), Marks) && Relief && Marks)
+		{
+			New->SetTextureParameterValue(TEXT("Relief"), Relief);
+			New->SetTextureParameterValue(TEXT("Marks"), Marks);
+			New->SetScalarParameterValue(TEXT("Fine"), 1.f);
+		}
 		New->SetVectorParameterValue(TEXT("Frame"), FLinearColor(Frame.X, Frame.Y, Frame.Z, Frame.W));
 		const FVector2f Heart = HeartOf(*Gun, Frame) * Size;
 		New->SetVectorParameterValue(TEXT("Heart"), FLinearColor(Heart.X, Heart.Y, 0.f, 0.f));
@@ -140,6 +197,14 @@ void UGunPaint::TickComponent(float DeltaTime, ELevelTick TickType, FActorCompon
 	const float Dt = FMath::Min(DeltaTime, 0.1f);
 	AWeapon* Gun = Cast<AWeapon>(GetOwner());
 	if (Gun == nullptr) return;
+	if (bWaiting)
+	{
+		if (!Trying.IsValid() || !IsReady(Gun, Trying.Get())) return;
+		UE_LOG(LogTemp, Display, TEXT("[Camo] %s on %s was ready after %.2f s"), *Gun->GetCamo().ToString(), *Gun->GetName(), FPlatformTime::Seconds() - TryingSince);
+		Refresh(Gun);
+		if (const AShooterCharacter* Holder = Cast<AShooterCharacter>(Gun->GetOwner()); Holder && Holder->FirstPersonRig) Holder->FirstPersonRig->GunChanged(Gun);
+		return;
+	}
 	// Its own light: all of it in one's own hands, little on the stage, which has lamps, and on others, whom it must not give away
 	const APawn* Hand = Cast<APawn>(Gun->GetOwner());
 	if (const float Now = bShowOff ? 0.30f : Hand && Hand->IsLocallyControlled() && Hand->IsPlayerControlled() ? 1.f : 0.30f; Now != Shown)

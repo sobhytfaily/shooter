@@ -90,6 +90,8 @@ without the sway a Regular would hit about 5 to 7 times as often as from the hip
 Measured with 9 Veteran bots (8 matches of 60 s, half of the time from the hip): half the shots, twice the share of hits (32 % against 18 %), so
 kills and damage a minute stay about the same (x0.9). Without the longer pauses of aimed fire far off they were up by 40 %.
 
+Bots land rockets and grenades beside their target on purpose, another way each shot (`BlastMiss` in `BotDifficulty.cpp`): a blast still kills metres away, so an aim error in degrees was no error. `bot.Stray 0` = as before, `bot.Stats arm BP_Name` = every bot fights with that gun.
+
 To test (not in Shipping, with `-Playtest`, on the host): `bot.Sights 0` = bots shoot from the hip as before, `bot.Stats start` / `print` = shots, hits,
 kills and time in the sights, `bot.Pose` = puts bots in a row with a gun, a look and a stance (`Dev/BotSightsTest.cpp`); `anim.SeenHands 0 / -1` = the
 gun hands of others as they were, `laser.Log 1` = where other people's lasers point.

@@ -182,7 +182,7 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			// Window sights: each has its own design, exactly on the aim point
 			FHudPaint P(AllottedGeometry, OutDrawElements, BaseFont, bHasFont);
 			P.Alpha = Cross.OpticAlpha;
-			FSightReticle::Paint(P, LBack, S * 0.5f, 1.f, Cross.Reticle, Cross.ReticleTone);
+			FSightReticle::Paint(P, LBack, S * 0.5f, Cross.ReticleSize, Cross.Reticle, Cross.ReticleTone);
 		}
 		// Sniper scope: lens, edge and cross are one picture round the point the shot goes to, so they cannot come apart.
 		// In: the eye dips into the dark tube and the picture opens. Out: it fades
@@ -273,6 +273,12 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 				P.Text(LText, At, FString::Printf(TEXT("%dx"), Arms->GetScopeTimes()), P.Font(15 + FMath::RoundToInt(3.f * Fresh)), FMath::Lerp(FLinearColor(1.f, 1.f, 1.f, 0.4f), Amber, Fresh) * FLinearColor(1.f, 1.f, 1.f, A), 0.5f, 0.5f);
 				if (!Arms->bKnowsScopeZoom && Arms->GetScopeSteps() > 1) P.Text(LText, At + FVector2f(0.f, 20.f), Viewer->IsUsingGamepadLook() ? ShooterBindings::PromptFor(this, TEXT("FireMode")) + TEXT(" to zoom") : FString(TEXT("Mouse wheel to zoom")), FHudPaint::Plain(11, false), FLinearColor(1.f, 1.f, 1.f, 0.6f * A), 0.5f, 0.5f);
 			}
+		}
+		// A gun with a second way to look over it says so until it has been used once
+		if (const UCombatComponent* Arms = Holder ? Holder->GetCombat() : nullptr; Arms && !UCombatComponent::bKnowsSights && Cross.OpticAlpha > 0.f && Arms->CanStepSight())
+		{
+			const FHudPaint P(AllottedGeometry, OutDrawElements, BaseFont, bHasFont);
+			P.Text(LText, S * 0.5f + FVector2f(0.f, S.Y * 0.30f), Holder->IsUsingGamepadLook() ? ShooterBindings::PromptFor(this, TEXT("FireMode")) + TEXT(" to change sight") : FString(TEXT("Mouse wheel to change sight")), FHudPaint::Plain(11, false), FLinearColor(1.f, 1.f, 1.f, 0.6f * Cross.OpticAlpha), 0.5f, 0.5f);
 		}
 		if (CrosshairAlpha > 0.f)
 		{

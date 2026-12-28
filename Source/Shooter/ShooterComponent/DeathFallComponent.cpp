@@ -4,6 +4,7 @@
 #include "GameFramework/Controller.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/Search/Bomb.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/Weapon/WeaponTypes.h"
@@ -138,6 +139,19 @@ void UDeathFallComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	Age += DeltaTime;
 	const float Left = FMath::Clamp(1.f - Age / GripSeconds, 0.f, 1.f);
-	Hold(Left * Left);
-	if (Left <= 0.f) SetComponentTickEnabled(false);
+	if (Left > 0.f || Age - DeltaTime < GripSeconds) Hold(Left * Left);
+	// Heard once, when the ground takes the fall away from the hips
+	USkeletalMeshComponent* Body = DownSpeed >= 0.f && Age > 0.12f ? GetBody() : nullptr;
+	if (Body && Body->IsSimulatingPhysics())
+	{
+		const float Down = -Body->GetPhysicsLinearVelocity().Z;
+		if (DownSpeed > 120.f && Down < DownSpeed * 0.45f)
+		{
+			UShooterAudioSubsystem* Audio = GetNetMode() != NM_DedicatedServer ? UShooterAudioSubsystem::Get(this) : nullptr;
+			if (Audio) Audio->PlayDown(Body->Bounds.Origin, FMath::GetMappedRangeValueClamped(FVector2D(120.f, 600.f), FVector2D(0.55f, 1.f), DownSpeed));
+			DownSpeed = -1.f;
+		}
+		else DownSpeed = FMath::Max(DownSpeed, Down);
+	}
+	if (Left <= 0.f && (DownSpeed < 0.f || Age > HearSeconds)) SetComponentTickEnabled(false);
 }

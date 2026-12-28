@@ -75,6 +75,8 @@ struct FBotDifficultyPreset
 	// least time from seeing somebody to the first scoped shot at him (seconds). Fitted together: docs/systems/combat.md
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty|Sights")
 	float ScopeErrorDeg = 2.7f;
+	/** Rockets and grenades: so far beside somebody they land at most (cm). A rocket still kills almost five metres off, so an error in degrees was no error */
+	float BlastMiss = 880.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bot|Difficulty|Sights")
 	float ScopeFirstShot = 1.25f;
 

@@ -21,7 +21,7 @@ namespace ShooterBindings
 			{ TEXT("Jump"), 0.f, TEXT("Jump") }, { TEXT("Sprint"), 0.f, TEXT("Sprint (Hold)") }, { TEXT("SprintToggle"), 0.f, TEXT("Sprint (Toggle)") },
 			{ TEXT("Crouch"), 0.f, TEXT("Crouch (Toggle)") }, { TEXT("CrouchHold"), 0.f, TEXT("Crouch (Hold)") },
 			{ TEXT("LeanLeft"), 0.f, TEXT("Lean Left") }, { TEXT("LeanRight"), 0.f, TEXT("Lean Right") },   // controller: while aiming
-			{ TEXT("Fire"), 0.f, TEXT("Fire") }, { TEXT("Aim"), 0.f, TEXT("Aim") }, { TEXT("Reload"), 0.f, TEXT("Reload") }, { TEXT("FireMode"), 0.f, TEXT("Fire Mode (Rifles)") }, { TEXT("Laser"), 0.f, TEXT("Laser / Flashlight") },
+			{ TEXT("Fire"), 0.f, TEXT("Fire") }, { TEXT("Aim"), 0.f, TEXT("Aim") }, { TEXT("Reload"), 0.f, TEXT("Reload") }, { TEXT("FireMode"), 0.f, TEXT("Fire Mode / Other Sight") }, { TEXT("Laser"), 0.f, TEXT("Laser / Flashlight") },
 			{ TEXT("Gernade"), 0.f, TEXT("Frag Grenade (Hold To Cook)") }, { TEXT("SmokeGernade"), 0.f, TEXT("Smoke / Flashbang") }, { TEXT("SwapTactical"), 0.f, TEXT("Choose Smoke Or Flash") },
 			{ TEXT("Equip"), 0.f, TEXT("Pick Up / Inspect") }, { TEXT("Inspect"), 0.f, TEXT("Inspect"), false, true }, { TEXT("SwapToPrimary"), 0.f, TEXT("Primary Weapon") }, { TEXT("SwapToSecondary"), 0.f, TEXT("Secondary Weapon") }, { TEXT("NextWeapon"), 0.f, TEXT("Next Weapon") }, { TEXT("Knife"), 0.f, TEXT("Knife") }, { TEXT("DropWeapon"), 0.f, TEXT("Drop Weapon") }, { TEXT("Buy"), 0.f, TEXT("Buy (Search And Destroy)") },
 			{ TEXT("Ping"), 0.f, TEXT("Ping") }, { TEXT("ChangeFOV"), 0.f, TEXT("First / Third Person") }, { TEXT("Map"), 0.f, TEXT("Big Map") }, { TEXT("Scoreboard"), 0.f, TEXT("Scoreboard") },

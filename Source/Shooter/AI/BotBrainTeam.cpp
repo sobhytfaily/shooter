@@ -558,6 +558,8 @@ bool UBotBrainComponent::PursueTeamGoal(AShooterCharacter* Pawn, AShooterAIContr
 	{
 		Pawn->SetBotSprint(false);
 		StopMoving(AI);
+		// Exactly: a calm look keeps its direction over something this close, and they knelt with the back to it
+		if (const ABomb* Bomb = ABomb::Get(Pawn); Bomb && Bomb->GetAttachParentActor() == nullptr) AI->SetLookOverride(Bomb->GetActorLocation(), true);
 		return true;
 	}
 

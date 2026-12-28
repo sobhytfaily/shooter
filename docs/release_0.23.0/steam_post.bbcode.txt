@@ -1,0 +1,45 @@
+New gun models, weapon classes, a new weapons page, second sights and new sounds.
+[h2]Weapon Classes[/h2]
+[list]
+[*][b]Five Classes:[/b] Primary gun, pistol, smoke or flash, knife, and own attachments and camos for each. You start every life with the chosen one in Team Deathmatch and Free for All.
+[*][b]Change in a Match:[/b] Press 1 to 5 or use the D-pad while you wait to respawn, or open WEAPONS in the pause menu. It counts from your next life.
+[*][b]Bots:[/b] They start with a full gun too.
+[/list]
+[h2]Guns and Attachments[/h2]
+[list]
+[*][b]Weapons Page:[/b] Guns, attachments and camos are now together on one page.
+[*][b]Guns:[/b] All ten have new models with round, smooth shapes and more detail.
+[*][b]Attachments:[/b] New, smoother models for all of them.
+[*][b]Magnifier:[/b] Fold it to the side while aiming to use the red dot alone.
+[*][b]Canted Sights:[/b] Three new second sights for the M4A1, AK-47 and L96A1.
+[*][b]Scope Sensitivity:[/b] Own settings for low, middle and high zoom.
+[*][b]Camos:[/b] Many are richer and sharper, Diamond, Prism and Ruby most of all.
+[*][b]Shells:[/b] Empty cases fly out to the side, bounce, ring and stay on the ground for a while.
+[*][b]M1014:[/b] More damage per pellet.
+[*][b]L96A1:[/b] After the last bullet the bolt is pulled once, after the reload.
+[/list]
+[h2]Sounds[/h2]
+[list]
+[*][b]Handling:[/b] New sounds for reloads, inspects, knives, throwables, aiming, landing and crouching.
+[*][b]Unlocks:[/b] A quiet sound for a new attachment, a new camo and a finished daily task.
+[/list]
+[h2]Matches[/h2]
+[list]
+[*][b]Search and Destroy:[/b] The first team with 12 rounds wins.
+[*][b]Planting:[/b] You can run onto the site and plant at once.
+[*][b]Defusing:[/b] Only one player can defuse at a time.
+[*][b]Sliding:[/b] You slide down stairs and slopes without getting stuck.
+[*][b]Enemy Flashlights:[/b] You now see a soft glow.
+[*][b]Bots:[/b] They miss more often with rocket and grenade launchers.
+[/list]
+[h2]Menu[/h2]
+[list]
+[*][b]Play:[/b] Multiplayer, bots and the shooting range are together under PLAY.
+[*][b]New Pictures:[/b] New game icon and team pictures.
+[/list]
+[h2]Bug Fixes[/h2]
+[list]
+[*][b]Bots Defusing:[/b] They face the bomb.
+[*][b]M249:[/b] The hand holds the handle correctly and lets it snap back.
+[*][b]Match Rewards:[/b] Rewards no longer go missing after a match.
+[/list]

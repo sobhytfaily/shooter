@@ -9,6 +9,7 @@
 #include "Shooter/ShooterComponent/InspectMoves.h"
 #include "Shooter/ShooterComponent/OwnShadow.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Animation/AnimSequence.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -92,7 +93,7 @@ void UFirstPersonRigComponent::AddRecoil(float Strength)
 
 float UFirstPersonRigComponent::GetSightAlpha() const
 {
-	return bShowing ? FMath::SmoothStep(0.85f, 0.99f, AimAlpha) * FMath::SmoothStep(0.8f, 1.f, HoldAlpha) * (1.f - FMath::SmoothStep(0.f, 0.2f, SwapLower)) : 0.f;
+	return bShowing ? FMath::SmoothStep(0.8f, 1.f, ViewBlend) * FMath::SmoothStep(0.85f, 0.99f, AimAlpha) * FMath::SmoothStep(0.8f, 1.f, HoldAlpha) * (1.f - FMath::SmoothStep(0.f, 0.2f, SwapLower)) : 0.f;
 }
 
 void UFirstPersonRigComponent::Jolt(float Strength)
@@ -109,7 +110,7 @@ bool UFirstPersonRigComponent::GetOpticView(FVector2f& Middle, float& Half, floa
 	if (!bShowing || Gun == nullptr || Gun->OpticOpening <= 0.f) return false;
 	const FVector Glass = GunViewNow.TransformPositionNoScale(FVector(Gun->FirstPersonSight.X, Gun->OpticBack, Gun->FirstPersonSight.Z)) + FVector(GetFurtherAway(), 0.f, 0.f);
 	if (Glass.X < 1.) return false;
-	const double Lens = Glass.X * FMath::Tan(FMath::DegreesToRadians(FMath::Lerp(FirstPersonRig::HipFov, Gun->FirstPersonAimFov, AimAlpha) * 0.5f));
+	const double Lens = Glass.X * FMath::Tan(FMath::DegreesToRadians(FMath::Lerp(FirstPersonRig::HipFov, SightNow.OwnFov, AimAlpha) * 0.5f));
 	Middle = FVector2f(FVector2D(Glass.Y, -Glass.Z) / Lens);
 	Half = Gun->OpticOpening / Lens;
 	const FVector Up = GunViewNow.GetRotation().RotateVector(FVector::UpVector);
@@ -119,8 +120,7 @@ bool UFirstPersonRigComponent::GetOpticView(FVector2f& Middle, float& Half, floa
 
 float UFirstPersonRigComponent::GetFurtherAway() const
 {
-	const bool bScope = GunFor.IsValid() && GunFor->bThroughScope;
-	return FMath::Lerp(bScope ? FurtherAwayScoped : FurtherAway, bScope ? 0.f : FurtherAwayAiming, FMath::SmoothStep(0.f, 1.f, AimAlpha));
+	return FMath::Lerp(FMath::Lerp(FurtherAway, FurtherAwayScoped, SightNow.Scope), FMath::Lerp(FurtherAwayAiming, 0.f, SightNow.Scope), FMath::SmoothStep(0.f, 1.f, AimAlpha));
 }
 
 UMeshComponent* UFirstPersonRigComponent::MakeCopy(UMeshComponent* Source)
@@ -507,6 +507,14 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 		if (!LookHands.IsValid()) LookHands = MakeShared<FInspectHands>();
 		const FVector Trail(-MoveLag.X * 0.8f, -MoveLag.Y * 1.6f + FMath::Sin(BobPhase) * BobAmount * 0.4f, -FMath::Pow(FMath::Abs(FMath::Cos(BobPhase)), 1.6f) * BobAmount * 0.5f);
 		LookHands->PoseHands(Pose, *OwnBones, *Shapes, Look, Character->GetInspectTime(), GunViewNow, BodyWorld * Shift * Camera.Inverse(), GetFurtherAway(), GunFor->GetWeaponMesh()->GetComponentScale().X, Trail, GetWorld()->GetDeltaSeconds());
+	}
+
+	// The machine gun's handle: held between finger and thumb, pulled, and let go. It flies home by itself while the hand is already on its way back
+	const FInspectLook* HandleKeys = bShapes && OwnLoad >= 0.f && GunFor.IsValid() && GunFor->LoadsBelt() && GunFor->GetWeaponMesh() ? FInspectMoves::FindRack(*GunFor) : nullptr;
+	if (HandleKeys || RackHands.IsValid())
+	{
+		if (!RackHands.IsValid()) RackHands = MakeShared<FInspectHands>();
+		RackHands->PoseHands(Pose, *OwnBones, *Shapes, HandleKeys, HandleKeys ? OwnLoad * GunFor->GetReloadMotion()->GetPlayLength() : 0., GunViewNow, BodyWorld * Shift * Camera.Inverse(), GetFurtherAway(), GunFor.IsValid() ? GunFor->GetWeaponMesh()->GetComponentScale().X : 1., FVector::ZeroVector, Passed);
 	}
 
 	// Throwing: the left hand stays on the gun as it was, wherever the gun goes
@@ -1279,6 +1287,7 @@ void UFirstPersonRigComponent::RebuildGun(AWeapon* Weapon)
 	}
 	LookGun = nullptr;
 	if (LookHands.IsValid()) LookHands->Reset();
+	if (RackHands.IsValid()) RackHands->Reset();
 	if (UStaticMeshComponent* Old = Shell.Get())
 	{
 		Owned.Remove(Old);
@@ -1503,6 +1512,33 @@ void UFirstPersonRigComponent::SetShowing(bool bShow)
 	MoveLag = FVector2D::ZeroVector;
 	bHasChestView = false;
 	if (LookHands.IsValid()) LookHands->Reset();
+	if (RackHands.IsValid()) RackHands->Reset();
+}
+
+void UFirstPersonRigComponent::FollowSight(const AWeapon& Weapon, float DeltaTime)
+{
+	FSightPose To;
+	To.Turn = Weapon.FirstPersonAimRotation.Quaternion();
+	To.Sight = Weapon.FirstPersonSight;
+	To.Distance = Weapon.FirstPersonAimDistance;
+	To.OwnFov = Weapon.FirstPersonAimFov;
+	To.Scope = Weapon.bThroughScope ? 1.f : 0.f;
+	// Another gun, or not aiming yet: there at once. While aiming the hands take the gun from one sight to the other
+	const bool bNew = SightOf.Get() != &Weapon;
+	SightOf = &Weapon;
+	if (Weapon.AimViewAt != SightAt)
+	{
+		SightAt = Weapon.AimViewAt;
+		if (!bNew && AimAlpha > 0.3f) { SightFrom = SightNow; ViewBlend = 0.f; }
+	}
+	ViewBlend = bNew ? 1.f : FMath::Min(1.f, ViewBlend + DeltaTime * 4.f * Weapon.GetAimSpeed());
+	const float A = FMath::InterpEaseInOut(0.f, 1.f, ViewBlend, 2.2f);
+	if (A >= 1.f) { SightNow = To; return; }
+	SightNow.Turn = FQuat::Slerp(SightFrom.Turn, To.Turn, A);
+	SightNow.Sight = FMath::Lerp(SightFrom.Sight, To.Sight, A);
+	SightNow.Distance = FMath::Lerp(SightFrom.Distance, To.Distance, A);
+	SightNow.OwnFov = FMath::Lerp(SightFrom.OwnFov, To.OwnFov, A);
+	SightNow.Scope = FMath::Lerp(SightFrom.Scope, To.Scope, A);
 }
 
 FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float DeltaTime)
@@ -1514,6 +1550,7 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 	const bool bAim = Character->IsAiming();
 
 	AimAlpha = FMath::FInterpTo(AimAlpha, bAim && Character->GetOwnReload() < 0.f && (!Weapon->bThroughScope || Character->IsScoped()) ? 1.f : 0.f, DeltaTime, 16.f * (GunFor.IsValid() ? GunFor->GetAimSpeed() : 1.f));
+	FollowSight(*Weapon, DeltaTime);
 	SprintAlpha = FMath::FInterpTo(SprintAlpha, Character->IsSprinting() && !bAim && !bAir && Speed > 100.f ? 1.f : 0.f, DeltaTime, 9.f);
 	AirAlpha = FMath::FInterpTo(AirAlpha, bAir ? 1.f : 0.f, DeltaTime, 8.f);
 
@@ -1559,14 +1596,16 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 	const FVector BarrelStart = Weapon->FirstPersonHipOffset + FVector(0.f, 0.f, MuzzleInGun.Z);
 	const FQuat Converge = (FVector(220.f, 0.f, 0.f) - BarrelStart).Rotation().Quaternion();
 	const FTransform Hip(Converge * Weapon->FirstPersonHipRotation.Quaternion() * GunToView, Weapon->FirstPersonHipOffset);
-	const FQuat AimRotation = Weapon->FirstPersonAimRotation.Quaternion() * GunToView;
-	const FTransform Aim(AimRotation, FVector(Weapon->FirstPersonAimDistance, 0.f, 0.f) - AimRotation.RotateVector(Weapon->FirstPersonSight));
+	const FQuat AimRotation = SightNow.Turn * GunToView;
+	const FTransform Aim(AimRotation, FVector(SightNow.Distance, 0.f, 0.f) - AimRotation.RotateVector(SightNow.Sight));
 	FTransform Gun;
 	Gun.Blend(Hip, Aim, FMath::SmoothStep(0.f, 1.f, AimAlpha));
 
 	const float Loose = FMath::Lerp(1.f, 0.03f, AimAlpha);   // aimed: the sights stay on the point the shot goes to
 	FVector Offset = FVector::ZeroVector;
 	FRotator Turned = FRotator::ZeroRotator;
+	// On the way from one sight to the other the gun comes down a little and up again
+	Offset.Z -= FMath::Sin(ViewBlend * UE_PI) * 0.7f * AimAlpha;
 	// Breathing, steps
 	const float Time = GetWorld()->GetTimeSeconds();
 	Offset.Z += FMath::Sin(Time * 1.7f) * 0.12f * Loose;
@@ -1613,13 +1652,15 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 	BoltHand = Bolt < 0.f || HoldAlpha < 1.f || SwapLower > 0.f ? 0.f : FMath::SmoothStep(0.24f, 0.45f, Bolt) * (1.f - FMath::SmoothStep(1.09f, 1.34f, Bolt));
 	// The machine gun's handle is racked with the same hand, last thing in its reload
 	const float Belt = Character->GetOwnReload() >= 0.f ? Character->GetOwnReload() : LedLoad;
-	if (Belt >= 0.f && Weapon->LoadsBelt()) BoltHand = FMath::SmoothStep(0.84f, 0.88f, Belt) * (1.f - FMath::SmoothStep(0.955f, 0.99f, Belt));
+	const bool bBeltRack = Belt >= 0.f && Weapon->LoadsBelt();
+	if (bBeltRack) BoltHand = FMath::SmoothStep(0.84f, 0.88f, Belt) * (1.f - FMath::SmoothStep(0.945f, 0.99f, Belt));
 	if (BoltHand > 0.f)
 	{
 		const float Pulled = FMath::SmoothStep(0.57f, 0.73f, Bolt) * (1.f - FMath::SmoothStep(0.81f, 0.96f, Bolt));
 		Offset += FVector(3.5f - 1.6f * Pulled, -1.2f, 0.6f - 0.8f * Pulled) * BoltHand * Loose;
 		Turned += FRotator(3.f + 2.5f * Pulled, -4.f, -13.f + 3.f * Pulled) * BoltHand * Loose;
 	}
+	if (bBeltRack && HasRealHands() && FInspectMoves::FindRack(*Weapon)) BoltHand = 0.f;   // its hand has keys of its own (InspectMoves.inl)
 
 	// Laying in a belt: the left hand's work goes through the gun. It is held in one hand, so it follows on springs and swings past a little
 	struct FBeat { float At; FVector Move; FVector Turn; };   // share of the reload; cm forward, right, up; pitch, yaw, roll
@@ -1640,8 +1681,8 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 		{ 0.80f, FVector(9., -5.6, 2.2), FVector(10., -8., 18.) },
 		{ 0.83f, FVector(9.5, -5.4, -1.4), FVector(1., -7., 20.) },       // under the slam
 		{ 0.872f, FVector(6.5, -3.2, 1.), FVector(8., -4., 3.) },         // rolled over to the other hand
-		{ 0.912f, FVector(2.8, -1.2, 0.6), FVector(10., -1., -9.) },      // back with the handle
-		{ 0.945f, FVector(6.2, -1.8, 0.), FVector(2., -2., -3.) },        // and forward as it snaps home
+		{ 0.917f, FVector(2.8, -1.2, 0.6), FVector(10., -1., -9.) },      // back with the handle
+		{ 0.943f, FVector(6.2, -1.8, 0.), FVector(2., -2., -3.) },        // and forward as it snaps home
 		{ 1.00f, FVector(0., 0., 0.), FVector(0., 0., 0.) } };
 	// The pistol comes up in front of the eyes, open side in; quicker hands, so shorter swings
 	static const FBeat PistolBeats[] = {
@@ -2308,7 +2349,7 @@ void UFirstPersonRigComponent::ModifyView(FMinimalViewInfo& View) const
 	if (bKnife && KnifeHands) View.Rotation += KnifeHands->GetView();
 	else View.Rotation += FRotator(Head.X, Head.Y, Head.Z) * HeadOn;
 	View.bUseFirstPersonParameters = true;
-	View.FirstPersonFOV = FMath::Lerp(FirstPersonRig::HipFov, GunFor.IsValid() ? GunFor->FirstPersonAimFov : FirstPersonRig::AimFov, AimAlpha);
+	View.FirstPersonFOV = FMath::Lerp(FirstPersonRig::HipFov, GunFor.IsValid() ? SightNow.OwnFov : FirstPersonRig::AimFov, AimAlpha);
 	View.FirstPersonScale = FirstPersonRig::Shrink;
 	View.PerspectiveNearClipPlane = FirstPersonRig::NearPlane;
 }

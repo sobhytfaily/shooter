@@ -8,6 +8,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "ReferenceSkeleton.h"
+#include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/ShooterComponent/HandShapes.h"
 #include "Shooter/Weapon.h"
 #include "Sound/SoundBase.h"
@@ -21,6 +22,7 @@ namespace InspectBook
 	struct FBook
 	{
 		TMap<FName, TArray<FInspectLook>> Guns;   // by class
+		TMap<FName, FInspectLook> Racks;
 		TArray<FString> Shapes;
 		FDateTime Stamp = FDateTime::MinValue();
 		bool bRead = false;
@@ -39,6 +41,7 @@ namespace InspectBook
 	{
 		bRead = true;
 		Guns.Reset();
+		Racks.Reset();
 		Shapes.Reset();
 		TMap<FName, TArray<FVector>> Fingers;
 		struct FMoving { FName Bone; FVector Axis, Held; double Share; };
@@ -58,11 +61,13 @@ namespace InspectBook
 			auto Class = [&W] { return FName(*(W[1] + TEXT("_C"))); };
 			if (W[0] == TEXT("shape")) Shapes.Add(Line);
 			else if (W[0] == TEXT("look")) { Look = &Guns.FindOrAdd(Class()).AddDefaulted_GetRef(); if (N(3) > 0.) Look->Live = N(3); }
+			else if (W[0] == TEXT("rack")) Look = &Racks.Add(Class());
 			else if (W[0] == TEXT("trigger")) { TArray<FVector>& Ways = Fingers.Add(Class()); for (int32 j = 0; j < 3; ++j) Ways.Add(FVector(N(2 + j * 3), N(3 + j * 3), N(4 + j * 3)).GetSafeNormal()); }
 			else if (W[0] == TEXT("part") && W.Num() > 2) Parts.Add(Class(), { *W[2], FVector(N(3), 0., N(4)), FVector(N(5), N(6), N(7)), W.Num() > 8 ? N(8) : 1. });
 			else if (W[0] == TEXT("hangs") && W.Num() > 2) Slings.Add(Class(), { *W[2], { N(3), W.Num() > 4 ? N(4) : N(3) } });
 			else if (Look == nullptr) continue;
 			else if (W[0] == TEXT("b")) { FInspectLook::FBeat& B = Look->Beats.AddDefaulted_GetRef(); B.At = N(1); for (int32 i = 0; i < 6; ++i) B.Is[i] = N(2 + i); }
+			else if (W[0] == TEXT("m")) { Look->UpFrom = N(1); Look->UpTo = N(2); }
 			else if (W[0] == TEXT("p")) Look->Steps.Add({ N(1), N(2), N(3) });
 			else if (W[0] == TEXT("g")) { FInspectLook::FGrip& G = Look->Grips.AddDefaulted_GetRef(); G.At = N(1); G.Open = N(2); G.Is[0] = N(3); G.Is[1] = N(4); }
 			else if (W[0] == TEXT("l")) { FInspectLook::FGrip& G = Look->Eases.AddDefaulted_GetRef(); G.At = N(1); G.Open = N(2); }
@@ -79,6 +84,7 @@ namespace InspectBook
 				K.Thumb = FVector(N(10), N(11), N(12)).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
 			}
 		}
+		for (TPair<FName, FInspectLook>& Rack : Racks) if (Rack.Value.Keys[0].Num()) Rack.Value.End = Rack.Value.Keys[0].Last().At;
 		for (TPair<FName, TArray<FInspectLook>>& Gun : Guns)
 		{
 			Gun.Value.RemoveAll([](const FInspectLook& One) { return One.Beats.Num() < 2; });
@@ -177,6 +183,8 @@ const FInspectLook* FInspectMoves::Find(const AWeapon& Gun, bool bFirst)
 	return Look;
 }
 
+const FInspectLook* FInspectMoves::FindRack(const AWeapon& Gun) { return InspectBook::Get().Racks.Find(Gun.GetClass()->GetFName()); }
+
 void FInspectMoves::Refresh()
 {
 #if !UE_BUILD_SHIPPING
@@ -215,6 +223,8 @@ FVector2D FInspectMoves::PartAt(const FInspectLook& Look, double Time)
 USoundBase* FInspectMoves::FindSound(const AWeapon& Gun, FName Name)
 {
 	if (Name.IsNone()) return nullptr;
+	UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(&Gun);
+	if (Audio) if (USoundBase* Sound = Audio->Hand(Name, &Gun)) return Sound;
 	for (const TArray<FReloadCue>* List : { &Gun.InspectCues, &Gun.InspectCuesOver, &Gun.ReloadSounds, &Gun.ReloadCues })
 		for (const FReloadCue& Cue : *List) if (Cue.Sound && Cue.Sound->GetFName() == Name) return Cue.Sound;
 	return Gun.LandRattle && Gun.LandRattle->GetFName() == Name ? Gun.LandRattle.Get() : nullptr;
