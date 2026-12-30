@@ -21,7 +21,7 @@ struct FShopItem
 	const TCHAR* Name;    // of everything else
 
 	bool IsGun() const { return Kind == EShopKind::Gun; }
-	bool IsPistol() const { return Gun == ELevelGun::Pistol || Gun == ELevelGun::Glock; }
+	bool IsPistol() const { return Gun == ELevelGun::Pistol || Gun == ELevelGun::Glock || Gun == ELevelGun::Deagle; }
 	FString GetName() const { return IsGun() ? LevelGuns::Label(LevelGuns::Key(Gun)) : FString(Name); }
 	TSubclassOf<AWeapon> GetClass() const;
 };

@@ -42,6 +42,7 @@ namespace WeaponsPage
 			{ TEXT("lastdrop"), TEXT("Drains with your magazine") }, { TEXT("heartbeat"), TEXT("Beats with your health") }, { TEXT("storm"), TEXT("Reacts to the damage you deal") }, { TEXT("nebula"), TEXT("Reacts to the damage you deal") },
 			{ TEXT("deepsea"), TEXT("Reacts to the damage you deal") }, { TEXT("legend"), TEXT("Reacts to the damage you deal") }, { TEXT("dragonhide"), TEXT("Reacts to the damage you deal") },
 			{ TEXT("honeycomb"), TEXT("Drains with your shells") }, { TEXT("aurora"), TEXT("Brightest when you stand still") }, { TEXT("highnoon"), TEXT("Reacts to the damage you deal") },
+			{ TEXT("pharaoh"), TEXT("Reacts to the damage you deal") }, { TEXT("khokhloma"), TEXT("Reacts to the damage you deal") },
 			{ TEXT("glitch"), TEXT("Reacts to the damage you deal") }, { TEXT("warhawk"), TEXT("Reacts to the damage you deal") }, { TEXT("coderain"), TEXT("Reacts to the damage you deal") },
 			{ TEXT("blackhole"), TEXT("Reacts to the damage you deal") }, { TEXT("phoenix"), TEXT("Reacts to the damage you deal") }, { TEXT("stainedglass"), TEXT("Reacts to the damage you deal") },
 			{ TEXT("symbiote"), TEXT("Reacts to the damage you deal") }, { TEXT("seraph"), TEXT("Reacts to the damage you deal") }, { TEXT("runes"), TEXT("Reacts to the damage you deal") }, { TEXT("equalizer"), TEXT("Reacts to the damage you deal") },
@@ -72,7 +73,7 @@ namespace WeaponsPage
 		TEXT("MuzzleBrake_01 MuzzleBrake_02 MuzzleBrake_03 Brake_Ported Brake_Cone Comp_Linear MuzzleBrake_04 Hider_Prong Breacher Shroud"), TEXT("Silencer_Can Silencer_Slim Silencer_01 Silencer_Hex Silencer_Fluted Silencer_02 Silencer_03"),
 		TEXT("ForeGrip_01 Grip_Skeleton Grip_Broom Grip_Ported ForeGrip_04 ForeGrip_06"), TEXT("Grip_Stub ForeGrip_05 ForeGrip_02"), TEXT("ForeGrip_03 Grip_Wedge Grip_Stop"),
 		TEXT("Laser_02 Laser_Green Laser_01 Laser_Twin"), TEXT("Flashlight_02 Light_Mini Flashlight_01"), TEXT("Combo_Light"), TEXT("Bipod_03 Bipod_01 Bipod_02"),
-		TEXT("Mag_AR_Ext Mag_AK_Ext Mag_SMG_Ext Mag_Pistol_Ext Mag_Glock_Ext Mag_Sniper_Ext Mag_Shotgun_Tube Mag_LMG_Box"), TEXT("Mag_AR_Drum Mag_AK_Drum Mag_SMG_Drum Mag_Pistol_Drum Mag_Glock_Drum"),
+		TEXT("Mag_AR_Ext Mag_AK_Ext Mag_SMG_Ext Mag_Pistol_Ext Mag_Glock_Ext Mag_Deagle_Ext Mag_Dragunov_Ext Mag_Sniper_Ext Mag_Shotgun_Tube Mag_LMG_Box"), TEXT("Mag_AR_Drum Mag_AK_Drum Mag_SMG_Drum Mag_Pistol_Drum Mag_Glock_Drum"),
 		TEXT("Stock_AR_None Stock_AK_None Stock_SG_None Stock_AR_Wire Stock_AK_Wire Stock_SMG_Wire Stock_SMG_Brace Stock_AR_Skeleton Stock_LMG_Skeleton Stock_SR_Light Stock_AR_Crane Stock_SG_Collapse Stock_AK_Poly"),
 		TEXT("Stock_SR_Wood Stock_AR_Heavy Stock_AK_Heavy Stock_SG_Heavy Stock_LMG_Heavy Stock_SR_Heavy"), TEXT("Stock_Cheek Stock_Pad Stock_Rounds Stock_Shells Stock_Bag"),
 		TEXT("Charm_Tags Charm_Bullet Charm_Grenade Charm_Skull Charm_Ace Charm_Dice Charm_Eight Charm_Star Charm_Bolt Charm_Cat Charm_Duck") };
@@ -98,7 +99,7 @@ namespace WeaponsPage
 	/** Fits one gun alone: the last one before Legend */
 	bool IsOwn(FName Camo)
 	{
-		static const TSet<FName> Own = { TEXT("reactor"), TEXT("redsilk"), TEXT("dragonhide"), TEXT("equalizer"), TEXT("honeycomb"), TEXT("aurora"), TEXT("highnoon"), TEXT("glitch"), TEXT("warhawk"), TEXT("lavalamp") };
+		static const TSet<FName> Own = { TEXT("reactor"), TEXT("redsilk"), TEXT("dragonhide"), TEXT("equalizer"), TEXT("honeycomb"), TEXT("aurora"), TEXT("highnoon"), TEXT("glitch"), TEXT("warhawk"), TEXT("lavalamp"), TEXT("pharaoh"), TEXT("khokhloma") };
 		return Own.Contains(Camo);
 	}
 	/** Short, under its picture */

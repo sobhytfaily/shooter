@@ -33,7 +33,7 @@ FVector2f UGunPaint::HeartOf(const AWeapon& Gun, const FVector4f& Frame)
 {
 	// The middle of its body on the mesh, y along the barrel and z up: what has one middle sits there. Read off pictures with a grid (docs/weapons/camos/README.md)
 	static const TMap<FString, FVector2f> Known = {
-		{ TEXT("ar"), { 8.4f, 9.0f } }, { TEXT("ak"), { 9.f, 14.5f } }, { TEXT("smg"), { 6.f, 6.5f } }, { TEXT("launcher"), { 20.f, 18.f } }, { TEXT("pistol"), { 6.5f, 8.f } },
+		{ TEXT("ar"), { 8.4f, 9.0f } }, { TEXT("ak"), { 9.f, 14.5f } }, { TEXT("smg"), { 6.f, 6.5f } }, { TEXT("launcher"), { 20.f, 18.f } }, { TEXT("pistol"), { 6.5f, 8.f } }, { TEXT("deagle"), { 9.f, 9.5f } }, { TEXT("marksman"), { 12.f, 12.5f } },
 	};
 	const FVector2f* Here = Known.Find(GunSetup::KeyOf(&Gun));
 	return Here ? *Here : FVector2f(FMath::Lerp(Frame.X, Frame.Y, 0.40f), FMath::Lerp(Frame.Z, Frame.W, 0.62f));

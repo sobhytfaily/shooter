@@ -19,6 +19,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimationAsset.h"
+#include "Weapon/ShotMarks.h"
 #include "Weapon/SpentShells.h"
 #include "Weapon/BulletShell.h"
 #include "Weapon/LaserBeam.h"
@@ -128,8 +129,9 @@ float AWeapon::GetRackDone() const
 	{
 	case EWeaponType::EWT_AssualtRifle:   return GetClass()->GetName().StartsWith(TEXT("BP_AK")) ? 2.24f : 2.12f;
 	case EWeaponType::EWT_SMG:            return 1.62f;
-	case EWeaponType::EWT_Pistol:         return 1.66f;
+	case EWeaponType::EWT_Pistol:         return IsHandCannon() ? 2.42f : 1.66f;
 	case EWeaponType::EWT_SniperRifle:    return 2.50f;
+	case EWeaponType::EWT_Marksman:       return 2.68f;
 	default:                              return 0.f;
 	}
 }
@@ -138,12 +140,13 @@ float AWeapon::GetHeft() const
 {
 	switch (WeaponType)
 	{
-	case EWeaponType::EWT_Pistol:         return HasOwnReload() ? 0.55f : 0.65f;   // polymer, steel
+	case EWeaponType::EWT_Pistol:         return IsHandCannon() ? 0.95f : HasOwnReload() ? 0.55f : 0.65f;   // two kilos of steel, polymer, steel
 	case EWeaponType::EWT_SMG:            return 0.8f;
 	case EWeaponType::EWT_AssualtRifle:   return GetClass()->GetName().StartsWith(TEXT("BP_AK")) ? 1.12f : 1.f;
 	case EWeaponType::EWT_ShotGun:        return 1.12f;
 	case EWeaponType::EWT_GranadeLuncher: return 1.25f;
 	case EWeaponType::EWT_SniperRifle:    return 1.35f;
+	case EWeaponType::EWT_Marksman:       return 1.25f;
 	case EWeaponType::EWT_RocketLuncher:
 	case EWeaponType::EWT_LMG:            return 1.6f;
 	default:                              return 1.f;
@@ -172,6 +175,18 @@ void AWeapon::KeepStrap(float Swing)
 	if (bAgain) WeaponMesh->RecreatePhysicsState();
 	WeaponMesh->SetAllBodiesPhysicsBlendWeight(bAgain ? Swing : 0.f);   // still not free: it hangs still
 	UE_LOG(LogTemp, Log, TEXT("[Strap] %s was %.1f cm too long, put back (%d)"), *GetName(), Much, StrapFreed);
+}
+
+void AWeapon::ShutSlide(float Time)
+{
+	if (LastFireAnimation == nullptr || FireAnimation == nullptr || WeaponMesh == nullptr || HasOwnReload()) return;
+	UAnimSingleNodeInstance* Now = WeaponMesh->GetSingleNodeInstance();
+	if (Now == nullptr || Now->GetCurrentAsset() != LastFireAnimation) return;
+	// After a reload that was broken off it still stands open, unless rounds came in some other way
+	if (Time >= 0.f ? Time < SlideHome() : IsEmpty() || !HasAuthority()) return;
+	WeaponMesh->PlayAnimation(FireAnimation, false);
+	WeaponMesh->Stop();
+	WeaponMesh->SetPosition(FireAnimation->GetPlayLength(), false);
 }
 
 float AWeapon::ShowReload(float Load)
@@ -361,6 +376,7 @@ FName AWeapon::GetVoice() const
 	switch (WeaponType)
 	{
 	case EWeaponType::EWT_AssualtRifle:   return TEXT("AR");
+	case EWeaponType::EWT_Marksman:       return TEXT("Dragunov");
 	case EWeaponType::EWT_LMG:            return TEXT("LMG");
 	case EWeaponType::EWT_SMG:            return TEXT("SMG");
 	case EWeaponType::EWT_ShotGun:        return TEXT("Shotgun");
@@ -376,6 +392,7 @@ const TCHAR* AWeapon::GetVoiceFamily() const
 	switch (WeaponType)
 	{
 	case EWeaponType::EWT_AssualtRifle:
+	case EWeaponType::EWT_Marksman:
 	case EWeaponType::EWT_LMG:    return TEXT("Rifle");
 	case EWeaponType::EWT_SMG:
 	case EWeaponType::EWT_Pistol: return TEXT("Small");
@@ -409,6 +426,7 @@ void AWeapon::PlayShotSound(USoundBase* Sound, float Volume, float Pitch)
 void AWeapon::BeginPlay()
 {
 	Super::BeginPlay();
+	AShotMarks::Prepare(GetWorld());
 	// Whatever is mounted on the top cover opens with it
 	const int32 Lid = LoadsBelt() && WeaponMesh && WeaponMesh->GetSkeletalMeshAsset() ? WeaponMesh->GetBoneIndex(TEXT("Ammo")) : INDEX_NONE;
 	if (Lid != INDEX_NONE)
@@ -1225,6 +1243,7 @@ void AWeapon::Fire(const FVector& HitTarget)
 	}
 	FiredAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
 	if (Paint) Paint->Shot();
+	if (IsHandCannon()) AShotMarks::GunBlast(this, IsSilenced() ? 0.55f : 1.f);
 	if (BurstTail && !IsSilenced()) GetWorldTimerManager().SetTimer(TailTimer, this, &AWeapon::PlayTail, FireDelay * 1.5f, false);
 	// With a bolt the empty case comes out when it is pulled back
 	if (HasBolt()) GetWorldTimerManager().SetTimer(ShellTimer, this, &AWeapon::PullBolt, 0.56f, false);
@@ -1232,6 +1251,7 @@ void AWeapon::Fire(const FVector& HitTarget)
 	if (const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner()))
 	{
 		if (Holder->FirstPersonRig) Holder->FirstPersonRig->AddRecoil(FirstPersonRecoil);
+		if (Holder->FirstPersonRig && IsHandCannon()) Holder->FirstPersonRig->Slam(1.f);
 		if (Holder->FirstPersonRig) Holder->FirstPersonRig->FlashOf(FireAnimation);
 		if (Holder->IsLocallyControlled() && Holder->IsPlayerControlled())
 		{
@@ -1306,6 +1326,7 @@ FVector AWeapon::GetRecoilTuning() const
 	case EWeaponType::EWT_LMG:              Up = 0.55f; Side = 0.36f; OutReturn = 0.f; break;
 	case EWeaponType::EWT_SMG:              Up = 0.45f; Side = 0.34f; OutReturn = 0.f; break;
 	case EWeaponType::EWT_Pistol:           Up = 1.5f;  Side = 0.45f; OutReturn = 0.f; break;
+	case EWeaponType::EWT_Marksman:         Up = 2.4f;  Side = 0.6f;  OutReturn = 0.45f; break;
 	case EWeaponType::EWT_ShotGun:          Up = 5.f;   Side = 1.1f;  OutReturn = 0.5f; break;
 	case EWeaponType::EWT_SniperRifle:      Up = 6.f;   Side = 1.2f;  OutReturn = 0.9f; break;
 	case EWeaponType::EWT_RocketLuncher:    Up = 3.5f;  Side = 1.f;   OutReturn = 0.5f; break;
@@ -1356,6 +1377,7 @@ AWeapon::FBloomTuning AWeapon::GetBloomTuning() const
 	case EWeaponType::EWT_SMG:          T = { 0.30f, 5.f, 18.f, 0.10f }; break;
 	case EWeaponType::EWT_Pistol:       T = { 0.90f, 3.5f, 9.f, 0.15f }; break;
 	case EWeaponType::EWT_ShotGun:      T = { 1.50f, 3.f, 5.f, 0.25f }; break;
+	case EWeaponType::EWT_Marksman:     T = { 1.60f, 4.5f, 7.f, 0.20f }; break;
 	case EWeaponType::EWT_SniperRifle:  T = { 4.00f, 8.f, 6.f, 0.30f }; break;
 	default: break; // launchers / flag: no bloom
 	}

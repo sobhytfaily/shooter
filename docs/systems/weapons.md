@@ -145,12 +145,22 @@ the barrel that is drawn, up to what the bullet is about to hit. Speed, length, 
     core: solid blocks a metre inside, never seen, that write depth. A new effect with a sort priority above 0 shines through.
   - Third person: the haze also reaches from the camera to one's own body (`Own` in `Show`), or nobody would see himself in there.
 - `ASpentShells` (Weapon/SpentShells.*): one actor for a world moves all empty cases itself, no physics. The table `Ways` says how each gun throws them; the socket `AmmoEject` gives only the place. They bounce by surface, ring once (`Shell_*` sets), roll, lie 14 s; at most 72, none beyond 26 m. Models: docs/weapons/make_shells.py.
-- Gun models: all ten use `Renovated/Smooth` (docs/weapons/use_smooth_guns.py; SMOOTH_BACK=1 goes back to the boxier ones). Their materials carry their own colour sheet, so camos need no line in DA_GunPaint.
+- Gun models: the first ten use `Renovated/Smooth` (docs/weapons/use_smooth_guns.py; SMOOTH_BACK=1 goes back to the boxier ones). Their materials carry their own colour sheet, so camos need no line in DA_GunPaint.
 
 ## Open issues
 See `docs/KNOWN_ISSUES.md`. All fixes from T-0003/T-0004/T-0014/T-0015 are unverified in the editor.
 
+## Desert Eagle and Dragunov (2026-12-28)
+Both are built by `docs/weapons/make_new_guns.py` (values, firing clips, blueprint out of `BP_Pistol` / `BP_AK`); it can run again at any time, afterwards `make_attachments.py` and `attachment_stats.py`.
+- **Desert Eagle** (`BP_DesertEagle`, key `deagle`): still `EWT_Pistol`, told apart by `IsHandCannon()`. Its kick is `FirstPersonRigComponent` (hand cannon part), its smoke `AShotMarks::GunBlast`, made after slow motion films of the real gun: a ball of fire for a blink, then clear air with hardly a haze, and one thin veil that streams out of the barrel (`DrawVeil`: a ribbon through all the points that left it, drawn with a `UProceduralMeshComponent`; it follows the barrel and never tears). No separate puffs: they looked like cotton balls. Materials `M_GunSmoke` and `M_SmokeVeil` come from `docs/weapons/make_gun_smoke.py`; their brightness is taken from six fixed places of the screen, never from behind the smoke. Half as dense while the shooter aims. The bullet trail of this gun starts 12 m out in the own view.
+- **Dragunov** (`BP_Dragunov`, key `marksman`): its own type `EWT_Marksman`, a shot for each click, 4x scope from the start (`bThroughScope`, reticle `LongPSO`), nothing through bodies. Body 45, head 75 at any distance: three body shots or two headshots, one of each also kills (the user, 2026-12-30). No magnifier, and no silencer whose line is about range. No ammo case on the maps is made for it: `RoundsFit` (WeaponTypes.h) lets rifle and sniper rounds go to it, for players and bots; of rifle rounds it gets a third (`RoundsOutOf`), so a case is four magazines for it as for an AK.
+- Sounds: `SourceAudio/Pro/two_guns.py` makes them, `docs/sound/make_two_guns.py` brings them in.
+- Left hand on the front grips of the Dragunov: `docs/weapons/borrow_grips.py` (from the AK), not `make_holds.py`.
+- Pictures: `make_gun_pictures.py`, `make_weapon_icons.py`, `draw_mag_picture.py`.
+- The guns are loaded by name; what brings them into the packaged game is the shooting range, where they lie on the counter.
+
 ## How to add a weapon
+0. The list below is the core. The Desert Eagle also needed: `LevelGuns` (key, label, icon), `GunSetups`, `GunClasses`, `PlayerGuns`, `SearchShop`/`SearchMoney`/`BuyMenu`, bots (Aiming, Items, Tactics), `AimAssist`, `MatchHudWidget`, `SpentShells`, `DeathFallComponent`, holds and inspects, `WeaponsPage` (families, own camo), `docs/levels/make_unlocks.py`, the server's `GUNS`/`WORDS` and `quests.py`, `docs/maps/make_range.py`.
 1. Add `EWT_*` to `EWeaponType` (WeaponTypes.h) — append before `EWT_MAX` to keep BP enum values stable.
 2. Add starting ammo in `UCombatComponent::IntializeCarriedAmmo` (+ a `Starting*Ammo` UPROPERTY).
 3. Add a reload montage section name in `AShooterCharacter::PlayReloadMontage` and the section in the montage.

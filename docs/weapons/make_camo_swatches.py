@@ -1,5 +1,5 @@
 """The small pictures of the camos on the weapons page and on the packs page: T_Camo_<key> beside the paints.
-Each is a piece of the slide of the M1911 as it looks on the weapons page (playtest commands `camo <key> hot` and `shot`) at 3840 x 2160: 448 x 224 pixels from 1835, 506 (gun without attachments), made 512 x 256 and saved as T_Camo_<key>.png in the folder SWATCHES. T_Camo_gold.png must be in that folder too, every picture goes in as gold first.
+Each is a piece of the slide of the M1911 as it looks on the weapons page (playtest commands `camo <key> hot` and `shot`) at 3840 x 2160: 448 x 224 pixels from 1835, 506 (gun without attachments; since the page has tabs, 2026-12-28, from 1690, 782), made 512 x 256 and saved as T_Camo_<key>.png in the folder SWATCHES. T_Camo_gold.png must be in that folder too, every picture goes in as gold first.
 Editor's Python; CAMOS=gold,ember for some."""
 import os, unreal
 OUT, FROM = '/Game/BluePrints/Weapon/Camos', os.environ['SWATCHES']

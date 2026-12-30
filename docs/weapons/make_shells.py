@@ -69,7 +69,8 @@ def link():
 
 ALL = dict(
     SM_Case_9mm=case(1.915, .996, .97), SM_Case_45=case(2.28, 1.22, 1.205), SM_Case_556=case(4.47, .96, .955, (3.65, 3.95), .643, BRASS, .03),
-    SM_Case_762x39=case(3.87, 1.135, 1.12, (3.05, 3.32), .86, COPPER), SM_Case_308=case(5.12, 1.2, 1.19, (3.96, 4.34), .872), SM_Case_12=hull(), SM_Case_Link=link())
+    SM_Case_762x39=case(3.87, 1.135, 1.12, (3.05, 3.32), .86, COPPER), SM_Case_308=case(5.12, 1.2, 1.19, (3.96, 4.34), .872), SM_Case_12=hull(), SM_Case_Link=link(),
+    SM_Case_50=case(3.26, 1.30, 1.385), SM_Case_762x54=case(5.37, 1.44, 1.24, (3.85, 4.42), .86))
 
 def look():
     path = OUT + '/M_Case'

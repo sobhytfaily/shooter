@@ -81,7 +81,7 @@ namespace GunSetup
 	{
 		static const FGunOnPage Guns[] = {
 			{ TEXT("ar"), TEXT("BP_AssualtRifle") }, { TEXT("ak"), TEXT("BP_AK") }, { TEXT("lmg"), TEXT("BP_LMG") }, { TEXT("smg"), TEXT("BP_SMG") }, { TEXT("shotgun"), TEXT("BP_shotgun") },
-			{ TEXT("sniper"), TEXT("BP_SniperRifle") }, { TEXT("pistol"), TEXT("BP_Pistol") }, { TEXT("glock"), TEXT("BP_Glock") }, { TEXT("rocket"), TEXT("BP_RocketLuncher") }, { TEXT("launcher"), TEXT("BP_GranadeLuncher") } };
+			{ TEXT("marksman"), TEXT("BP_Dragunov") }, { TEXT("sniper"), TEXT("BP_SniperRifle") }, { TEXT("pistol"), TEXT("BP_Pistol") }, { TEXT("glock"), TEXT("BP_Glock") }, { TEXT("deagle"), TEXT("BP_DesertEagle") }, { TEXT("rocket"), TEXT("BP_RocketLuncher") }, { TEXT("launcher"), TEXT("BP_GranadeLuncher") } };
 		return Guns;
 	}
 

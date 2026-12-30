@@ -185,6 +185,22 @@ namespace SightReticle
 					I.Both(24.f, 146.f, 0.6f, 0.6f); I.Down(24.f, 146.f, 0.6f, 0.6f);
 					I.Both(70.f, 146.f, 2.8f, 2.8f); I.Down(70.f, 146.f, 2.8f, 2.8f);
 				} },
+			{ TEXT("LongPSO"), [](FInk& I)   // the Dragunov's own: arrows to hold over with, steps to the sides, and the curve that tells how far away a man is
+				{
+					I.Head(0.f, 6.f, 5.2f, 1.7f);
+					for (int32 i = 1; i <= 3; ++i) I.Head(17.f + 15.f * i, 4.2f, 3.8f, 1.2f);
+					for (const float Way : { -1.f, 1.f }) for (int32 i = 1; i <= 10; ++i)
+					{
+						const float At = 6.f + 9.f * i;
+						I.Needle(FVector2f(At * Way, 0.f), FVector2f(At * Way, i % 5 ? 4.f : 8.f), 0.7f, 0.7f);
+					}
+					I.Both(15.f, 96.f, 0.6f, 0.6f);
+					constexpr float Base = 66.f;
+					I.Needle(FVector2f(-88.f, Base), FVector2f(-26.f, Base), 0.6f, 0.6f);
+					auto High = [](float X) { return FVector2f(X, Base - 150.f / (X + 95.f) * 1.15f - 3.f); };
+					for (int32 i = 0; i < 12; ++i) I.Needle(High(-88.f + 62.f * i / 12.f), High(-88.f + 62.f * (i + 1) / 12.f), 0.7f, 0.7f);
+					for (int32 i = 0; i < 5; ++i) { const float X = -85.f + 13.5f * i; I.Needle(High(X), High(X) - FVector2f(0.f, 3.f), 0.6f, 0.6f); }
+				} },
 			{ TEXT("LongDigital"), [](FInk& I)   // drawn by a screen: a broken cross in a frame
 				{
 					I.Both(6.f, 16.f, 0.9f, 0.9f); I.Down(6.f, 16.f, 0.9f, 0.9f); I.Down(-16.f, -6.f, 0.9f, 0.9f);

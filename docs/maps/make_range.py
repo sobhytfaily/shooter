@@ -1,5 +1,5 @@
 # make_range.py : builds the shooting range, /Game/Maps/ShootingRange (menu: SHOOTING RANGE). Run again after changing a number: the map is made anew.
-#   A black hall without a window: a low, warm firing line with ten guns on two counters, and a high hall behind it with targets up to 100 m.
+#   A black hall without a window: a low, warm firing line with twelve guns on two counters, and a high hall behind it with targets up to 100 m.
 #   A frame of light at 10, 25, 50, 75 and 100 m, a thin warm line along the floor, a wall of warm light behind the last targets.
 # Editor python (no window needed, editor closed): bash docs/props/run.sh ../maps/make_range.py. Needs a build that knows ARangeGameMode, ARangeTargetPlace and ARangeGunPlace (Source/Shooter/Range).
 # All light is dynamic, nothing to bake; no sun and no sky. The exposure is fixed: with an automatic one a dark hall turns grey.
@@ -24,8 +24,9 @@ HALF = 1450.                 # half the width between the walls
 BACK, END = -950., 12000.    # the wall behind the player, the wall behind the bank
 HIGH = 760.                  # the hall
 LOW, LIP = 350., 190.        # the ceiling over the firing line, and how far down the range it reaches
-TOP, STEP, GAP, DEEP = 77., 252., 200., 39.   # the counters: height, room for one gun, the way through in the middle, half their depth
-GUNS = ['BP_Pistol', 'BP_Glock', 'BP_SMG', 'BP_AK', 'BP_AssualtRifle', 'BP_LMG', 'BP_shotgun', 'BP_SniperRifle', 'BP_GranadeLuncher', 'BP_RocketLuncher']
+TOP, STEP, GAP, DEEP = 77., 221., 200., 39.   # the counters: height, room for one gun, the way through in the middle, half their depth
+GUNS = ['BP_Pistol', 'BP_Glock', 'BP_DesertEagle', 'BP_SMG', 'BP_AK', 'BP_AssualtRifle', 'BP_LMG', 'BP_shotgun', 'BP_Dragunov', 'BP_SniperRifle', 'BP_GranadeLuncher', 'BP_RocketLuncher']
+SIDE = len(GUNS) // 2        # guns on each counter
 MARKS = [10, 25, 50, 75, 100]
 BOARD = (1500., -1150., 400., 500.)   # the spray wall: f, r, width, height. No target in front of it, and none behind it seen from the middle
 # kind, metres, r, how far to each side, gun
@@ -316,17 +317,17 @@ def spray_wall():
 
 def line():
     top, body, mat = LOOK['top'], LOOK['deep'], LOOK['mat']
-    long = GAP / 2. + STEP * 5
+    long = GAP / 2. + STEP * SIDE
     for side in (-1, 1):
         a, b = side * GAP / 2., side * long
         slab('CounterTable', -DEEP, DEEP, a, b, 2 + TOP - 5, 2 + TOP, top)
         slab('CounterBody', -DEEP + 14, DEEP - 6, a + side * 8, b - side * 8, 0, 2 + TOP - 5, body)
         strip(-DEEP + 12, -DEEP + 14, a + side * 8, b - side * 8, 2 + TOP - 9, 2 + TOP - 6, GLOW['warm'])   # under the edge, on the player's side
         strip(DEEP - 3, DEEP, a, b, 2 + TOP - 3.4, 2 + TOP - 2, GLOW['line'])
-        light(unreal.RectLight, -DEEP + 4, (a + b) / 2., 2 + TOP - 8, 10., 420., WARM, pitch=-70., yaw=0., size=(STEP * 5, 5.), haze=.3)
+        light(unreal.RectLight, -DEEP + 4, (a + b) / 2., 2 + TOP - 8, 10., 420., WARM, pitch=-70., yaw=0., size=(STEP * SIDE, 5.), haze=.3)
     for i, gun in enumerate(GUNS):
-        side = -1 if i < 5 else 1
-        r = side * (GAP / 2. + STEP / 2. + STEP * (4 - i if i < 5 else i - 5))
+        side = -1 if i < SIDE else 1
+        r = side * (GAP / 2. + STEP / 2. + STEP * (SIDE - 1 - i if i < SIDE else i - SIDE))
         slab('Mat', -27, 27, r - 78, r + 78, 2 + TOP - 1, 2 + TOP + .8, mat, False)   # the guns are black
         a = ACTORS.spawn_actor_from_class(unreal.RangeGunPlace, W(0, r, 2 + TOP + 1.), R(yaw=180))
         cls = unreal.load_class(None, '/Game/BluePrints/Weapon/%s.%s_C' % (gun, gun))

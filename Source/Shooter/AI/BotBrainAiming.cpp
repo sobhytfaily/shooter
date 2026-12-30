@@ -25,6 +25,7 @@ namespace BotSights
 		switch (Type)
 		{
 		case EWeaponType::EWT_SniperRifle:    return { 350.f, 350.f, 1.f, 0.85f };
+		case EWeaponType::EWT_Marksman:       return { 550.f, 900.f, 1.f, 0.8f };
 		case EWeaponType::EWT_AssualtRifle:   return { 650.f, 1300.f, 1.f, 0.65f };
 		case EWeaponType::EWT_LMG:            return { 650.f, 1200.f, 1.f, 0.75f };
 		case EWeaponType::EWT_SMG:            return { 900.f, 1900.f, 0.85f, 0.4f };

@@ -321,7 +321,7 @@ namespace PlayerGuns
 		const UCombatComponent* Combat = Body->GetCombat();
 		if (!GunClasses::IsOn() || (State && State->IsSearch()) || ARangeGameMode::Is(Body) || Combat == nullptr || Body->IsElimed() || Body->GetGameTimeSinceCreation() > 5.f) return;
 		if (const AWeapon* Has = Body->GetEqiuppedWeapon(); Has && Has->bFromClass) return;
-		static const TCHAR* const Often[] = { TEXT("ar"), TEXT("ar"), TEXT("ar"), TEXT("ar"), TEXT("ak"), TEXT("ak"), TEXT("ak"), TEXT("ak"), TEXT("smg"), TEXT("smg"), TEXT("smg"), TEXT("shotgun"), TEXT("shotgun"), TEXT("lmg"), TEXT("lmg"), TEXT("sniper"), TEXT("sniper") };
+		static const TCHAR* const Often[] = { TEXT("ar"), TEXT("ar"), TEXT("ar"), TEXT("ar"), TEXT("ak"), TEXT("ak"), TEXT("ak"), TEXT("ak"), TEXT("smg"), TEXT("smg"), TEXT("smg"), TEXT("shotgun"), TEXT("shotgun"), TEXT("lmg"), TEXT("lmg"), TEXT("marksman"), TEXT("marksman"), TEXT("sniper"), TEXT("sniper") };
 		const TCHAR* Big = Often[FMath::RandHelper(UE_ARRAY_COUNT(Often))];
 		FSearchHands::Start(Body, GunSetup::ClassOf(GunClasses::Small()[FMath::RandHelper(GunClasses::Small().Num())]), GunSetup::ClassOf(Big), false);
 		UE_LOG(LogTemp, Display, TEXT("[Classes] %s starts with %s"), *GetNameSafe(Body), Big);

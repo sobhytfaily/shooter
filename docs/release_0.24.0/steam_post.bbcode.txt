@@ -1,0 +1,25 @@
+Two new guns, a redone Red Silk for the AK-47 and a quicker start.
+[h2]New Guns[/h2]
+[list]
+[*][b]Desert Eagle:[/b] A heavy pistol with seven rounds and a hard kick. Two hits to the body or one to the head kill.
+[*][b]Dragunov:[/b] A scoped rifle that fires once per click. Three hits to the body or two to the head kill.
+[*][b]Everything Included:[/b] Both have their own reloads, inspects, sounds, attachments, extended magazine, camo goals and daily tasks.
+[*][b]Search and Destroy:[/b] The Desert Eagle costs $700, the Dragunov $3,600. Bots buy them too.
+[*][b]Shooting Range:[/b] You can try both there.
+[/list]
+[h2]Camos[/h2]
+[list]
+[*][b]Pharaoh:[/b] Only for the Desert Eagle.
+[*][b]Khokhloma:[/b] Only for the Dragunov. A painted firebird along the whole rifle.
+[*][b]Red Silk:[/b] Redone for the AK-47. A golden dragon on red silk, from the stock to the muzzle.
+[/list]
+[h2]Changes[/h2]
+[list]
+[*][b]M1014:[/b] Slightly less damage per pellet.
+[*][b]Unlock Sounds:[/b] New attachments, new camos and finished daily tasks are easier to hear.
+[*][b]Glove Sounds:[/b] Much quieter when you inspect and reload.
+[/list]
+[h2]Performance[/h2]
+[list]
+[*][b]Start:[/b] The logo appears right after you press PLAY. PCs and handhelds without an NVIDIA card start faster.
+[/list]

@@ -201,6 +201,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "First Person") FString OpticLabel;
 
 	/** Worked by hand after every shot. The bolt itself moves in the fire animation, see docs/props/make_bolt.py */
+	/** The Desert Eagle: a pistol by its place, but as heavy as a small rifle */
+	/** A reload with the shared clips has come this far: a slide the last shot left open goes home when the hand lets it go */
+	void ShutSlide(float Time);
+	/** Seconds into that reload: the "part" lines of HandShapes.inl */
+	float SlideHome() const { return IsHandCannon() ? 2.07f : 2.505f; }
+	/** How fast the hands go on once the shared clip is over: heavy ones take their time */
+	float GetWorkPace() const { return IsHandCannon() ? 0.92f : WeaponType == EWeaponType::EWT_Marksman ? 1.f : 1.2f; }
+	bool IsHandCannon() const { return Voice == FName(TEXT("Deagle")); }
 	bool HasBolt() const { return WeaponType == EWeaponType::EWT_SniperRifle; }
 	/** The bullet goes on through a body and hits who is behind it, as hard as the first. Walls stop it */
 	bool GoesThroughBodies() const { return WeaponType == EWeaponType::EWT_SniperRifle; }
@@ -703,7 +711,7 @@ public:
 	/** Size of the reticle: a small second sight has a small one */
 	float ReticleSize = 1.f;
 	/** Magnifications of the scope that is on, for the wheel. Empty: the sniper's own */
-	TArray<int32> ScopeTimes;
+	UPROPERTY(EditDefaultsOnly, Category = "Weapon Properties|First Person") TArray<int32> ScopeTimes;
 	/** What the left hand holds in place of the gun's own grip; none = the gun's own */
 	FName HoldKind;
 private:

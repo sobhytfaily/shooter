@@ -23,7 +23,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogBotSights, Display, All);
 
 namespace BotSightsTesting
 {
-	const TCHAR* Guns[] = { TEXT("BP_AK"), TEXT("BP_AssualtRifle"), TEXT("BP_LMG"), TEXT("BP_SMG"), TEXT("BP_shotgun"), TEXT("BP_SniperRifle"), TEXT("BP_Glock"), TEXT("BP_Pistol"), TEXT("BP_RocketLuncher"), TEXT("BP_GranadeLuncher") };
+	const TCHAR* Guns[] = { TEXT("BP_AK"), TEXT("BP_AssualtRifle"), TEXT("BP_LMG"), TEXT("BP_SMG"), TEXT("BP_shotgun"), TEXT("BP_SniperRifle"), TEXT("BP_Glock"), TEXT("BP_Pistol"), TEXT("BP_RocketLuncher"), TEXT("BP_GranadeLuncher"), TEXT("BP_DesertEagle"), TEXT("BP_Dragunov") };
 
 	float Of(const TArray<FString>& A, int32 I) { return A.IsValidIndex(I) ? FCString::Atof(*A[I]) : 0.f; }
 

@@ -23,6 +23,7 @@ void UBotBrainComponent::GetPreferredRange(AShooterCharacter* Pawn, float& OutMi
 	case EWeaponType::EWT_SMG:            OutMin = 300.f;  OutMax = 1300.f; break;
 	case EWeaponType::EWT_Pistol:         OutMin = 300.f;  OutMax = 1200.f; break;
 	case EWeaponType::EWT_SniperRifle:    OutMin = 1500.f; OutMax = 4000.f; break;
+	case EWeaponType::EWT_Marksman:       OutMin = 1200.f; OutMax = 3500.f; break;
 	case EWeaponType::EWT_RocketLuncher:  OutMin = 800.f;  OutMax = 2500.f; break;
 	case EWeaponType::EWT_GranadeLuncher: OutMin = 700.f;  OutMax = 2200.f; break;
 	default: break; // assault rifle keeps the component's PreferredMin/MaxRange

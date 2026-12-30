@@ -33,7 +33,7 @@ namespace
 	FAutoConsoleCommandWithWorldAndArgs BonesCommand(TEXT("Shooter.Test.GunBones"), TEXT("Writes the bones of every gun and the reload times: Saved/Grips/bones.txt"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		FString Text;
-		for (const TCHAR* Name : { TEXT("BP_AK"), TEXT("BP_AssualtRifle"), TEXT("BP_SMG"), TEXT("BP_Pistol"), TEXT("BP_SniperRifle"), TEXT("BP_GranadeLuncher"), TEXT("BP_RocketLuncher"), TEXT("BP_shotgun"), TEXT("BP_LMG"), TEXT("BP_Glock") })
+		for (const TCHAR* Name : { TEXT("BP_AK"), TEXT("BP_AssualtRifle"), TEXT("BP_SMG"), TEXT("BP_Pistol"), TEXT("BP_SniperRifle"), TEXT("BP_GranadeLuncher"), TEXT("BP_RocketLuncher"), TEXT("BP_shotgun"), TEXT("BP_LMG"), TEXT("BP_Glock"), TEXT("BP_DesertEagle"), TEXT("BP_Dragunov") })
 		{
 			UClass* Class = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), Name, Name));
 			AWeapon* Gun = Class ? World->SpawnActor<AWeapon>(Class, FTransform(FVector(0., 0., 5000.))) : nullptr;

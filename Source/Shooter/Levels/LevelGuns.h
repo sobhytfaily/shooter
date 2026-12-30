@@ -1,4 +1,4 @@
-// The guns as the levels know them. The names are those of the server (docs/levels/server/levels.py); only add at the end.
+// The guns as the levels know them. The names are those of the server (docs/levels/server/levels.py); new ones go before Grenade: what is before it is a gun.
 
 #pragma once
 
@@ -6,7 +6,7 @@
 
 class AWeapon;
 
-enum class ELevelGun : uint8 { Rifle, AK, LMG, SMG, Shotgun, Sniper, Pistol, Glock, Rocket, Launcher, Grenade, Other, Num };
+enum class ELevelGun : uint8 { Rifle, AK, LMG, SMG, Shotgun, Sniper, Pistol, Glock, Rocket, Launcher, Deagle, Marksman, Grenade, Other, Num };
 
 namespace LevelGuns
 {

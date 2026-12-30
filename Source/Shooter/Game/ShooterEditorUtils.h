@@ -168,4 +168,7 @@ public:
 	/** The sleeves of From with other hands: what hangs on these bones is taken off and the hands in File (docs/characters/hands/hand.js) put on. Returns the triangles, -1 on failure */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 FillHands(USkeletalMesh* Mesh, USkeletalMesh* From, const FString& File, const TArray<FName>& Off, float OffWeight = 0.5f);
+	/** What of the slot Hand sits on the forearm (strap and pad) gets the slot Band, so that it stays when other gloves are worn. Returns how many triangles, -1 on failure */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 SplitHand(USkeletalMesh* Mesh, float Beyond = 74.6f);
 };

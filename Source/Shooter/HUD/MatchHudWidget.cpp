@@ -56,6 +56,7 @@ namespace MatchHud
 		case EWeaponType::EWT_SMG:            return TEXT("SMG");
 		case EWeaponType::EWT_ShotGun:        return TEXT("SHOTGUN");
 		case EWeaponType::EWT_SniperRifle:    return TEXT("SNIPER");
+		case EWeaponType::EWT_Marksman:       return TEXT("MARKSMAN RIFLE");
 		case EWeaponType::EWT_GranadeLuncher: return TEXT("GRENADE LAUNCHER");
 		case EWeaponType::EWT_Flag:           return TEXT("FLAG");
 		default:                              return TEXT("");
@@ -96,7 +97,7 @@ void UMatchHudWidget::NativeConstruct()
 		{ EWeaponType::EWT_AssualtRifle, TEXT("AR") }, { EWeaponType::EWT_RocketLuncher, TEXT("Rocket") },
 		{ EWeaponType::EWT_Pistol, TEXT("Pistol") }, { EWeaponType::EWT_SMG, TEXT("SMG") },
 		{ EWeaponType::EWT_ShotGun, TEXT("Shotgun") }, { EWeaponType::EWT_SniperRifle, TEXT("Sniper") },
-		{ EWeaponType::EWT_GranadeLuncher, TEXT("GrenadeLauncher") }, { EWeaponType::EWT_LMG, TEXT("LMG") } };
+		{ EWeaponType::EWT_GranadeLuncher, TEXT("GrenadeLauncher") }, { EWeaponType::EWT_LMG, TEXT("LMG") }, { EWeaponType::EWT_Marksman, TEXT("Dragunov") } };
 	for (const TPair<EWeaponType, const TCHAR*>& It : Icons)
 	{
 		const FString Path = FString::Printf(TEXT("/Game/BluePrints/HUD/WeaponIcons/T_WeaponIcon_%s.T_WeaponIcon_%s"), It.Value, It.Value);
@@ -377,6 +378,7 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 					Arc(Gap + 22.f, -30.f, 30.f, 2.f, Open * 0.8f);
 					break;
 				case EWeaponType::EWT_SniperRifle:
+				case EWeaponType::EWT_Marksman:
 					Mark(L, 18.f, Open);
 					Mark(R, 18.f, Open);
 					Mark(D, 12.f, Open * 0.8f);
@@ -468,7 +470,8 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 		switch (T)
 		{
 		case EWeaponType::EWT_LMG:            return 146.f;
-		case EWeaponType::EWT_SniperRifle:    return 146.f;
+		case EWeaponType::EWT_SniperRifle:
+		case EWeaponType::EWT_Marksman:       return 146.f;
 		case EWeaponType::EWT_RocketLuncher:  return 142.f;
 		case EWeaponType::EWT_AssualtRifle:   return 128.f;
 		case EWeaponType::EWT_ShotGun:        return 118.f;
@@ -608,7 +611,7 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 	// Sniper: a short clip of upright rounds, as wide as it needs to be
 	const bool bClip = WType == EWeaponType::EWT_SniperRifle;
 	// Rifles: the curve of their own magazine, from the top down its middle
-	const bool bCurved = WType == EWeaponType::EWT_AssualtRifle;
+	const bool bCurved = WType == EWeaponType::EWT_AssualtRifle || WType == EWeaponType::EWT_Marksman;
 	// Machine gun: its box, with the belt folded in it
 	const bool bBelt = WType == EWeaponType::EWT_LMG;
 	constexpr int32 Steps = 24;

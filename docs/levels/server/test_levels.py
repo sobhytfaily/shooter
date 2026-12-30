@@ -363,6 +363,14 @@ class Rules(unittest.TestCase):
         share = [n / sum(seen) for n in seen]
         for is_, low, high in zip(share, (.025, .40, .27, .11), (.08, .53, .40, .20)): self.assertTrue(low < is_ < high, share)
 
+    def test_new_guns_only_for_a_game_that_has_them(self):
+        """An older game is never given a camo for a gun it cannot show"""
+        self.pay(1000000); n = 0
+        for new in False, True:
+            guns = set()
+            for _ in range(150): self.buy(crate='match', price=250); guns.add(self.s.open_pack('1', {'opened': n, 'crate': 'match', 'back': True, **({'new_guns': True} if new else {})})['won']['gun']); n += 1
+            self.assertEqual(bool(guns & {'deagle', 'marksman'}), new, guns)
+
     def test_custom_shop_to_the_end(self):
         """All of one gun: what is used up pays brass, and the chances stay. Then that gun is refused"""
         self.pay(1000000); self.own(0, 1, 2, 3, but=1, gun='ar'); n, camos = 0, 0

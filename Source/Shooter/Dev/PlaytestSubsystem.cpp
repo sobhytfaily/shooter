@@ -1676,6 +1676,7 @@ void UPlaytestSubsystem::Run(const FStep& Step, APlayerController* PC, AShooterC
 	{
 		// unlock <gun> <attachment, or a camo's name> [camo]: the note, as if it had just been earned
 		if (ULevelSubsystem* Levels = UGameInstance::GetSubsystem<ULevelSubsystem>(GetWorld()->GetGameInstance()); Levels && A.Num() > 1) {
+			if (A[0] == TEXT("task")) { FDayTask Task; Task.Name = TEXT("Get 10 headshots"); Task.Coins = 20; Levels->ShowTask(Task); return; }   // unlock task done: a task of the day
 			const UWeaponAttachment* Thing = A.Num() > 2 ? nullptr : LoadObject<UWeaponAttachment>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/Attachments/DA_%s.DA_%s"), *A[1], *A[1]));
 			Levels->ShowUnlock(A[0], { A[1], Thing ? Thing->Label : A[1], A.Num() > 2 });
 		}

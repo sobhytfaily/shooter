@@ -4,7 +4,7 @@ kills, headshots and XP are stored, what they open is worked out from this file.
 import json, os, string
 HERE = os.path.dirname(os.path.abspath(__file__))
 T = json.loads(open(os.path.join(HERE, '..', 'weapons', 'attachments.js'), encoding='utf-8').read().split('module.exports =')[1])
-GUNS = {'ar': 'BP_AssualtRifle', 'ak': 'BP_AK', 'lmg': 'BP_LMG', 'shotgun': 'BP_shotgun', 'smg': 'BP_SMG', 'sniper': 'BP_SniperRifle', 'pistol': 'BP_Pistol', 'glock': 'BP_Glock', 'rocket': 'BP_RocketLuncher', 'launcher': 'BP_GranadeLuncher'}
+GUNS = {'ar': 'BP_AssualtRifle', 'ak': 'BP_AK', 'lmg': 'BP_LMG', 'shotgun': 'BP_shotgun', 'smg': 'BP_SMG', 'sniper': 'BP_SniperRifle', 'pistol': 'BP_Pistol', 'glock': 'BP_Glock', 'rocket': 'BP_RocketLuncher', 'launcher': 'BP_GranadeLuncher', 'deagle': 'BP_DesertEagle', 'marksman': 'BP_Dragunov'}
 # One goal for each part, always with the gun it is for: D damage, K kills, H headshots. The user's ranges (2026-12-24): damage 2,500 to 15,000,
 # kills 150 to 400, headshots 30 to 150; every kind of part has its own mix, one easy part each, the best by headshots. No double kills.
 FREE = ['Irons_Own', 'Irons_01', 'Irons_02', 'Irons_LMG', 'Charm_Tags']
@@ -14,7 +14,7 @@ Dot_Tube H40 Holo_Armor H70 Scope_LPVO H100 Scope_03 H130 Magnifier H80 Canted_D
 Scope_SR_Ring D2500 Scope_SR_Mil D7500 Scope_04 D12500 Scope_SR_Prism K150 Scope_14 K225 Scope_SR_Tac K300 Scope_09 K400 Scope_SR_LPVO H60 Scope_15 H100
 MuzzleBrake_02 D2500 Silencer_Can D7500 Breacher D10000 MuzzleBrake_01 D12500 Silencer_01 K150 Silencer_Slim K175 Comp_Linear K200 Silencer_Hex K300 MuzzleBrake_04 H30 Silencer_02 H60 Brake_Ported H100 Silencer_Fluted H150
 ForeGrip_01 D2500 Grip_Stop D10000 ForeGrip_03 K150 Grip_Stub K200 ForeGrip_06 K275 Grip_Broom H50 Grip_Skeleton H90
-Mag_AR_Ext D10000 Mag_AK_Ext D10000 Mag_SMG_Ext D10000 Mag_Pistol_Ext D10000 Mag_Glock_Ext D10000 Mag_Shotgun_Tube D10000 Mag_Sniper_Ext D10000
+Mag_AR_Ext D10000 Mag_AK_Ext D10000 Mag_SMG_Ext D10000 Mag_Pistol_Ext D10000 Mag_Glock_Ext D10000 Mag_Shotgun_Tube D10000 Mag_Sniper_Ext D10000 Mag_Deagle_Ext D10000 Mag_Dragunov_Ext D10000
 Mag_AR_Drum K400 Mag_AK_Drum K400 Mag_SMG_Drum K400 Mag_Glock_Drum K400 Mag_LMG_Box K400
 Laser_02 D5000 Flashlight_02 D10000 Light_Mini D10000 Laser_Green K200 Combo_Light H60
 Stock_AR_Skeleton D5000 Stock_AK_Wire D5000 Stock_SMG_Wire D5000 Stock_SG_Collapse D5000 Stock_LMG_Skeleton D5000 Stock_SR_Light D5000 Stock_AR_Crane D15000 Stock_AK_Poly D15000
@@ -23,7 +23,7 @@ Bipod_03 D7500 Bipod_01 K150 Bipod_02 K300
 Charm_Bullet D5000 Charm_Duck D15000 Charm_Grenade K150 Charm_Bolt K200 Charm_Dice K250 Charm_Star K350 Charm_Skull H30 Charm_Eight H60 Charm_Ace H100 Charm_Cat H150'''.split()
 GOALS = {i: (g[0], int(g[1:])) for i, g in zip(GOALS[::2], GOALS[1::2])}
 # Headshots come easily with the sniper and hardly with the shotgun
-HEADS = {'sniper': 1.5, 'shotgun': 0.6}
+HEADS = {'sniper': 1.5, 'marksman': 1.2, 'shotgun': 0.6}
 # No headshots with these, and only a few shots in a match
 BLASTS = {'Charm_Bullet': ('D', 2500), 'Charm_Duck': ('D', 5000), 'Charm_Skull': ('D', 7500), 'Charm_Grenade': ('D', 10000), 'Charm_Eight': ('D', 15000),
           'Charm_Bolt': ('K', 75), 'Charm_Dice': ('K', 100), 'Charm_Ace': ('K', 150), 'Charm_Star': ('K', 200), 'Charm_Cat': ('K', 250)}
@@ -38,7 +38,7 @@ damascus K500 kintsugi H150 chrome D75000 gold K750 opal H200 ruby K1000 ember H
 CAMOS = {i: (g[0], int(g[1:])) for i, g in zip(CAMOS[::2], CAMOS[1::2])}
 LOOKS = [[x.strip() for x in line[3:].split('|')][:3] for line in open(os.path.join(HERE, '..', 'weapons', 'camos', 'looks.txt'), encoding='utf-8') if line.startswith('== ')]
 # What the user took off a gun (2026-12-24). What nobody wants on any gun is no longer in looks.txt
-NOT_ON = {'ar': 'bubblegum stainedglass', 'ak': 'snakeskin stainedglass', 'smg': 'circuit stainedglass', **{g: 'stainedglass' for g in 'shotgun sniper pistol glock rocket launcher'.split()}}
+NOT_ON = {'ar': 'bubblegum stainedglass', 'ak': 'snakeskin stainedglass', 'smg': 'circuit stainedglass', **{g: 'stainedglass' for g in 'shotgun sniper pistol glock rocket launcher deagle marksman'.split()}}
 # To grind for on this gun instead of out of packs, so that everyone keeps its 30
 INSTEAD = {'smg': {'tigereye': 'circuit'}}
 RARE = ('common', 'rare', 'epic', 'legendary')

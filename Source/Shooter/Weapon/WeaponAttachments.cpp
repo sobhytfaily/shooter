@@ -192,7 +192,7 @@ void AWeapon::ApplyAttachments()
 	OWN_VALUE(bFirstPersonHandguardGrip); OWN_VALUE(bFirstPersonTwoHandGrip); OWN_VALUE(FirstPersonGripWrist); OWN_VALUE(FirstPersonGripFingers); OWN_VALUE(FirstPersonGripThumbSide); OWN_VALUE(FirstPersonFingerFit);
 	OWN_VALUE(LeftHandOffset); OWN_VALUE(LeftHandRotation); OWN_VALUE(LeftFingerCurl); OWN_VALUE(LeftThumb);
 #undef OWN_VALUE
-	ScopeTimes.Reset();
+	ScopeTimes = Plain->ScopeTimes;
 	ReticleSize = 1.f;
 	SilentShots = FAttachShots();
 	MuzzleShift = FVector::ZeroVector;
@@ -304,7 +304,9 @@ void AWeapon::ApplyAttachments()
 			FirstPersonSight = FVector(Middle.X * Size, Plain->FirstPersonSight.Y, Middle.Z * Size);
 			FirstPersonAimRotation = FRotator::ZeroRotator;
 			// The own values belong to the own sight: a rifle's scope is not the pistol's red dot
-			const float NoZoom = Plain->ShoulderZoomFov > 0.f ? Plain->ShoulderZoomFov : Plain->ZoomedFov;
+			const bool bOwnScope = Plain->bThroughScope && !bThroughScope && Plain->WeaponType == EWeaponType::EWT_Marksman;   // its scope is off: a rifle like the others
+			const float NoZoom = bOwnScope ? 58.f : Plain->ShoulderZoomFov > 0.f ? Plain->ShoulderZoomFov : Plain->ZoomedFov;
+			if (bOwnScope) { FirstPersonAimDistance = Sight.bDot ? 24.f : -1.f; FirstPersonAimFov = 65.f; FirstPersonSight.Y = 0.f; }
 			ZoomedFov = Sight.Fov > 0.f ? Sight.Fov : NoZoom;
 			ShoulderZoomFov = Sight.Fov > 0.f || bThroughScope ? NoZoom : 0.f;
 			if (bThroughScope) { FirstPersonAimDistance = 12.f; FirstPersonAimFov = 38.4f; }

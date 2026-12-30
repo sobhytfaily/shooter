@@ -64,6 +64,8 @@ Brass is a list of entries (`coins`): what came in, what went out, why. The reas
 | The game's side | `Source/Shooter/Levels/`: `LevelSubsystem` (talks, counts), `LevelGuns` (names of the guns), `LevelWidget` (menu and end screen) |
 | The address | `Config/DefaultGame.ini`, `[/Script/Shooter.LevelSubsystem]` `ServerUrl="https://..."` (with the quotes, or it is cut at the slashes); empty = off. Not in the repository |
 
+**The Desert Eagle and the Dragunov (2026-12-28) are in these files but not on the live server yet.** The server goes first, then the game: a report that names a gun the server does not know is refused as a whole, and everybody in that match would lose it. An older game keeps working with the newer server, it is never given a camo for the two (`new_guns` in the request).
+
 A new gun: add it at the end of `ELevelGun` and to both lists in `LevelGuns.cpp`, to `GUNS` in `levels.py` (before `grenade`) and to `make_unlocks.py`.
 
 ## Putting it on the server

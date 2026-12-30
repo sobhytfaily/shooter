@@ -20,11 +20,13 @@ namespace SearchShop
 		static const TArray<FShopItem> Items = {
 			{ EShopKind::Gun, EShopShelf::Pistols, 200, ELevelGun::Glock, TEXT("") },
 			{ EShopKind::Gun, EShopShelf::Pistols, 300, ELevelGun::Pistol, TEXT("") },
+			{ EShopKind::Gun, EShopShelf::Pistols, 700, ELevelGun::Deagle, TEXT("") },
 			{ EShopKind::Gun, EShopShelf::MidRange, 1050, ELevelGun::SMG, TEXT("") },
 			{ EShopKind::Gun, EShopShelf::MidRange, 1050, ELevelGun::Shotgun, TEXT("") },
 			{ EShopKind::Gun, EShopShelf::MidRange, 5200, ELevelGun::LMG, TEXT("") },
 			{ EShopKind::Gun, EShopShelf::Rifles, 2700, ELevelGun::AK, TEXT("") },
 			{ EShopKind::Gun, EShopShelf::Rifles, 2900, ELevelGun::Rifle, TEXT("") },
+			{ EShopKind::Gun, EShopShelf::Rifles, 3600, ELevelGun::Marksman, TEXT("") },
 			{ EShopKind::Gun, EShopShelf::Rifles, 4750, ELevelGun::Sniper, TEXT("") },
 			{ EShopKind::Frag, EShopShelf::Equipment, 300, ELevelGun::Other, TEXT("HE GRENADE") },
 			{ EShopKind::Smoke, EShopShelf::Equipment, 300, ELevelGun::Other, TEXT("SMOKE") },
@@ -74,6 +76,7 @@ namespace SearchShop
 		case EWeaponType::EWT_SMG:          return 100;
 		case EWeaponType::EWT_ShotGun:      return 32;
 		case EWeaponType::EWT_SniperRifle:  return 25;
+		case EWeaponType::EWT_Marksman:     return 40;
 		case EWeaponType::EWT_Pistol:       return 60;
 		default:                            return 0;
 		}

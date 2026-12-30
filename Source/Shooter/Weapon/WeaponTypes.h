@@ -58,7 +58,19 @@ enum class EWeaponType : uint8
 	EWT_SniperRifle UMETA(DisplayName = "Sniper Rifle"),
 	EWT_GranadeLuncher UMETA(DisplayName = "Granade Luncher"),
 	EWT_Flag UMETA(DisplayName = "Flag"),
-	EWT_LMG UMETA(DisplayName = "Light Machine Gun"),   // last, so the values saved before it stay what they are
+	// From here on new ones go last, so the values saved before stay what they are
+	EWT_LMG UMETA(DisplayName = "Light Machine Gun"),
+	EWT_Marksman UMETA(DisplayName = "Marksman Rifle"),   // a scope, but no bolt to work: one shot for each click
 
 	EWT_MAX UMETA(DisplayName = "DefualtMAX")
 };
+
+/** Rounds of this kind also fit that gun: rifle rounds the machine gun's belt; those of rifles and sniper rifles the marksman rifle, which has no case of its own on the maps */
+inline bool RoundsFit(EWeaponType Rounds, EWeaponType Gun)
+{
+	return Rounds == Gun || (Rounds == EWeaponType::EWT_AssualtRifle && Gun == EWeaponType::EWT_LMG)
+		|| ((Rounds == EWeaponType::EWT_AssualtRifle || Rounds == EWeaponType::EWT_SniperRifle) && Gun == EWeaponType::EWT_Marksman);
+}
+
+// A case is filled for a gun that empties 30 at a time: ten to a magazine, the marksman rifle gets as many magazines out of it as they do, not three times as many
+inline int32 RoundsOutOf(EWeaponType Rounds, EWeaponType Gun, int32 Amount) { return Amount > 0 && Rounds == EWeaponType::EWT_AssualtRifle && Gun == EWeaponType::EWT_Marksman ? FMath::Max(1, Amount / 3) : Amount; }

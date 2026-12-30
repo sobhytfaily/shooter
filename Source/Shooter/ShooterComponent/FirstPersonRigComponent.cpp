@@ -1,4 +1,5 @@
 #include "FirstPersonRigComponent.h"
+#include "Gloves.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/Weapon.h"
@@ -89,6 +90,14 @@ void UFirstPersonRigComponent::AddRecoil(float Strength)
 	if (!bShowing) return;
 	RecoilTarget = FMath::Min(RecoilTarget + Strength, 2.f);
 	RecoilTwist = FVector2D(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f));
+}
+
+void UFirstPersonRigComponent::Slam(float Size)
+{
+	if (!bShowing) return;
+	// A second shot before it is down again goes on from there, but the arms only give so far
+	const float Room = FMath::Clamp(1.f - Thrown.X / 60.f, 0.45f, 1.f);
+	ThrownSpeed = FVector(980.f * Room, 210.f, FMath::FRandRange(90.f, 210.f) * (FMath::FRand() < 0.72f ? 1.f : -1.f)) * Size;
 }
 
 float UFirstPersonRigComponent::GetSightAlpha() const
@@ -231,7 +240,7 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 		if (LedLoad >= 0.995f) LedLoad = -1.f;
 	}
 	else LedLoad = -1.f;
-	const bool bRifleLoads = (RealLoad >= 0.f || LedLoad >= 0.f) && GunFor.IsValid() && GunFor->GetWeaponType() == EWeaponType::EWT_AssualtRifle;
+	const bool bRifleLoads = (RealLoad >= 0.f || LedLoad >= 0.f) && GunFor.IsValid() && (GunFor->GetWeaponType() == EWeaponType::EWT_AssualtRifle || GunFor->GetWeaponType() == EWeaponType::EWT_Marksman);
 	RifleSleeve = FMath::FInterpConstantTo(RifleSleeve, bRifleLoads ? 1.f : 0.f, Passed, bRifleLoads ? 4.f : 1.6f);
 	const float OwnLoad = RealLoad >= 0.f ? RealLoad : LedLoad;
 	// Looking the pistol over, the left hand goes to the slide and back: how far it has left the grip
@@ -713,7 +722,7 @@ void UFirstPersonRigComponent::PoseArms(const FTransform& Camera)
 		// So do the others since they are aimed from further away: there the elbow came into the corner
 		if (Side == 0 && GunFor.IsValid())
 		{
-			const double Aimed = GunFor->bThroughScope && GunFor->GetWeaponType() == EWeaponType::EWT_SniperRifle ? 1. : FMath::SmoothStep(0.f, 1.f, AimAlpha);
+			const double Aimed = GunFor->bThroughScope && (GunFor->HasBolt() || GunFor->GetWeaponType() == EWeaponType::EWT_Marksman) ? 1. : FMath::SmoothStep(0.f, 1.f, AimAlpha);
 			// A rifle's arm goes further back along its own line by just as much as it gets longer, so neither its direction nor the elbow changes
 			const double Sleeve = AtMag > 0. && GunFor->GetWeaponType() == EWeaponType::EWT_SniperRifle ? 0. : 10. * FMath::SmoothStep(0.f, 1.f, RifleSleeve);
 			Shoulder -= ToWrist * Sleeve;
@@ -1069,7 +1078,7 @@ void UFirstPersonRigComponent::TickWork(float DeltaTime)
 		if (Clip < 0.1f) bWorkEmpty = Weapon->bEmptyReload;   // known from the first picture of the clip on
 		WorkTime = FMath::Min(Clip, Work->End());   // back early: it waits on the grip, the clip's own arm is somewhere else until its end
 	}
-	else if (WorkTime >= 0.f) WorkTime = WorkTime < Work->In ? -1.f : WorkTime + DeltaTime * 1.2f;
+	else if (WorkTime >= 0.f) WorkTime = WorkTime < Work->In ? -1.f : WorkTime + DeltaTime * Weapon->GetWorkPace();
 	if (WorkTime > Work->End() + (Weapon->GetWeaponType() == EWeaponType::EWT_SniperRifle ? 0.55f : 0.25f)) WorkTime = -1.f;
 }
 
@@ -1144,6 +1153,14 @@ void UFirstPersonRigComponent::PoseWorkParts()
 		const int32 Bone = Bones.FindBoneIndex(Part.Bone);
 		if (Bone == INDEX_NONE) continue;
 		const FVector2D Gone = FHandShapes::PartAt(Part, WorkTime);
+		// Left standing open by the last shot: counted from where it stands when shut
+		if (const int32 Parent = Bones.GetParentIndex(Bone); GunFor->LastFireAnimation && Parent != INDEX_NONE)
+		{
+			const FTransform Was = Gun[Bone];
+			for (int32 Each = Bone; Each < Gun.Num(); ++Each)
+				if (Each == Bone) Gun[Each] = Bones.GetRefBonePose()[Bone] * Gun[Parent];
+				else if (Bones.BoneIsChildOf(Each, Bone)) Gun[Each] = Gun[Each].GetRelativeTransform(Was) * Gun[Bone];
+		}
 		if (Gone.IsNearlyZero()) continue;
 		const FVector Axis(0., 0., 11.8 * BodySize());
 		const FQuat Turn(FVector::YAxisVector, FMath::DegreesToRadians(Gone.Y));
@@ -1356,7 +1373,10 @@ namespace FirstPersonHolds
 {
 	struct FJoint { const TCHAR* Bone; float Turn[4]; float Place[3]; };
 	struct FGun { const TCHAR* Class; const TCHAR* Kind; TArray<FJoint> Joints; };   // Kind: the grip attachment the left hand is on, if any
+#pragma warning(push)
+#pragma warning(disable: 4883)   // one long table, read once: it need not be fast
 #include "Shooter/ShooterComponent/FirstPersonHolds.inl"
+#pragma warning(pop)
 }
 
 bool UFirstPersonRigComponent::HasHold(const AWeapon* Weapon, const TCHAR* Kind)
@@ -1510,6 +1530,7 @@ void UFirstPersonRigComponent::SetShowing(bool bShow)
 	Sway = FVector2D::ZeroVector;
 	ThrowGun = SwapLower = Dip = DipSpeed = FallSpeed = LowAlpha = 0.f;
 	MoveLag = FVector2D::ZeroVector;
+	Thrown = ThrownSpeed = FVector::ZeroVector;
 	bHasChestView = false;
 	if (LookHands.IsValid()) LookHands->Reset();
 	if (RackHands.IsValid()) RackHands->Reset();
@@ -1587,6 +1608,12 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 	// Recoil: fast kick, slower return
 	Recoil = FMath::FInterpTo(Recoil, RecoilTarget, DeltaTime, 35.f);
 	RecoilTarget = FMath::FInterpTo(RecoilTarget, 0.f, DeltaTime, 11.f);
+	for (float Left = FMath::Min(DeltaTime, 0.1f); Left > 0.f; Left -= 0.004f)
+	{
+		const float Dt = FMath::Min(Left, 0.004f);
+		ThrownSpeed += (Thrown * -215.f - ThrownSpeed * 19.f) * Dt;   // up in a blink, down like something heavy, a little past the middle
+		Thrown += ThrownSpeed * Dt;
+	}
 
 	// Gun axes are X left, Y barrel, Z up; the camera's are X forward, Y right, Z up
 	const FQuat GunToView = FRotator(0.f, -90.f, 0.f).Quaternion();
@@ -1646,6 +1673,11 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 	Turned.Pitch += Kick * 2.2f * FMath::Lerp(1.f, 0.1f, AimAlpha);
 	Turned.Roll += Kick * RecoilTwist.X * FMath::Lerp(2.2f, 0.5f, AimAlpha);
 	Turned.Yaw += Kick * RecoilTwist.Y * FMath::Lerp(0.7f, 0.f, AimAlpha);
+	const float Gives = FMath::Lerp(1.f, 0.62f, AimAlpha);
+	Turned.Pitch += Thrown.X * Gives;
+	Offset.X -= Thrown.Y * Gives;
+	Offset.Z += Thrown.X * 0.07f * Gives;
+	Turned.Roll += Thrown.Z * Gives;
 
 	// The bolt: rolled over to the hand, pulled back with it, pushed home again
 	const float Bolt = Weapon->GetBoltAge();
@@ -1847,6 +1879,58 @@ void UFirstPersonRigComponent::CheckArms(AShooterCharacter* Character)
 	}
 }
 
+void UFirstPersonRigComponent::TickGloves(const AShooterCharacter* Character)
+{
+	UPoseableMeshComponent* Copy = Cast<UPoseableMeshComponent>(Arms.Copy.Get());
+	const FName Want = Copy && Character->IsPlayerControlled() ? FGloves::Worn() : NAME_None;
+	if (Gloves && (Want != GlovesFor || Copy == nullptr || Gloves->BoneSpaceTransforms.Num() != Copy->BoneSpaceTransforms.Num()))
+	{
+		Gloves->DestroyComponent();
+		Gloves = nullptr;
+	}
+	if (Copy == nullptr) return;
+	if (Gloves == nullptr && !Want.IsNone() && Want != GlovesFor)
+	{
+		UMaterialInterface* Look = nullptr;
+		if (USkeletalMesh* Shape = FGloves::Load(Want, Look))
+		{
+			UPoseableMeshComponent* New = NewObject<UPoseableMeshComponent>(GetOwner(), NAME_None, RF_Transient);
+			New->SetSkinnedAssetAndUpdate(Shape);
+			FinishCopy(New, Character->GetMesh());
+			Owned.Remove(New);   // it goes with the arms, never by itself
+			for (int32 i = 0; i < New->GetNumMaterials(); ++i) New->SetMaterial(i, Look);
+			Look->SetForceMipLevelsToBeResident(true, false, 20.f);   // right in front of the eyes: sharp at once
+			Gloves = New;
+		}
+	}
+	GlovesFor = Want;
+	// The soldier's own gloves make room
+	if (const int32 Hand = Copy->GetMaterialIndex(TEXT("Hand")); Hand != INDEX_NONE && Copy->IsMaterialSectionShown(Hand, 0) != (Gloves == nullptr)) Copy->ShowMaterialSection(Hand, INDEX_NONE, Gloves == nullptr, 0);
+	if (Gloves == nullptr) return;
+	const bool bSeen = Copy->IsVisible();
+	if (Gloves->IsVisible() != bSeen) Gloves->SetVisibility(bSeen);
+	if (!bSeen) return;
+	if (Gloves->bOwnerNoSee != Copy->bOwnerNoSee) Gloves->SetOwnerNoSee(Copy->bOwnerNoSee);
+	if (Gloves->FirstPersonPrimitiveType != Copy->FirstPersonPrimitiveType) Gloves->SetFirstPersonPrimitiveType(Copy->FirstPersonPrimitiveType);
+	if (Gloves->BoundsScale != Copy->BoundsScale) Gloves->SetBoundsScale(Copy->BoundsScale);
+	Gloves->SetWorldTransform(Copy->GetComponentTransform());
+	Gloves->BoneSpaceTransforms = Copy->BoneSpaceTransforms;
+#if !UE_BUILD_SHIPPING
+	static TAutoConsoleVariable<int32> CVarLate(TEXT("gun.GloveLate"), 0, TEXT("1: as it once was, a picture behind the arms, for comparing. 2: right, and measured too"));
+	if (const int32 Late = CVarLate.GetValueOnGameThread(); Late > 0)
+	{
+		if (Late == 1) Gloves->MarkRefreshTransformDirty(); else Gloves->RefreshBoneTransforms();
+		double Off = 0.;
+		const TArray<FTransform>& Mine = Gloves->GetComponentSpaceTransforms();
+		const TArray<FTransform>& Theirs = Copy->GetComponentSpaceTransforms();
+		for (int32 Bone = 0; Bone < FMath::Min(Mine.Num(), Theirs.Num()); ++Bone) Off = FMath::Max(Off, FVector::Dist(Mine[Bone].GetLocation(), Theirs[Bone].GetLocation()));
+		UE_LOG(LogTemp, Display, TEXT("[Glove] behind %.3f cm"), Off);
+		return;
+	}
+#endif
+	Gloves->RefreshBoneTransforms();   // at once, as the arms do. Only marked for later it was a picture behind them, and the hands shook in every reload
+}
+
 void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
@@ -1855,7 +1939,7 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	AShooterCharacter* Character = GetCharacter();
 	if (Character == nullptr) return;
 	if (HeadFrame + 1 < GFrameCounter) Head *= FMath::Exp(-11. * DeltaTime);   // no gun in the hands
-	ON_SCOPE_EXIT { TickOwnBody(Character); TickOwnShadow(Character); };
+	ON_SCOPE_EXIT { TickOwnBody(Character); TickOwnShadow(Character); TickGloves(Character); };
 	const APlayerController* PC = Cast<APlayerController>(Character->GetController());
 	if (PC == nullptr || !PC->IsLocalController() || PC->PlayerCameraManager == nullptr || !IsAvailable())
 	{

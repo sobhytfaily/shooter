@@ -104,7 +104,7 @@ namespace ThrowTesting
 		}
 		FRandomStream Dice(7);
 		int32 Lane = 0;
-		for (const TCHAR* Key : { TEXT("BP_AK"), TEXT("BP_AssualtRifle"), TEXT("BP_LMG"), TEXT("BP_SMG"), TEXT("BP_shotgun"), TEXT("BP_SniperRifle"), TEXT("BP_Glock"), TEXT("BP_Pistol"), TEXT("BP_RocketLuncher"), TEXT("BP_GranadeLuncher") })
+		for (const TCHAR* Key : { TEXT("BP_AK"), TEXT("BP_AssualtRifle"), TEXT("BP_LMG"), TEXT("BP_SMG"), TEXT("BP_shotgun"), TEXT("BP_SniperRifle"), TEXT("BP_Glock"), TEXT("BP_Pistol"), TEXT("BP_RocketLuncher"), TEXT("BP_GranadeLuncher"), TEXT("BP_DesertEagle"), TEXT("BP_Dragunov") })
 		{
 			UClass* Class = LoadClass<AWeapon>(nullptr, *FString::Printf(TEXT("/Game/BluePrints/Weapon/%s.%s_C"), Key, Key));
 			if (Class == nullptr) { UE_LOG(LogThrows, Warning, TEXT("[Throws] no %s"), Key); continue; }

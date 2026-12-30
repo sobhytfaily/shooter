@@ -14,7 +14,7 @@ public class Shooter : ModuleRules
 			// Bot mode (T-0018). StateTree / GameplayStateTree plugins must also be enabled in Shooter.uproject.
 			"AIModule", "NavigationSystem", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule"});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "EngineSettings", "PhysicsCore", "RenderCore", "RHI", "MoviePlayer", "AudioMixer", "HTTP", "Json" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "EngineSettings", "PhysicsCore", "RenderCore", "RHI", "MoviePlayer", "AudioMixer", "HTTP", "Json", "ProceduralMeshComponent" });
 
 		// Asks Steam which controller is really plugged in (Input/PadNames.cpp)
 		if (Target.Platform == UnrealTargetPlatform.Win64)

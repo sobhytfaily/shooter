@@ -19,8 +19,8 @@ namespace GunClasses
 		return Switch.GetValueOnGameThread() != 0;
 	}
 
-	const TArray<FString>& Big() { static const TArray<FString> Keys = { TEXT("ar"), TEXT("ak"), TEXT("smg"), TEXT("shotgun"), TEXT("lmg"), TEXT("sniper") }; return Keys; }
-	const TArray<FString>& Small() { static const TArray<FString> Keys = { TEXT("pistol"), TEXT("glock") }; return Keys; }
+	const TArray<FString>& Big() { static const TArray<FString> Keys = { TEXT("ar"), TEXT("ak"), TEXT("smg"), TEXT("shotgun"), TEXT("lmg"), TEXT("marksman"), TEXT("sniper") }; return Keys; }
+	const TArray<FString>& Small() { static const TArray<FString> Keys = { TEXT("pistol"), TEXT("glock"), TEXT("deagle") }; return Keys; }
 
 	/** A script's tries stay out of the player's own */
 	const TCHAR* Slot()

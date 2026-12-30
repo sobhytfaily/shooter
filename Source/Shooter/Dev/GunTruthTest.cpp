@@ -52,7 +52,7 @@ namespace GunTruth
 		AShooterCharacter* Me = PC ? Cast<AShooterCharacter>(PC->GetPawn()) : nullptr;
 		if (Me == nullptr || !Me->HasAuthority() || Me->GetCombat() == nullptr) return;
 		int32 Checked = 0, Wrong = 0, Idle = 0;
-		for (const TCHAR* Key : { TEXT("ar"), TEXT("ak"), TEXT("lmg"), TEXT("smg"), TEXT("shotgun"), TEXT("sniper"), TEXT("pistol"), TEXT("glock"), TEXT("rocket"), TEXT("launcher") })
+		for (const TCHAR* Key : { TEXT("ar"), TEXT("ak"), TEXT("lmg"), TEXT("smg"), TEXT("shotgun"), TEXT("sniper"), TEXT("pistol"), TEXT("glock"), TEXT("deagle"), TEXT("marksman"), TEXT("rocket"), TEXT("launcher") })
 		{
 			const TSubclassOf<AWeapon> Class = GunSetup::ClassOf(Key);
 			FActorSpawnParameters How;

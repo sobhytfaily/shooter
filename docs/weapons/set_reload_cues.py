@@ -13,6 +13,8 @@ SHARED = {
  'BP_SniperRifle': [(.45, 'Sniper_MagOut', .85), (.565, None, 0, 5.), (.98, 'Sniper_Pouch', .7), (1.312, 'Sniper_MagIn', .95), (1.475, None, 0, -12.), (1.77, 'Sniper_Bolt', .9), (2.05, None, 0, 6.), (2.215, None, 0, 7.), (2.33, None, 0, 7.)],
  'BP_GranadeLuncher': [(.45, 'Launcher_Open', .9), (.47, None, 0, 5.), (.99, 'Launcher_Pouch', .7), (1.563, 'Launcher_Shell', .9), (1.745, None, 0, -12.), (1.765, 'Launcher_Shut', .85), (1.92, None, 0, 6.)],
  'BP_RocketLuncher': [(.30, 'Rocket_Grab', .8), (.645, 'Rocket_Slide', .85), (.805, None, 0, 6.), (.655, 'Rocket_Lock', .95), (.86, None, 0, 13.)],
+ 'BP_DesertEagle': [(.085, 'Deagle_MagOut', .9), (.11, None, 0, 3.), (.47, 'Deagle_Pouch', .7), (1.365, 'Deagle_MagIn', 1.), (1.445, None, 0, -10.), (2.045, 'Deagle_Slide', 1., 0, 1), (2.095, None, 0, 12., 1)],
+ 'BP_Dragunov': [(.425, 'Dragunov_MagOut', .9), (.565, None, 0, 4.5), (1.0, 'Dragunov_Pouch', .7), (1.575, 'Dragunov_MagIn', 1.), (1.71, None, 0, -11.), (2.36, 'Dragunov_Bolt', .55, 0, 1), (2.485, 'Dragunov_Home', 1., 0, 1), (2.53, None, 0, 9., 1)],
 }
 # What the hands do round it (docs/sound/make_hands.py): the gun comes up, and where the hand is back at its hold (it lands .06 s into the file). The sniper's stays as it was: it is the measure
 HANDS = '/Game/Sound/Hands/SW_'
@@ -23,6 +25,8 @@ ROUND = {
  'BP_Pistol': [(.12, 'Lift_Pistol_1', .7), (1.60, 'Rest_Pistol_1', .8)],
  'BP_GranadeLuncher': [(.03, 'Lift_Launcher_1', .8), (2.09, 'Pat_Launcher_1', .9)],
  'BP_RocketLuncher': [(.03, 'Lift_Rocket_1', .8)],
+ 'BP_DesertEagle': [(.16, 'Lift_Deagle_1', .7), (1.79, 'Pat_Deagle_1', .85), (2.49, 'Rest_Deagle_1', .8, 0, 1)],
+ 'BP_Dragunov': [(.03, 'Lift_Dragunov_1', .8), (2.05, 'Pat_Dragunov_1', .85), (2.84, 'Rest_Dragunov_1', .7, 0, 1)],
 }
 # the same for those that count in shares of their own reload
 SHARES = {'BP_Glock': [(.07, 'Lift_Glock_1', .7), (.885, 'Rest_Glock_1', .8)], 'BP_shotgun': [(.01, 'Lift_Shotgun_1', .8)], 'BP_LMG': [(.004, 'Lift_LMG_1', .9), (.893, 'Pat_LMG_1', .9)]}

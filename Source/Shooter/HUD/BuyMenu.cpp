@@ -33,7 +33,7 @@ namespace BuyLook
 	{
 		switch (Gun)
 		{
-		case ELevelGun::LMG: case ELevelGun::Sniper: return 162.f;
+		case ELevelGun::LMG: case ELevelGun::Sniper: case ELevelGun::Marksman: return 162.f;
 		case ELevelGun::Rifle: case ELevelGun::AK:   return 150.f;
 		case ELevelGun::Shotgun: return 148.f;
 		case ELevelGun::SMG:     return 84.f;

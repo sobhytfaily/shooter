@@ -5,7 +5,7 @@
 // No second sight on the LMG: its carry handle stands right where one would look through.
 // "fold" after a piece: it folds to the left with the magnifier. "lean": degrees the sight leans to the right of the gun, measured on the second piece.
 // Items that are in no set and no "fits" are not used any more (they stay for the files that exist).
-// Only what makes sense on a gun fits it (the user, 2026-12-24): no magnifying scopes on the shotgun, nothing rifle sized on small guns, no torch on the sniper.
+// Only what makes sense on a gun fits it (the user, 2026-12-24): no magnifying scopes on the shotgun, no magnifier on the Dragunov (2026-12-30: it has its scope), nothing rifle sized on small guns, no torch on the sniper.
 // guns: mounts with size (or [x, y, z]), "pitch" (degrees, muzzle side up), foot, direction; "eye" = the lowest a sight may stand (own sights and barrel parts would be in its window): lower ones get a riser. "hides": the part of the gun (name of a material slot) that goes away, OwnStock comes from split_stocks.py.
 module.exports =
 {
@@ -122,6 +122,9 @@ module.exports =
  "Mag_LMG_Box": {"label": "Big Ammo Box", "slot": "Magazine", "pieces": [["UA_Mag_LMG_Box", "up", [0,0,0]]]},
  "Mag_Shotgun_Tube": {"label": "Big Shell Tube", "slot": "Magazine", "pieces": [["UA_Mag_Shotgun_Tube", "up", [0,0,0]]]},
  "Mag_Sniper_Ext": {"label": "Extended Magazine", "slot": "Magazine", "pieces": [["UA_Mag_Sniper_Ext", "up", [0,0,0]]]},
+
+ "Mag_Deagle_Ext": {"label": "Extended Magazine", "slot": "Magazine", "pieces": [["UA_Mag_Deagle_Ext", "up", [0,0,0]]]},
+ "Mag_Dragunov_Ext": {"label": "Extended Magazine", "slot": "Magazine", "pieces": [["UA_Mag_Dragunov_Ext", "up", [0,0,0]]]},
 
  "Stock_Cheek": {"label": "Cheek Rest", "slot": "Stock", "pieces": [["UA_Stock_Cheek", "up", [0,0,0]]]},
  "Stock_Pad": {"label": "Recoil Pad", "slot": "Stock", "pieces": [["UA_Stock_Pad", "up", [0,0,0]]]},
@@ -252,6 +255,22 @@ module.exports =
   {"slot": "Magazine", "at": [0, 0, 0], "size": 1, "bone": "Clip_Bone", "fits": ["Mag_Sniper_Ext"]},
   {"slot": "Stock", "at": [0, 0, 0], "size": 1, "hides": "OwnStock", "fits": ["Stock_SR_Light", "Stock_SR_Wood", "Stock_SR_Heavy"]},
   {"slot": "Charm", "at": [2.52, 25.5, 9.6], "size": 1.0, "base": [["UA_Charm_Eye", "up", [2.1, 25.5, 9.6], 1]], "fits": ["charms"]}]},
+ "BP_DesertEagle": {"mounts": [
+  {"slot": "Optic", "at": [0, 18.2, 12.95], "size": 0.52, "eye": 14.2, "fits": ["minidots"]},
+  {"slot": "Muzzle", "at": [0, 27.7, 11.1], "size": 0.62, "fits": ["shortsilencers", "pistolbrakes"]},
+  {"slot": "Side", "at": [0, 20.0, 7.35], "dir": "down", "size": 0.62, "fits": ["Laser_02", "Light_Mini", "Laser_Green"]},
+  {"slot": "Magazine", "at": [0, 0, 0], "size": 1, "bone": "Clip_Bone", "fits": ["Mag_Deagle_Ext"]},
+  {"slot": "Charm", "at": [2.25, 12.6, 8.3], "size": 0.66, "base": [["UA_Charm_Eye", "up", [1.97, 12.6, 8.3], 0.66]], "fits": ["charms"]}]},
+ "BP_Dragunov": {"mounts": [
+  {"slot": "Optic", "at": [0, 9.4, 16.67], "size": 0.85, "eye": 18.6, "replaces": ["Sight"], "fits": ["dots", "combat", "long", "Scope_04", "Scope_09"]},
+  {"slot": "Optic", "at": [0, 22.89, 16.76], "size": 1, "eye": 0, "replaces": ["Sight"], "fits": ["Irons_Own"]},
+  {"slot": "Canted", "at": [0, 14.0, 16.67], "size": 0.8, "fits": ["canted"]},
+  {"slot": "Muzzle", "at": [0, 91.0, 11.75], "size": 0.8, "fits": ["Silencer_01", "Silencer_02", "Silencer_Hex", "Brake_Ported"]},
+  {"slot": "Grip", "at": [0, 35, 7.75], "size": 0.85, "base": [["Rail_03", "down", [0, 36.4, 8.95], 0.88]], "fits": ["grips"]},
+  {"slot": "Bipod", "at": [0, 57, 9.6], "size": 0.85, "fits": ["bipods"]},
+  {"slot": "Side", "at": [2.75, 50, 12.4], "dir": "left", "size": 0.75, "base": [["Rail_04", "left", [1.55, 50, 12.4], 0.8]], "fits": ["sides"]},
+  {"slot": "Magazine", "at": [0, 0, 0], "size": 1, "bone": "Clip_Bone", "fits": ["Mag_Dragunov_Ext"]},
+  {"slot": "Charm", "at": [2.3, 25.4, 10.2], "size": 1.0, "base": [["UA_Charm_Eye", "up", [1.88, 25.4, 10.2], 1]], "fits": ["charms"]}]},
  "BP_RocketLuncher": {"mounts": [
   {"slot": "Charm", "at": [3.952, 28, 9], "size": 1.1, "base": [["UA_Charm_Eye", "up", [3.49, 28, 9], 1.1]], "fits": ["charms"]}]},
  "BP_GranadeLuncher": {"mounts": [

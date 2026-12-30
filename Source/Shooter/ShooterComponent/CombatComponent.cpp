@@ -676,15 +676,19 @@ void UCombatComponent::JumpToShotgunEnd()
 }
 EWeaponType UCombatComponent::AmmoGoesTo(EWeaponType Type) const
 {
-	// Rifle rounds fit the belt: whoever carries the machine gun and no rifle gets them for it
-	auto Has = [this](EWeaponType Type) { return (EquippedWeapon && EquippedWeapon->GetWeaponType() == Type) || (SecondaryWeapon && SecondaryWeapon->GetWeaponType() == Type); };
-	return Type == EWeaponType::EWT_AssualtRifle && Has(EWeaponType::EWT_LMG) && !Has(EWeaponType::EWT_AssualtRifle) ? EWeaponType::EWT_LMG : Type;
+	// For the gun they are made for if it is carried, or else for one they fit
+	for (const bool bOnlyOwn : { true, false })
+		for (const AWeapon* Gun : { static_cast<const AWeapon*>(EquippedWeapon), static_cast<const AWeapon*>(SecondaryWeapon) })
+			if (Gun && (bOnlyOwn ? Gun->GetWeaponType() == Type : RoundsFit(Type, Gun->GetWeaponType()))) return Gun->GetWeaponType();
+	return Type;
 }
 
 bool UCombatComponent::PredictAmmo(const AActor* From, EWeaponType Type, int32 Amount)
 {
 	if (Character == nullptr || Character->HasAuthority() || !Character->IsLocallyControlled() || Character->IsElimed() || Amount <= 0) return false;
-	Type = AmmoGoesTo(Type);
+	const EWeaponType Made = Type;
+	Type = AmmoGoesTo(Made);
+	Amount = RoundsOutOf(Made, Type, Amount);
 	if (EquippedWeapon == nullptr || EquippedWeapon->GetWeaponType() != Type)
 	{
 		const int32* Last = LastCarried.Find(Type);
@@ -716,7 +720,9 @@ void UCombatComponent::ForgetAmmo(const AActor* From)
 
 bool UCombatComponent::PickUpAmmo(EWeaponType weaponType, int32 AmmoAmount)
 {
-	weaponType = AmmoGoesTo(weaponType);
+	const EWeaponType Made = weaponType;
+	weaponType = AmmoGoesTo(Made);
+	AmmoAmount = RoundsOutOf(Made, weaponType, AmmoAmount);
 	int32* Carried = CarriedAmmoMap.Find(weaponType);
 	if (Carried == nullptr || AmmoAmount <= 0 || *Carried >= MaxCarriedAmmo) return false;
 	*Carried = FMath::Clamp(*Carried + AmmoAmount, 0, MaxCarriedAmmo);
@@ -2151,6 +2157,7 @@ void UCombatComponent::IntializeCarriedAmmo()
 	CarriedAmmoMap.Emplace(EWeaponType::EWT_SMG, StartingSMGAmmo);
 	CarriedAmmoMap.Emplace(EWeaponType::EWT_ShotGun, StartingShotGunAmmo);
 	CarriedAmmoMap.Emplace(EWeaponType::EWT_SniperRifle, StartingSniperRifleAmmo);
+	CarriedAmmoMap.Emplace(EWeaponType::EWT_Marksman, StartingMarksmanAmmo);
 	CarriedAmmoMap.Emplace(EWeaponType::EWT_GranadeLuncher, StartingGranadeLuncherAmmo);
 }
 

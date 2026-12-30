@@ -1595,3 +1595,45 @@ int32 UShooterEditorUtils::FillHands(USkeletalMesh* Mesh, USkeletalMesh* From, c
 	return -1;
 #endif
 }
+
+int32 UShooterEditorUtils::SplitHand(USkeletalMesh* Mesh, float Beyond)
+{
+#if WITH_EDITOR
+	FMeshDescription Desc;
+	if (Mesh == nullptr || !Mesh->CloneMeshDescription(0, Desc)) return -1;
+	FSkeletalMeshAttributes Out(Desc);
+	auto Slots = Out.GetPolygonGroupMaterialSlotNames();
+	FPolygonGroupID Hand = INDEX_NONE;
+	for (const FPolygonGroupID Group : Desc.PolygonGroups().GetElementIDs())
+	{
+		if (Slots[Group] == TEXT("Band")) return 0;
+		if (Slots[Group] == TEXT("Hand")) Hand = Group;
+	}
+	if (Hand == INDEX_NONE) return -1;
+	const auto Places = Out.GetVertexPositions();
+	TArray<FPolygonID> Moved;
+	for (const FPolygonID Each : Desc.GetPolygonGroupPolygonIDs(Hand))
+	{
+		bool bArm = true;
+		for (const FVertexID Vertex : Desc.GetPolygonVertices(Each)) bArm &= FMath::Abs(Places[Vertex].X) < Beyond;
+		if (bArm) Moved.Add(Each);
+	}
+	if (Moved.IsEmpty()) return 0;
+	const FPolygonGroupID Band = Desc.CreatePolygonGroup();
+	Slots[Band] = TEXT("Band");
+	for (const FPolygonID Each : Moved) Desc.SetPolygonPolygonGroup(Each, Band);
+	TArray<FSkeletalMaterial> All = Mesh->GetMaterials();
+	UMaterialInterface* Worn = nullptr;
+	for (const FSkeletalMaterial& Slot : All) if (Slot.MaterialSlotName == TEXT("Hand")) Worn = Slot.MaterialInterface;
+	All.Emplace(Worn, FName(TEXT("Band")), FName(TEXT("Band")));
+	Mesh->Modify();
+	Mesh->SetMaterials(All);
+	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+	if (!Mesh->CommitMeshDescription(0)) return -1;
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	return Moved.Num();
+#else
+	return -1;
+#endif
+}

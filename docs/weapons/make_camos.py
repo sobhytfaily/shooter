@@ -77,6 +77,10 @@ def make(key, code):
         ('Live', num('Live', 1200, 0, 0, 1, 1), 'RGBA'), ('More', num('More', 1350, 0, 0, 1, 0), 'RGBA'), ('Heart4', num('Heart', 1400, 10, 8, 0, 0), 'RGBA'), ('Size', node(X.MaterialExpressionScalarParameter, 1450, parameter_name='Size', default_value=1.), ''), ('Time', node(X.MaterialExpressionTime, 1650), ''),
         ('Face', node(X.MaterialExpressionPixelNormalWS, 1750), ''), ('See', eye, ''), ('Spot', node(X.MaterialExpressionWorldPosition, 1850, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE), ''),
         ('Show', node(X.MaterialExpressionScalarParameter, 1950, parameter_name='Show', default_value=.4), ''), ('Even', node(X.MaterialExpressionEyeAdaptationInverse, 2050), ''), ('Marks', marks, 'RGBA'), ('Fine', fine, '')]
+    # A look that asks for Pic has a picture of its own, drawn by camos/embroidery: colour and relief, and what is gold, what is fire, where along it one is
+    if 'Pic.' in code:
+        for pin, end, kind, y in (('Pic', '_colour', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, 3000), ('Note', '_marks', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, 3300)):
+            pins.append((pin, node(X.MaterialExpressionTextureObjectParameter, y, parameter_name=pin, texture=unreal.load_asset(OUT + '/Pictures/T_' + key + end), sampler_type=kind), ''))
     c = node(X.MaterialExpressionCustom, 0, -400, code=start + code + END, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, description='Camo ' + key)
     ins = []
     for name, _, _ in pins: i = unreal.CustomInput(); i.set_editor_property('input_name', name); ins.append(i)

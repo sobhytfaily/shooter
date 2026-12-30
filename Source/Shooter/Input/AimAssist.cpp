@@ -35,6 +35,7 @@ namespace AimAssist
 		case EWeaponType::EWT_SMG:          Range = 3500.f; return true;
 		case EWeaponType::EWT_Pistol:       Range = 4000.f; return true;
 		case EWeaponType::EWT_ShotGun:      Range = 1800.f; return true;
+		case EWeaponType::EWT_Marksman:     Range = 8000.f; Share = 0.7f; bPull = false; return true;
 		case EWeaponType::EWT_SniperRifle:  Range = 9000.f; Share = 0.6f; bPull = false; return true;
 		default: return false;
 		}

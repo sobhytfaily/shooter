@@ -219,7 +219,7 @@ beat+ BP_SMG 1.50 1 -3.4 3.6  25 -3 -60
 beat+ BP_SMG 1.60 -0.4 -1.2 0.6  6 -1 -18
 beat+ BP_SMG 1.74 0 0 0  0 0 0
 part+ BP_SMG b_gun_shelleject 1.34 0 0 1.43 -5.5 0 1.45 -5.5 0 1.48 0 0
-
+)HS" R"HS(
 load BP_Pistol 0.06 1.33 0.50
 key BP_Pistol 0.00 grip grip
 key BP_Pistol 0.05 grip grip
@@ -307,4 +307,91 @@ beat BP_GranadeLuncher 1.70 0.3 -0.4 1.7  -1.5 0 1.5
 beat BP_GranadeLuncher 1.80 0.9 -0.3 4.4  5.5 0 -3
 beat BP_GranadeLuncher 1.93 0.5 -0.2 1.8  1 0 -1
 beat BP_GranadeLuncher 2.13 0 0 0  0 0 0
+
+# the Desert Eagle: two kilos of steel. The magazine drops, the new one goes home hard, and on an empty one the hand comes over the slide, pulls it off its catch and lets it go
+shape stickbig box 7.7 0 3.4  2.9 9 1.75 lean -26 thumb 7.2 3.8 5.4
+mag BP_DesertEagle 0 -0.85 -8.2 stickbig  -.52 .58 .62  .45 -.44 .78
+load BP_DesertEagle 0.10 1.44 0.56
+key BP_DesertEagle 0.00 grip grip
+key BP_DesertEagle 0.06 grip grip
+key BP_DesertEagle 0.32 loose free 9 -2 -18  -.52 .58 .62  .45 -.44 .78
+key BP_DesertEagle 0.56 stickbig mag 9 -8 -30 14 0 0
+key BP_DesertEagle 0.88 stickbig mag 6 -5 -24 16 0 0
+key BP_DesertEagle 1.18 stickbig mag 0.3 -1.0 -12 5 0 0
+key BP_DesertEagle 1.29 stickbig mag 0.1 -0.6 -9.6 2 0 0
+key BP_DesertEagle 1.44 stickbig mag 0 0 0
+key BP_DesertEagle 1.51 stickbig mag 0 0 0
+key- BP_DesertEagle 1.62 loose mag 4 1 -1
+key- BP_DesertEagle 1.88 grip grip
+key+ BP_DesertEagle 1.60 loose mag 5 0 -1
+key+ BP_DesertEagle 1.73 glover free 9.8 0.2 9.4  -.821 .097 .563  .135 -.925 .356
+key+ BP_DesertEagle 1.83 glover free 2.6 -1.6 13.6  -.844 -.040 .534  .156 -.973 .173
+key+ BP_DesertEagle 1.91 glslide free 0.8 -2.9 9.6  -.851 -.084 .519  .164 -.980 .111
+key+ BP_DesertEagle 1.95 glslide free 0.8 -2.9 9.6  -.851 -.084 .519  .164 -.980 .111
+key+ BP_DesertEagle 2.04 glslide free 0.8 -4.0 9.6  -.851 -.084 .519  .164 -.980 .111
+key+ BP_DesertEagle 2.09 glover free 0.0 -5.6 11.4  -.833 -.016 .553  .143 -.972 .187
+key+ BP_DesertEagle 2.18 glover free 5.0 -4.4 11.6  -.742 .248 .623  .091 -.883 .460
+key+ BP_DesertEagle 2.29 loose free 10.7 -1.1 7.6  -.56 .616 .554  .1 -.613 .784
+key+ BP_DesertEagle 2.40 loose free 8.8 4.2 0.4  -.398 .844 .360  .180 -.313 .932
+key+ BP_DesertEagle 2.55 grip grip
+beat BP_DesertEagle 0.00 0 0 0  0 0 0
+beat BP_DesertEagle 0.17 1.0 -1.8 6.4  15 -3 -6
+beat BP_DesertEagle 0.32 0.7 -1.9 5.8  10 -3.4 -1
+beat BP_DesertEagle 0.58 0.7 -1.8 5.4  8 -3 3
+beat BP_DesertEagle 0.86 0.4 -2.1 4.8  5.5 -4.2 8
+beat BP_DesertEagle 1.12 0.9 -2.2 5.8  9 -2.6 6.5
+beat BP_DesertEagle 1.36 0.7 -1.8 4.7  5 -3 2.5
+beat BP_DesertEagle 1.50 0.7 -1.2 8.4  20 -2 -5
+beat- BP_DesertEagle 1.62 0.9 -1.2 6.2  12 -2 -2
+beat- BP_DesertEagle 1.88 0 0 0  0 0 0
+beat+ BP_DesertEagle 1.64 1.6 -1.6 6.2  9 -5 -4
+beat+ BP_DesertEagle 1.86 3.0 -2.4 4.6  3 -9 -14
+beat+ BP_DesertEagle 1.96 3.4 -2.5 4.4  2 -9 -15
+beat+ BP_DesertEagle 2.05 1.6 -2.2 4.9  5 -8 -15
+beat+ BP_DesertEagle 2.13 4.4 -1.8 3.2  -3 -5 -9
+beat+ BP_DesertEagle 2.28 1.2 -0.8 2.2  3 -2 -3
+beat+ BP_DesertEagle 2.55 0 0 0  0 0 0
+part+ BP_DesertEagle Slide_Bone 0 -5.86 0 1.95 -5.86 0 2.04 -6.3 0 2.055 -6.3 0 2.09 0 0
+
+# the Dragunov: a short magazine, rocked in like the AK's, and its bolt stands open on an empty one: the right hand pulls the handle off its catch and lets it go
+shape magsvd box 7.9 0 3.6  2.9 9 1.6 lean -26 thumb 7.4 4.0 5.6
+mag BP_Dragunov 0 0.9 -6.7 magsvd  -.52 .58 .62  .45 -.44 .78
+load BP_Dragunov 0.56 1.70
+key BP_Dragunov 0.00 grip grip
+key BP_Dragunov 0.32 loose mag 5 1 -2
+key BP_Dragunov 0.48 magsvd mag 0 0 0
+key BP_Dragunov 0.56 magsvd mag 0 0 0
+key BP_Dragunov 0.65 magsvd mag 0 3.0 -3.4 18 0 0
+key BP_Dragunov 0.80 magsvd mag 2.5 2 -14 24 0 0
+key BP_Dragunov 1.06 magsvd mag 10 -8 -36 10 0 0
+key BP_Dragunov 1.26 magsvd mag 7 -2 -28 18 0 0
+key BP_Dragunov 1.48 magsvd mag 1.0 3.0 -10 24 0 0
+key BP_Dragunov 1.59 magsvd mag 0 2.3 -3.4 18 0 0
+key BP_Dragunov 1.70 magsvd mag 0 0 0
+key BP_Dragunov 1.77 magsvd mag 0 0 0
+key BP_Dragunov 1.88 loose mag 4 3 -2
+key BP_Dragunov 2.12 grip grip
+key+ BP_Dragunov 2.90 grip grip
+beat BP_Dragunov 0.00 0 0 0  0 0 0
+beat BP_Dragunov 0.16 -0.4 0.1 -0.8  -1.5 0.2 1
+beat BP_Dragunov 0.36 0.9 -0.3 2.3  1.2 0 0
+beat BP_Dragunov 0.50 0.8 -0.3 2.1  0.3 0 0.5
+beat BP_Dragunov 0.61 0.6 -0.3 1.6  -1.4 0.2 1.4
+beat BP_Dragunov 0.78 0.8 -0.3 2.2  0.5 0 0.2
+beat BP_Dragunov 1.04 0.8 -0.4 2.1  0.1 0.2 0.8
+beat BP_Dragunov 1.30 0.8 -0.4 2.2  0.3 -0.3 1.4
+beat BP_Dragunov 1.54 0.8 -0.3 2.2  0.2 0 0.8
+beat BP_Dragunov 1.67 0.7 -0.3 1.9  -0.8 0 1
+beat BP_Dragunov 1.76 0.9 -0.2 2.9  1.9 0 -0.6
+beat- BP_Dragunov 1.92 0.7 -0.3 1.8  0.6 0 0
+beat- BP_Dragunov 2.12 0 0 0  0 0 0
+beat+ BP_Dragunov 1.90 0.8 -0.4 2.2  0.8 -0.2 -0.5
+beat+ BP_Dragunov 2.22 3.4 -3.6 3.4  4 -4 -52
+beat+ BP_Dragunov 2.36 2.9 -3.7 3.2  4.8 -3.8 -54
+beat+ BP_Dragunov 2.49 2.2 -3.7 3.5  6 -3.6 -52
+beat+ BP_Dragunov 2.57 3.9 -3.3 2.6  2.2 -4 -49
+beat+ BP_Dragunov 2.72 2.2 -2.0 1.8  1.2 -2.3 -28
+beat+ BP_Dragunov 2.92 0 0 0  0 0 0
+part+ BP_Dragunov Slide_Bone 0 -6.16 0 2.34 -6.16 0 2.46 -6.95 0 2.49 -6.95 0 2.525 0 0
+rack+ BP_Dragunov 2.28 2.50 -3.13 20.4 11.5 46
 )HS"

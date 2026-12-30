@@ -58,6 +58,8 @@ public:
 	float GetKick() const { return FMath::Clamp(Recoil, 0.f, 1.f); }
 	/** A shot was fired: kick the gun back */
 	void AddRecoil(float Strength);
+	/** A heavy pistol: it throws the hands up and back, and they have to bring it down again */
+	void Slam(float Size);
 	/** Where an effect at this point of the real gun has to spawn to line up with the gun on screen */
 	FTransform ToScreenGun(const FTransform& RealGunPoint) const;
 	/** First-person field of view, shrink and near plane */
@@ -210,6 +212,10 @@ private:
 
 	FCopy Arms;
 	TWeakObjectPtr<class USkeletalMesh> ArmsLook;
+	/** Gloves the player chose, over the arms in place of the soldier's own; they take every pose from the arms (docs/systems/gloves.md) */
+	void TickGloves(const AShooterCharacter* Character);
+	UPROPERTY(Transient) TObjectPtr<class UPoseableMeshComponent> Gloves;
+	FName GlovesFor;
 	FCopy Grenade;
 	TArray<FCopy> GunParts;
 	FCharmSwing CharmOnScreen;
@@ -259,6 +265,8 @@ private:
 	float RecoilTarget = 0.f;
 	/** Each shot twists the gun its own way: roll and yaw, -1..1 */
 	FVector2D RecoilTwist = FVector2D::ZeroVector;
+	/** Degrees up, cm back and up, degrees rolled over: on springs */
+	FVector Thrown = FVector::ZeroVector, ThrownSpeed = FVector::ZeroVector;
 	/** Speed along the view, as a share of walking speed: the gun lags behind starts and stops and leans into strafes */
 	FVector2D MoveLag = FVector2D::ZeroVector;
 	float LowAlpha = 0.f;   // crouched or sliding: the gun is tucked in and canted

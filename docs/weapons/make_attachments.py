@@ -30,7 +30,7 @@ for f in new:
     s.set_editor_property('loading_behavior', unreal.SoundWaveLoadingBehavior.FORCE_INLINE if bang else unreal.SoundWaveLoadingBehavior.RETAIN_ON_LOAD); E.save_loaded_asset(s, False)
 log('sounds', len(files), 'new', len(new))
 def snd(n): return unreal.load_asset(SND + '/SW_' + n) if E.does_asset_exist(SND + '/SW_' + n) else None
-VOICES = ('AR', 'AK', 'LMG', 'SMG', 'Pistol', 'Glock', 'Sniper', 'Shotgun')
+VOICES = ('AR', 'AK', 'LMG', 'SMG', 'Pistol', 'Glock', 'Sniper', 'Shotgun', 'Deagle', 'Dragunov')
 def shots(v):
     s = unreal.AttachShots(); s.set_editor_property('shots', [a for a in (snd('Quiet_%s_Shot_%d' % (v, i)) for i in range(1, 5)) if a]); return s
 QUIET = {v: shots(v) for v in VOICES}; QUIET.update(Rifle=shots('AR'), Small=shots('Pistol'), Big=shots('Sniper'))
@@ -224,6 +224,7 @@ src = MP + 'SM_Wep_Preset_A_Rifle_01_SM_Wep_Preset_A_Rifle_01_Sight'
 if not E.does_asset_exist(OUT + 'Models/SM_M4_Sight'): E.duplicate_asset(src, OUT + 'Models/SM_M4_Sight')
 m4 = unreal.load_asset(OUT + 'Models/SM_M4_Sight'); m4.set_material(0, unreal.load_asset(W + 'Meshes/MI_M4A1')); E.save_loaded_asset(m4, False)
 if E.does_asset_exist(W + 'Renovated/SM_M4_Sight'): m4 = unreal.load_asset(W + 'Renovated/SM_M4_Sight')      # the renovated one, with its own material
+if E.does_asset_exist(W + 'Renovated/Smooth/SM_M4_Sight'): m4 = unreal.load_asset(W + 'Renovated/Smooth/SM_M4_Sight')      # and the smooth one before both: forgotten once (2026-12-29), the old blocky sight came back
 for h, o in objects(bp):
     if isinstance(o, unreal.StaticMeshComponent):
         g12 = 1.2; at = V(0, 2.4 - .88 * (g12 - 1) * 11, 3.2 - .88 * (g12 - 1) * 13.9)       # grown a fifth on its rail: see make_ar.py

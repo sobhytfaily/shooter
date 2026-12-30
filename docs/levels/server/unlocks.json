@@ -5809,6 +5809,1196 @@
    }
   ]
  },
+ "deagle": {
+  "attachments": [
+   {
+    "id": "Charm_Tags",
+    "name": "Dog Tags",
+    "by": "kills",
+    "need": 0
+   },
+   {
+    "id": "MuzzleBrake_02",
+    "name": "Crown Brake",
+    "by": "damage",
+    "need": 2500
+   },
+   {
+    "id": "Reddot_01",
+    "name": "Micro Dot",
+    "by": "damage",
+    "need": 2500
+   },
+   {
+    "id": "Charm_Bullet",
+    "name": "Golden Bullet",
+    "by": "damage",
+    "need": 5000
+   },
+   {
+    "id": "Laser_02",
+    "name": "Red Laser",
+    "by": "damage",
+    "need": 5000
+   },
+   {
+    "id": "Reddot_04",
+    "name": "Mini Reflex",
+    "by": "damage",
+    "need": 5000
+   },
+   {
+    "id": "Reddot_05",
+    "name": "Pistol Dot",
+    "by": "damage",
+    "need": 5000
+   },
+   {
+    "id": "Silencer_Can",
+    "name": "Stubby Can",
+    "by": "damage",
+    "need": 7500
+   },
+   {
+    "id": "Light_Mini",
+    "name": "Compact Light",
+    "by": "damage",
+    "need": 10000
+   },
+   {
+    "id": "Mag_Deagle_Ext",
+    "name": "Extended Magazine",
+    "by": "damage",
+    "need": 10000
+   },
+   {
+    "id": "Reddot_02",
+    "name": "Open Reflex",
+    "by": "damage",
+    "need": 10000
+   },
+   {
+    "id": "Charm_Duck",
+    "name": "Rubber Duck",
+    "by": "damage",
+    "need": 15000
+   },
+   {
+    "id": "Charm_Grenade",
+    "name": "Tiny Grenade",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "Charm_Skull",
+    "name": "Skull",
+    "by": "heads",
+    "need": 30
+   },
+   {
+    "id": "Silencer_01",
+    "name": "Silencer",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "Dot_Closed",
+    "name": "Closed Dot",
+    "by": "kills",
+    "need": 175
+   },
+   {
+    "id": "Silencer_Slim",
+    "name": "Slim Silencer",
+    "by": "kills",
+    "need": 175
+   },
+   {
+    "id": "Charm_Bolt",
+    "name": "Lightning",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "Comp_Linear",
+    "name": "Linear Compensator",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "Laser_Green",
+    "name": "Green Laser",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "Charm_Dice",
+    "name": "Lucky Dice",
+    "by": "kills",
+    "need": 250
+   },
+   {
+    "id": "Charm_Eight",
+    "name": "Eight Ball",
+    "by": "heads",
+    "need": 60
+   },
+   {
+    "id": "Silencer_Hex",
+    "name": "Hex Silencer",
+    "by": "kills",
+    "need": 300
+   },
+   {
+    "id": "Charm_Star",
+    "name": "Sheriff Star",
+    "by": "kills",
+    "need": 350
+   },
+   {
+    "id": "Brake_Ported",
+    "name": "Ported Brake",
+    "by": "heads",
+    "need": 100
+   },
+   {
+    "id": "Charm_Ace",
+    "name": "Ace of Spades",
+    "by": "heads",
+    "need": 100
+   },
+   {
+    "id": "Charm_Cat",
+    "name": "Lucky Cat",
+    "by": "heads",
+    "need": 150
+   }
+  ],
+  "camos": [
+   {
+    "id": "forest",
+    "name": "Forest",
+    "by": "damage",
+    "need": 1500
+   },
+   {
+    "id": "desert",
+    "name": "Desert",
+    "by": "kills",
+    "need": 25
+   },
+   {
+    "id": "winter",
+    "name": "Winter",
+    "by": "kills",
+    "need": 50
+   },
+   {
+    "id": "midnight",
+    "name": "Midnight",
+    "by": "heads",
+    "need": 10
+   },
+   {
+    "id": "city",
+    "name": "City",
+    "by": "damage",
+    "need": 7500
+   },
+   {
+    "id": "tiger",
+    "name": "Tiger",
+    "by": "kills",
+    "need": 100
+   },
+   {
+    "id": "contour",
+    "name": "Contour",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "redline",
+    "name": "Red Line",
+    "by": "heads",
+    "need": 30
+   },
+   {
+    "id": "splinter",
+    "name": "Splinter",
+    "by": "damage",
+    "need": 20000
+   },
+   {
+    "id": "artdeco",
+    "name": "Art Deco",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "dusk",
+    "name": "Dusk",
+    "by": "kills",
+    "need": 300
+   },
+   {
+    "id": "carbon",
+    "name": "Carbon",
+    "by": "heads",
+    "need": 60
+   },
+   {
+    "id": "marble",
+    "name": "Marble",
+    "by": "kills",
+    "need": 400
+   },
+   {
+    "id": "patina",
+    "name": "Patina",
+    "by": "damage",
+    "need": 40000
+   },
+   {
+    "id": "damascus",
+    "name": "Damascus",
+    "by": "kills",
+    "need": 500
+   },
+   {
+    "id": "circuit",
+    "name": "Circuit",
+    "by": "heads",
+    "need": 100
+   },
+   {
+    "id": "kintsugi",
+    "name": "Kintsugi",
+    "by": "heads",
+    "need": 150
+   },
+   {
+    "id": "gold",
+    "name": "Gold",
+    "by": "kills",
+    "need": 750
+   },
+   {
+    "id": "chrome",
+    "name": "Liquid Chrome",
+    "by": "damage",
+    "need": 75000
+   },
+   {
+    "id": "opal",
+    "name": "Black Opal",
+    "by": "heads",
+    "need": 200
+   },
+   {
+    "id": "ruby",
+    "name": "Ruby",
+    "by": "kills",
+    "need": 1000
+   },
+   {
+    "id": "ember",
+    "name": "Ember",
+    "by": "heads",
+    "need": 250
+   },
+   {
+    "id": "lastdrop",
+    "name": "Last Drop",
+    "by": "kills",
+    "need": 1250
+   },
+   {
+    "id": "frostbite",
+    "name": "Frostbite",
+    "by": "damage",
+    "need": 150000
+   },
+   {
+    "id": "bloodline",
+    "name": "Bloodline",
+    "by": "kills",
+    "need": 1500
+   },
+   {
+    "id": "heartbeat",
+    "name": "Heartbeat",
+    "by": "heads",
+    "need": 320
+   },
+   {
+    "id": "nebula",
+    "name": "Nebula",
+    "by": "kills",
+    "need": 1750
+   },
+   {
+    "id": "deepsea",
+    "name": "Deep Sea",
+    "by": "heads",
+    "need": 400
+   },
+   {
+    "id": "pharaoh",
+    "name": "Pharaoh",
+    "by": "kills",
+    "need": 2000
+   },
+   {
+    "id": "legend",
+    "name": "Legend",
+    "by": "all",
+    "need": 0
+   },
+   {
+    "id": "dazzle",
+    "name": "Dazzle",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "leopard",
+    "name": "Leopard",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "bubblegum",
+    "name": "Bubblegum",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "terrazzo",
+    "name": "Terrazzo",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "fade",
+    "name": "Fade",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "tigereye",
+    "name": "Tiger's Eye",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "waves",
+    "name": "Great Wave",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "sakura",
+    "name": "Sakura",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "koi",
+    "name": "Koi",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "snakeskin",
+    "name": "Snakeskin",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "cathedral",
+    "name": "Cathedral",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "geode",
+    "name": "Geode",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "storm",
+    "name": "Storm",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "vaporwave",
+    "name": "Vaporwave",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "coderain",
+    "name": "Code Rain",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "morpho",
+    "name": "Morpho",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "ink",
+    "name": "Ink",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "runes",
+    "name": "Runes",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "hyperlane",
+    "name": "Hyperlane",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "blackhole",
+    "name": "Black Hole",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "phoenix",
+    "name": "Phoenix",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "symbiote",
+    "name": "Symbiote",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "seraph",
+    "name": "Seraph",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "prism",
+    "name": "Prism",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "diamond",
+    "name": "Diamond",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   }
+  ]
+ },
+ "marksman": {
+  "attachments": [
+   {
+    "id": "Irons_Own",
+    "name": "Iron Sights",
+    "by": "kills",
+    "need": 0
+   },
+   {
+    "id": "Charm_Tags",
+    "name": "Dog Tags",
+    "by": "kills",
+    "need": 0
+   },
+   {
+    "id": "ForeGrip_01",
+    "name": "Vertical Grip",
+    "by": "damage",
+    "need": 2500
+   },
+   {
+    "id": "Reddot_01",
+    "name": "Micro Dot",
+    "by": "damage",
+    "need": 2500
+   },
+   {
+    "id": "Charm_Bullet",
+    "name": "Golden Bullet",
+    "by": "damage",
+    "need": 5000
+   },
+   {
+    "id": "Laser_02",
+    "name": "Red Laser",
+    "by": "damage",
+    "need": 5000
+   },
+   {
+    "id": "Reddot_04",
+    "name": "Mini Reflex",
+    "by": "damage",
+    "need": 5000
+   },
+   {
+    "id": "Bipod_03",
+    "name": "Short Bipod",
+    "by": "damage",
+    "need": 7500
+   },
+   {
+    "id": "Scope_13",
+    "name": "Machine Gun Sight 2x",
+    "by": "damage",
+    "need": 7500
+   },
+   {
+    "id": "Canted_Dot",
+    "name": "Canted Micro Dot",
+    "by": "damage",
+    "need": 10000
+   },
+   {
+    "id": "Flashlight_02",
+    "name": "Flashlight",
+    "by": "damage",
+    "need": 10000
+   },
+   {
+    "id": "Grip_Stop",
+    "name": "Hand Stop",
+    "by": "damage",
+    "need": 10000
+   },
+   {
+    "id": "Mag_Dragunov_Ext",
+    "name": "Extended Magazine",
+    "by": "damage",
+    "need": 10000
+   },
+   {
+    "id": "Reddot_02",
+    "name": "Open Reflex",
+    "by": "damage",
+    "need": 10000
+   },
+   {
+    "id": "Scope_01",
+    "name": "Combat Scope 3x",
+    "by": "damage",
+    "need": 12500
+   },
+   {
+    "id": "Scope_04",
+    "name": "Hunting Scope",
+    "by": "damage",
+    "need": 12500
+   },
+   {
+    "id": "Bipod_01",
+    "name": "Bipod",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "Charm_Duck",
+    "name": "Rubber Duck",
+    "by": "damage",
+    "need": 15000
+   },
+   {
+    "id": "Charm_Grenade",
+    "name": "Tiny Grenade",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "ForeGrip_03",
+    "name": "Angled Grip",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "Scope_07",
+    "name": "Low Reflex Tube",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "Silencer_01",
+    "name": "Silencer",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "Charm_Skull",
+    "name": "Skull",
+    "by": "heads",
+    "need": 35
+   },
+   {
+    "id": "Dot_Closed",
+    "name": "Closed Dot",
+    "by": "kills",
+    "need": 175
+   },
+   {
+    "id": "Charm_Bolt",
+    "name": "Lightning",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "Grip_Stub",
+    "name": "Stubby Grip",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "Laser_Green",
+    "name": "Green Laser",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "Reddot_03",
+    "name": "Holo Sight",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "Reflex_Wide",
+    "name": "Panorama Reflex",
+    "by": "kills",
+    "need": 225
+   },
+   {
+    "id": "Canted_Big",
+    "name": "Canted Big Dot",
+    "by": "kills",
+    "need": 250
+   },
+   {
+    "id": "Charm_Dice",
+    "name": "Lucky Dice",
+    "by": "kills",
+    "need": 250
+   },
+   {
+    "id": "Dot_Tube",
+    "name": "Big Tube Dot",
+    "by": "heads",
+    "need": 50
+   },
+   {
+    "id": "Scope_Prism",
+    "name": "Prism Scope 3x",
+    "by": "kills",
+    "need": 250
+   },
+   {
+    "id": "ForeGrip_06",
+    "name": "Folding Grip",
+    "by": "kills",
+    "need": 275
+   },
+   {
+    "id": "Bipod_02",
+    "name": "Heavy Bipod",
+    "by": "kills",
+    "need": 300
+   },
+   {
+    "id": "Scope_02",
+    "name": "Combat Scope 4x",
+    "by": "kills",
+    "need": 300
+   },
+   {
+    "id": "Silencer_Hex",
+    "name": "Hex Silencer",
+    "by": "kills",
+    "need": 300
+   },
+   {
+    "id": "Canted_Reflex",
+    "name": "Canted Reflex",
+    "by": "heads",
+    "need": 70
+   },
+   {
+    "id": "Charm_Eight",
+    "name": "Eight Ball",
+    "by": "heads",
+    "need": 70
+   },
+   {
+    "id": "Charm_Star",
+    "name": "Sheriff Star",
+    "by": "kills",
+    "need": 350
+   },
+   {
+    "id": "Combo_Light",
+    "name": "Laser + Light",
+    "by": "heads",
+    "need": 70
+   },
+   {
+    "id": "Silencer_02",
+    "name": "Heavy Silencer",
+    "by": "heads",
+    "need": 70
+   },
+   {
+    "id": "Scope_09",
+    "name": "Long Range Scope",
+    "by": "kills",
+    "need": 400
+   },
+   {
+    "id": "Scope_11",
+    "name": "Tactical Scope",
+    "by": "kills",
+    "need": 400
+   },
+   {
+    "id": "Holo_Armor",
+    "name": "Armoured Holo",
+    "by": "heads",
+    "need": 85
+   },
+   {
+    "id": "Grip_Skeleton",
+    "name": "Skeleton Grip",
+    "by": "heads",
+    "need": 110
+   },
+   {
+    "id": "Brake_Ported",
+    "name": "Ported Brake",
+    "by": "heads",
+    "need": 120
+   },
+   {
+    "id": "Charm_Ace",
+    "name": "Ace of Spades",
+    "by": "heads",
+    "need": 120
+   },
+   {
+    "id": "Scope_LPVO",
+    "name": "Throw Lever Scope",
+    "by": "heads",
+    "need": 120
+   },
+   {
+    "id": "Charm_Cat",
+    "name": "Lucky Cat",
+    "by": "heads",
+    "need": 150
+   },
+   {
+    "id": "Scope_03",
+    "name": "Combat Scope 4x + Dot",
+    "by": "heads",
+    "need": 150
+   }
+  ],
+  "camos": [
+   {
+    "id": "forest",
+    "name": "Forest",
+    "by": "damage",
+    "need": 1500
+   },
+   {
+    "id": "desert",
+    "name": "Desert",
+    "by": "kills",
+    "need": 25
+   },
+   {
+    "id": "winter",
+    "name": "Winter",
+    "by": "kills",
+    "need": 50
+   },
+   {
+    "id": "midnight",
+    "name": "Midnight",
+    "by": "heads",
+    "need": 10
+   },
+   {
+    "id": "city",
+    "name": "City",
+    "by": "damage",
+    "need": 7500
+   },
+   {
+    "id": "tiger",
+    "name": "Tiger",
+    "by": "kills",
+    "need": 100
+   },
+   {
+    "id": "contour",
+    "name": "Contour",
+    "by": "kills",
+    "need": 150
+   },
+   {
+    "id": "redline",
+    "name": "Red Line",
+    "by": "heads",
+    "need": 35
+   },
+   {
+    "id": "splinter",
+    "name": "Splinter",
+    "by": "damage",
+    "need": 20000
+   },
+   {
+    "id": "artdeco",
+    "name": "Art Deco",
+    "by": "kills",
+    "need": 200
+   },
+   {
+    "id": "dusk",
+    "name": "Dusk",
+    "by": "kills",
+    "need": 300
+   },
+   {
+    "id": "carbon",
+    "name": "Carbon",
+    "by": "heads",
+    "need": 70
+   },
+   {
+    "id": "marble",
+    "name": "Marble",
+    "by": "kills",
+    "need": 400
+   },
+   {
+    "id": "patina",
+    "name": "Patina",
+    "by": "damage",
+    "need": 40000
+   },
+   {
+    "id": "damascus",
+    "name": "Damascus",
+    "by": "kills",
+    "need": 500
+   },
+   {
+    "id": "circuit",
+    "name": "Circuit",
+    "by": "heads",
+    "need": 120
+   },
+   {
+    "id": "gold",
+    "name": "Gold",
+    "by": "kills",
+    "need": 750
+   },
+   {
+    "id": "chrome",
+    "name": "Liquid Chrome",
+    "by": "damage",
+    "need": 75000
+   },
+   {
+    "id": "kintsugi",
+    "name": "Kintsugi",
+    "by": "heads",
+    "need": 180
+   },
+   {
+    "id": "ruby",
+    "name": "Ruby",
+    "by": "kills",
+    "need": 1000
+   },
+   {
+    "id": "opal",
+    "name": "Black Opal",
+    "by": "heads",
+    "need": 240
+   },
+   {
+    "id": "lastdrop",
+    "name": "Last Drop",
+    "by": "kills",
+    "need": 1250
+   },
+   {
+    "id": "ember",
+    "name": "Ember",
+    "by": "heads",
+    "need": 300
+   },
+   {
+    "id": "frostbite",
+    "name": "Frostbite",
+    "by": "damage",
+    "need": 150000
+   },
+   {
+    "id": "bloodline",
+    "name": "Bloodline",
+    "by": "kills",
+    "need": 1500
+   },
+   {
+    "id": "nebula",
+    "name": "Nebula",
+    "by": "kills",
+    "need": 1750
+   },
+   {
+    "id": "heartbeat",
+    "name": "Heartbeat",
+    "by": "heads",
+    "need": 390
+   },
+   {
+    "id": "deepsea",
+    "name": "Deep Sea",
+    "by": "heads",
+    "need": 480
+   },
+   {
+    "id": "khokhloma",
+    "name": "Khokhloma",
+    "by": "kills",
+    "need": 2000
+   },
+   {
+    "id": "legend",
+    "name": "Legend",
+    "by": "all",
+    "need": 0
+   },
+   {
+    "id": "dazzle",
+    "name": "Dazzle",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "leopard",
+    "name": "Leopard",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "bubblegum",
+    "name": "Bubblegum",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "terrazzo",
+    "name": "Terrazzo",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "fade",
+    "name": "Fade",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "tigereye",
+    "name": "Tiger's Eye",
+    "by": "pack",
+    "need": 0,
+    "rarity": 0
+   },
+   {
+    "id": "waves",
+    "name": "Great Wave",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "sakura",
+    "name": "Sakura",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "koi",
+    "name": "Koi",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "snakeskin",
+    "name": "Snakeskin",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "cathedral",
+    "name": "Cathedral",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "geode",
+    "name": "Geode",
+    "by": "pack",
+    "need": 0,
+    "rarity": 1
+   },
+   {
+    "id": "storm",
+    "name": "Storm",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "vaporwave",
+    "name": "Vaporwave",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "coderain",
+    "name": "Code Rain",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "morpho",
+    "name": "Morpho",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "ink",
+    "name": "Ink",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "runes",
+    "name": "Runes",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "hyperlane",
+    "name": "Hyperlane",
+    "by": "pack",
+    "need": 0,
+    "rarity": 2
+   },
+   {
+    "id": "blackhole",
+    "name": "Black Hole",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "phoenix",
+    "name": "Phoenix",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "symbiote",
+    "name": "Symbiote",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "seraph",
+    "name": "Seraph",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "prism",
+    "name": "Prism",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   },
+   {
+    "id": "diamond",
+    "name": "Diamond",
+    "by": "pack",
+    "need": 0,
+    "rarity": 3
+   }
+  ]
+ },
  "knife": {
   "attachments": [],
   "camos": [

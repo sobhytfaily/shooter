@@ -490,7 +490,8 @@ void USearchMoney::Plan(FAccount& Account)
 	{
 		// A better pistol, a kit, or something to throw
 		if (bDefends && Chance(0.35f)) Want(ItemOf(EShopKind::Kit));
-		if (Chance(0.4f)) { const bool bGlock = Pistol(Hands) && GunOf(Pistol(Hands)->GetClass()) == ELevelGun::Glock; Want(ItemOf(bGlock ? ELevelGun::Pistol : ELevelGun::Glock)); }
+		if (Left >= 700 && Chance(0.2f)) Want(ItemOf(ELevelGun::Deagle));
+		else if (Chance(0.4f)) { const bool bGlock = Pistol(Hands) && GunOf(Pistol(Hands)->GetClass()) == ELevelGun::Glock; Want(ItemOf(bGlock ? ELevelGun::Pistol : ELevelGun::Glock)); }
 		if (Chance(0.5f)) Want(ItemOf(EShopKind::Flash));
 		if (Chance(0.4f)) Want(ItemOf(EShopKind::Smoke));
 	}
@@ -498,6 +499,7 @@ void USearchMoney::Plan(FAccount& Account)
 	{
 		if (bSmall && Snipers[T] == 0 && Left >= 5200 && Chance(0.45f)) { if (Want(ItemOf(ELevelGun::Sniper))) ++Snipers[T]; }
 		else if (bSmall && Left >= 9000 && Chance(0.12f)) Want(ItemOf(ELevelGun::LMG));
+		else if (bSmall && Left >= 4400 && Chance(0.14f)) Want(ItemOf(ELevelGun::Marksman));
 		else if (bSmall)
 		{
 			const bool bAK = Chance(bDefends ? 0.2f : 0.85f);
@@ -506,7 +508,8 @@ void USearchMoney::Plan(FAccount& Account)
 	}
 	else if (How == EPlan::Half && Mine == ELevelGun::Other)
 	{
-		if (Left >= 3600 && Chance(0.5f)) Want(ItemOf(ELevelGun::AK)); else Want(ItemOf(Chance(0.65f) ? ELevelGun::SMG : ELevelGun::Shotgun));
+		if (Left < 2600 && Chance(0.3f)) Want(ItemOf(ELevelGun::Deagle));
+		else if (Left >= 3600 && Chance(0.5f)) Want(ItemOf(ELevelGun::AK)); else Want(ItemOf(Chance(0.65f) ? ELevelGun::SMG : ELevelGun::Shotgun));
 	}
 	// Who saves holds on to what is needed for a rifle next time
 	const int32 Keep = How == EPlan::Full || How == EPlan::Pistols ? 0 : How == EPlan::Half ? 400 : 2400;

@@ -16,9 +16,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogShells, Log, All);
 
 namespace SpentShells
 {
-	const TCHAR* const Names[] = { TEXT("9mm"), TEXT("45"), TEXT("556"), TEXT("762x39"), TEXT("308"), TEXT("12"), TEXT("Link") };
-	constexpr float Thick[] = { 0.5f, 0.6f, 0.48f, 0.56f, 0.6f, 1.1f, 0.35f };   // cm from the middle to the side
-	constexpr float Pitch[] = { 1.12f, 1.05f, 1.f, 0.96f, 0.86f, 0.74f, 1.35f }, Loud[] = { 0.62f, 0.68f, 0.72f, 0.76f, 0.9f, 0.55f, 0.22f };
+	const TCHAR* const Names[] = { TEXT("9mm"), TEXT("45"), TEXT("556"), TEXT("762x39"), TEXT("308"), TEXT("12"), TEXT("Link"), TEXT("50"), TEXT("762x54") };
+	constexpr float Thick[] = { 0.5f, 0.6f, 0.48f, 0.56f, 0.6f, 1.1f, 0.35f, 0.69f, 0.68f };   // cm from the middle to the side
+	constexpr float Pitch[] = { 1.12f, 1.05f, 1.f, 0.96f, 0.86f, 0.74f, 1.35f, 0.9f, 0.83f }, Loud[] = { 0.62f, 0.68f, 0.72f, 0.76f, 0.9f, 0.55f, 0.22f, 0.78f, 0.92f };
 	constexpr float Size = 1.12f;          // a little over their real size, or nobody would see what they are
 	constexpr float Seen = 2600.f, LieFor = 14.f, Shrink = 0.6f;
 }
@@ -32,6 +32,8 @@ const ASpentShells::FWay ASpentShells::Ways[] = {
 	{ TEXT("pistol"), FortyFive, 200.f, 105.f, -45.f, 9.f },
 	{ TEXT("glock"), Nine, 215.f, 95.f, -35.f, 11.f },
 	{ TEXT("shotgun"), Shotgun, 270.f, 85.f, -20.f, 6.f },
+	{ TEXT("deagle"), Fifty, 215.f, 125.f, -30.f, 8.f },
+	{ TEXT("marksman"), Rimmed, 330.f, 110.f, 120.f, 8.f },
 	{ TEXT("sniper"), Sniper, 190.f, 165.f, -20.f, 5.f },
 };
 

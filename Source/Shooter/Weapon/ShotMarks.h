@@ -13,6 +13,7 @@ class SHOOTER_API AShotMarks : public AActor
 	GENERATED_BODY()
 public:
 	AShotMarks();
+	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
 	/** Size 1 is a rifle's hole. bFull false: one of many, like the pellets of a shotgun; less dust for each */
 	static void Hit(const UObject* Context, const FHitResult& Hit, float Size, bool bFull = true, bool bSound = true);
@@ -20,6 +21,10 @@ public:
 	static void Blood(const UObject* Context, const FHitResult& Hit, const FVector& Way, float Size = 1.f, bool bFull = true, bool bSound = true);
 	/** A faint breath of gas, as from the port of a gun that has just thrown out its case */
 	static void Gas(const UObject* Context, const FVector& At, const FVector& Speed, float Size);
+	/** The shot of a heavy pistol: a flame, a haze that is gone in a moment, then a thin veil that streams out of the barrel. Size: 1 without a silencer */
+	/** Made with the first gun, not with the first shot: the card needs a moment to get ready to draw it, and the first smoke would be missing */
+	static void Prepare(UWorld* World);
+	static void GunBlast(const class AWeapon* Gun, float Size);
 	/** The killing hit: a bigger splash, where the last bullet went in (the chest if none just did) */
 	static void DeathBlood(const class AShooterCharacter* Victim);
 	/** What a thing is made of, as the sound sets are called: Stone, Rock, Metal, Steel, Wood, Glass, Dirt, Grass or Cloth */
@@ -68,6 +73,20 @@ private:
 	UPROPERTY() TObjectPtr<class UInstancedStaticMeshComponent> Lines;
 	struct FStreak { FVector From = FVector::ZeroVector, Way = FVector::ForwardVector; float Length = 0.f, Dark = 0.f, Flown = 0.f; };
 	TArray<FStreak> Streaks;
+	/** The flame of a big pistol and the haze it leaves */
+	struct FPuff { FVector At = FVector::ZeroVector, Speed = FVector::ZeroVector; float Age = 1.f, Life = 0.f, From = 0.f, To = 0.f, Strength = 0.f, Glow = 0.f, Turn = 0.f, Spin = 0.f, Which = 0.f; };
+	/** What the barrel breathes out after the shot: one unbroken ribbon through all the points that left it, oldest first */
+	struct FWisp { FVector At = FVector::ZeroVector, Speed = FVector::ZeroVector; float Age = 0.f, Life = 1.f, Strength = 0.f, Born = 0.f, Fade = 0.f; };
+	struct FBarrel { TWeakObjectPtr<const class AWeapon> Gun; float Age = 0.f, Owed = 0.f, Size = 1.f, Clock = 0.f, Seed = 0.f; FVector Was = FVector::ZeroVector, WasWay = FVector::ZeroVector, WasWith = FVector::ZeroVector; TArray<FWisp> Wisps; };
+	enum { NumPuffs = 60, VeilRows = 900 };
+	UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Veil;
+	void DrawVeil(const FVector& Eye, float DeltaTime, bool& bAny);
+	UPROPERTY() TObjectPtr<class UInstancedStaticMeshComponent> Smoke;
+	TArray<FPuff> Puffs;
+	TArray<FBarrel> Barrels;
+	int32 NextPuff = 0;
+	FPuff& NewPuff();
+	void DrawSmoke(const FVector& Eye, float DeltaTime, bool& bAny);
 	void DrawStreaks(const FVector& Eye, float Pixel, float DeltaTime, bool& bAny);
 	void Show(class UInstancedStaticMeshComponent* Mesh, const TArray<FTransform>& Shown, const TArray<float>& Data);
 	TArray<FBit> DustBits, ChipBits;

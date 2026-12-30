@@ -1,0 +1,54 @@
+// embroider.cpp : RED SILK. A golden dragon, stitched thread by thread on crimson silk, along the whole AK. Drawn by this file alone, no picture from anywhere.
+// out: silk_colour.png (colour, height in alpha), silk_marks.png (gold, fire, way along the dragon, sheen), preview pictures of the gun.   embroider.exe <pixels per cm> [see]
+#include "../../../characters/gloves/base.h"
+#include <windows.h>
+static float X0 = -32, X1 = 80, Y0 = -12, Y1 = 20; static bool Paint_ = false;   // Paint_: brush and lacquer instead of thread
+ static float K = 40; static int W, H;
+static V3 C(int hex) { auto l = [](int v) { float s = v / 255.f; return s < .04045f ? s / 12.92f : std::pow((s + .055f) / 1.055f, 2.4f); }; return { l(hex >> 16 & 255), l(hex >> 8 & 255), l(hex & 255) }; }
+struct Px { V3 c; float h = 0, gold = 0, fire = 0, way = 0; };
+static vector<Px> Cloth; static V2 at(int i, int j) { return { X0 + (i + .5f) / K, Y1 - (j + .5f) / K }; }
+static float hash1(int a, int b = 0) { return hashf(a, b, 77); }
+// splines -------------------------------------------------------------------------------------------------------------------------------
+typedef vector<V2> Line;
+static Line curve(const Line& p, bool closed = false, float gap = .10f) { Line o; int n = (int)p.size(); auto g = [&p, n, closed](int k) -> V2 { int j = closed ? (k % n + n) % n : k < 0 ? 0 : k >= n ? n - 1 : k; return p[j]; };
+	const int last = closed ? n : n - 1; for (int i = 0; i < last; ++i) { const V2 a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2); int m = std::max(3, (int)(len(c - b) / gap)); for (int k = 0; k < m; ++k) { float t = (float)k / m; o.push_back((b * 2 + (c - a) * t + (a * 2 - b * 5 + c * 4 - d) * (t * t) + (b * 3 - a - c * 3 + d) * (t * t * t)) * .5f); } }
+	if (!closed) o.push_back(p.back()); return o; }
+struct Near { float d, s; bool left; };
+static Near toLine(const Line& l, const vector<float>& run, V2 q) { Near b{ 1e9f, 0, false }; for (size_t i = 0; i + 1 < l.size(); ++i) { V2 e = l[i + 1] - l[i], v = q - l[i]; float L = dot(e, e), t = clampf(dot(v, e) / std::max(L, 1e-9f)); V2 r = v - e * t; float d = dot(r, r); if (d < b.d) { b.d = d; b.s = run[i] + (run[i + 1] - run[i]) * t; b.left = e.x * v.y - e.y * v.x > 0; } } b.d = std::sqrt(b.d); return b; }
+static vector<float> runs(const Line& l) { vector<float> r{ 0 }; for (size_t i = 1; i < l.size(); ++i) r.push_back(r.back() + len(l[i] - l[i - 1])); return r; }
+static float inside(const Line& l, V2 q) { float d = 1e9f; bool in = false; for (size_t i = 0, j = l.size() - 1; i < l.size(); j = i++) { V2 e = l[j] - l[i], v = q - l[i]; V2 r = v - e * clampf(dot(v, e) / std::max(dot(e, e), 1e-9f)); d = std::min(d, dot(r, r)); if ((l[i].y > q.y) != (l[j].y > q.y) && q.x < (l[j].x - l[i].x) * (q.y - l[i].y) / (l[j].y - l[i].y) + l[i].x) in = !in; } return (in ? 1 : -1) * std::sqrt(d); }
+// thread ---------------------------------------------------------------------------------------------------------------------------------
+struct Thread { float light, high; int n; };
+static Thread lay(float across, float along, float wide, bool gold) { if (Paint_) { float b = gnoise(V3(across * 16, along * 1.1f, 4)) + .5f * gnoise(V3(across * 41, along * 2.3f, 9)); return { 1 + .16f * b, .004f * b, 0 }; } float k = across / wide, i = std::floor(k), x = (k - i - .5f) * 2, r = std::sqrt(std::max(0.f, 1 - x * x)); float own = hash1((int)i, 3), twist = gold ? .5f + .5f * std::sin((along / wide * .9f + x * .9f) * 3.1f + own * 6) : .5f;
+	float px = 1 / (K * wide), fade = clampf(1.7f - px * 2.2f); return { lerp(.86f, (.34f + .74f * r) * (gold ? .78f + .40f * twist : .90f + .2f * own), fade), r * wide * .5f * fade, (int)i }; }
+static void put(Px& p, V3 c, float h, float gold, float fire, float way, float a) { p.c = lerp(p.c, c, a); p.h = lerp(p.h, h, a); p.gold = lerp(p.gold, gold, a); p.fire = lerp(p.fire, fire, a); p.way = lerp(p.way, way, a); }
+static float Base = 0, Way = 0;                                                                                       // how high the next pieces lie, and where on the dragon they sit (0 tail, 1 fire)
+template<class F> static void over(V2 a, V2 b, F f) { int i0 = std::max(0, (int)((a.x - X0) * K)), i1 = std::min(W - 1, (int)((b.x - X0) * K) + 1), j0 = std::max(0, (int)((Y1 - b.y) * K)), j1 = std::min(H - 1, (int)((Y1 - a.y) * K) + 1); if (i1 < i0 || j1 < j0) return; parRows(j1 - j0 + 1, [&](int j) { for (int i = i0; i <= i1; ++i) f(at(i, j + j0), Cloth[(size_t)(j + j0) * W + i]); }); }
+static void box(const Line& l, float m, V2& a, V2& b) { a = { 1e9f, 1e9f }; b = { -1e9f, -1e9f }; for (V2 p : l) { a.x = std::min(a.x, p.x - m); a.y = std::min(a.y, p.y - m); b.x = std::max(b.x, p.x + m); b.y = std::max(b.y, p.y + m); } }
+struct Look { V3 root, mid, tip; float gold = 1, fire = 0; V3 rim; float rimW = .045f, slant = .8f, puff = .10f, wide = .052f, shade = .22f; bool leaf = false, plain = false; };   // leaf: pointed at both ends, as a tongue of fire
+static V3 three(const Look& k, float t) { return t < .5f ? lerp(k.root, k.mid, t * 2) : lerp(k.mid, k.tip, t * 2 - 1); }
+static void shadow(Px& p, float d, float reach, float much) { if (d < 0) { float a = much * sq(clampf(1 + d / reach)); p.c = p.c * (1 - a); p.gold *= 1 - a * .7f; } }
+// a lock: fat at the root, thin at the tip, stitched slanting away from its middle
+static void lock(Line pts, float w0, float w1, const Look& k, float belly = .25f, bool smooth = true) { Line l = smooth ? curve(pts) : pts; vector<float> r = runs(l); float L = r.back(), wm = std::max(w0, w1) * 1.4f + k.shade + .05f; V2 a, b; box(l, wm, a, b); float px = .6f / K; const float base = Base, way = Way;
+	auto wide = [&](float t) { if (k.leaf) return w0 * std::pow(std::max(0.f, std::sin(PI * std::pow(clampf(t), .62f))), .9f) + .012f; return lerp(w0, w1, std::pow(t, .85f)) * (1 + belly * std::sin(PI * std::pow(t, .7f))) * (t > .94f ? std::sqrt(std::max(0.f, 1 - sq((t - .94f) / .06f))) : 1); };
+	over(a, b, [&](V2 q, Px& p) { Near n = toLine(l, r, q); float t = n.s / L, w = wide(t), d = w - n.d; if (d < -k.shade) return; shadow(p, d, k.shade, .62f); float in = step(-px, px, d); if (in <= 0) return; float v = n.d / std::max(w, .01f);
+		Thread th = lay(n.s * std::sin(k.slant) + (n.left ? 1 : -1) * n.d * std::cos(k.slant) * -1 * (n.left ? 1 : -1), n.d, k.wide, k.gold > .5f); V3 c = three(k, clampf(t + (hash1(th.n, 9) - .5f) * .16f)) * th.light * lerp(1.08f, .62f, v * v); float h = base + k.puff * std::sqrt(std::max(0.f, 1 - v * v)) + th.high;
+		float mid = (k.plain ? 0.f : k.leaf ? .25f : 1.f) * step(.030f, .012f, n.d) * step(.0f, .2f, w - .10f) * step(.93f, .8f, t); c = lerp(c, k.rim, mid * .55f); h -= mid * .03f; put(p, c, h, k.gold, k.fire * (1 - .3f * t), way, in);
+		float rim = step(k.rimW + px, k.rimW - px, d); if (k.rimW > 0) { Thread g = lay(d, n.s, k.rimW, true); put(p, k.rim * (g.light * .5f + .6f), h + .012f, k.gold, k.fire * .5f, way, in * rim); } }); }
+// a piece of any outline: gold rows that follow its edge (couched), or satin stitches in one direction
+static void piece(Line pts, const Look& k, float turn, bool rows, bool smooth = true) { Line l = smooth ? curve(pts, true) : pts; V2 a, b; box(l, k.shade + .05f, a, b); float px = .6f / K, c0 = std::cos(turn), s0 = std::sin(turn), lo = 1e9f, hi = -1e9f; const float base = Base, way = Way; for (V2 p : l) { float t = p.x * c0 + p.y * s0; lo = std::min(lo, t); hi = std::max(hi, t); }
+	over(a, b, [&](V2 q, Px& p) { float d = inside(l, q); if (d < -k.shade) return; shadow(p, d, k.shade, .62f); float in = step(-px, px, d); if (in <= 0) return; float t = (q.x * c0 + q.y * s0 - lo) / (hi - lo), across = rows ? d : -q.x * s0 + q.y * c0, along = q.x * c0 + q.y * s0; Thread th = lay(across, along, k.wide, k.gold > .5f);
+		float puff = std::sqrt(clampf(1 - sq(1 - clampf(d / (k.puff * 3.2f))))); V3 c = three(k, clampf(t + (hash1(th.n, 4) - .5f) * .12f)) * th.light * lerp(.60f, 1.08f, puff); if (rows && !Paint_) { float tie = std::fabs(std::fmod(std::fabs(along) + (th.n & 1) * .11f, .22f) - .11f); c = c * lerp(.62f, 1, step(.0f, .022f, tie)); }
+		put(p, c, base + k.puff * puff + th.high, k.gold, k.fire, way, in); if (k.rimW > 0) { float rim = step(k.rimW + px, k.rimW - px, d); Thread g = lay(d, along, k.rimW, true); put(p, k.rim * (g.light * .5f + .6f), base + k.puff * puff + .015f, k.gold, k.fire * .5f, way, in * rim); } }); }
+#include "dragon.h"
+#include "firebird.h"
+#include "see.h"
+// what stands out catches the light, what lies between is in the shade: taken from the relief itself, at two sizes
+static void depth() { for (float R : { .16f, .60f }) { int r = std::max(1, (int)(R * K)); vector<float> a((size_t)W * H), b(a.size()); parRows(H, [&](int j) { float s = 0; for (int i = -r; i < W; ++i) { s += Cloth[(size_t)j * W + std::min(W - 1, i + r)].h; if (i - r - 1 >= -r) s -= Cloth[(size_t)j * W + std::max(0, i - r - 1)].h; if (i >= 0) a[(size_t)j * W + i] = s / (2 * r + 1); } });
+	parRows(W, [&](int i) { float s = 0; for (int j = -r; j <= r; ++j) s += a[(size_t)std::max(0, j) * W + i]; for (int j = 0; j < H; ++j) { b[(size_t)j * W + i] = s / (2 * r + 1); s += a[(size_t)std::min(H - 1, j + r + 1) * W + i] - a[(size_t)std::max(0, j - r) * W + i]; } });
+	parRows(H, [&](int j) { for (int i = 0; i < W; ++i) { Px& p = Cloth[(size_t)j * W + i]; float d = (p.h - b[(size_t)j * W + i]) / (R * .55f); p.c = p.c * lerp(.42f, 1.22f, step(-.55f, .40f, d)); if (R < .3f) continue; int e = std::max(1, (int)(.22f * K)); auto B = [&](int x, int y) { return b[(size_t)std::min(H - 1, std::max(0, y)) * W + std::min(W - 1, std::max(0, x))]; }; float up = (B(i, j + e) - B(i, j - e)) / .44f, fw = (B(i + e, j) - B(i - e, j)) / .44f, lit = clampf(.5f - (-up) * -1.1f * -1.f - fw * .35f); p.c = p.c * lerp(.58f, 1.34f, lit); } }); } }
+// embroider.exe redsilk|khokhloma <pixels per cm> [see]
+int main(int n, char** v) { setvbuf(stdout, nullptr, _IONBF, 0); const string what = n > 1 ? v[1] : "redsilk"; const bool bird = what == "khokhloma"; if (n > 2) K = (float)atof(v[2]);
+	if (bird) { X0 = -38; X1 = 104; Y0 = -12; Y1 = 22; Paint_ = true; } W = (int)((X1 - X0) * K); H = (int)((Y1 - Y0) * K); Cloth.assign((size_t)W * H, {}); Clock t;
+	if (what == "ruler") for (int j = 0; j < H; ++j) for (int i = 0; i < W; ++i) { V2 q = at(i, j); auto m = [&](float v, float n, float w) { return std::fabs(v / n - std::round(v / n)) * n < w; }; Cloth[(size_t)j * W + i].c = m(q.x, 10, .05f) || m(q.y, 5, .05f) ? C(0xFF2010) : m(q.x, 1, .015f) || m(q.y, 1, .015f) ? C(0x3060A0) : C(0xB0B0B0); }   // the bare gun with a centimetre grid
+	else if (bird) firebird(); else { ground(); clouds(); dragon(); } if (what != "ruler") depth(); printf("%s drawn in %.1f s\n", what.c_str(), t.s()); if (n > 3) see(bird ? "dragunov.bin" : "ak.bin"); else save(what); return 0; }

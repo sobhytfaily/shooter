@@ -10,13 +10,13 @@ HOW = ('far', 'close', 'slide', 'air', 'lean', 'noscope', 'hurt', 'payback', 'fi
 BLAST = 'rocket.kills+launcher.kills+grenade.kills'
 THEMES = [
     ('Headhunter', 'Aim a little higher', [('heads', 'Get {n} headshots', (5, 6)), ('kills', 'Get {n} kills', (20, 25))],
-     [('ar.heads+ak.heads', 'Get {n} headshots with an assault rifle', (4, 5)), ('pistol.heads+glock.heads', 'Get {n} headshots with a pistol', (2, 3)), ('sniper.heads', 'Get {n} headshots with the L96A1', (2, 3))],
+     [('ar.heads+ak.heads', 'Get {n} headshots with an assault rifle', (4, 5)), ('pistol.heads+glock.heads+deagle.heads', 'Get {n} headshots with a pistol', (2, 3)), ('sniper.heads', 'Get {n} headshots with the L96A1', (2, 3))],
      [('best:heads', 'Get {n} headshots in one match', (6, 7, 8))]),
     ('Untouchable', 'They cannot stop what they cannot hit', [('best:streak', 'Get {n} kills without dying', (3,)), ('kills', 'Get {n} kills', (20, 25))],
      [('ahead', 'Finish {n} matches with more kills than deaths', (2,)), ('hurt', 'Get {n} kill{s} while almost dead', (2, 3))], [('best:streak', 'Get {n} kills without dying', (6, 7, 8))]),
-    ('Gunslinger', 'Leave the big guns at home', [('pistol.kills+glock.kills', 'Get {n} kills with a pistol', (5, 6)), ('pistol.damage+glock.damage', 'Deal {n} damage with a pistol', (500, 600))],
-     [('pistol.kills', 'Get {n} kills with the M1911', (5, 6)), ('glock.kills', 'Get {n} kills with the G17', (5, 6)), ('pistol.heads+glock.heads', 'Get {n} headshots with a pistol', (3, 4))],
-     [('best:pistol.kills+glock.kills', 'Get {n} pistol kills in one match', (7, 8, 10))]),
+    ('Gunslinger', 'Leave the big guns at home', [('pistol.kills+glock.kills+deagle.kills', 'Get {n} kills with a pistol', (5, 6)), ('pistol.damage+glock.damage+deagle.damage', 'Deal {n} damage with a pistol', (500, 600))],
+     [('pistol.kills', 'Get {n} kills with the M1911', (5, 6)), ('glock.kills', 'Get {n} kills with the G17', (5, 6)), ('pistol.heads+glock.heads+deagle.heads', 'Get {n} headshots with a pistol', (3, 4))],
+     [('best:pistol.kills+glock.kills+deagle.kills', 'Get {n} pistol kills in one match', (7, 8, 10))]),
     ('Never stand still', 'Slide, jump, shoot', [('smg.kills', 'Get {n} kills with the MAC-10', (5, 6)), ('close', 'Get {n} kills from up close', (5, 6))],
      [('slide', 'Get {n} kills while sliding', (2, 3)), ('air', 'Get {n} kill{s} in mid-air', (1, 2))], [('slide+air', 'Get {n} kills while sliding or in mid-air', (6, 8)), ('air', 'Get {n} kills in mid-air', (4,))]),
     ('Long shot', 'Distance is a weapon', [('far', 'Get {n} kills from far away', (3, 4)), ('sniper.damage', 'Deal {n} damage with the L96A1', (500, 600))],
@@ -48,6 +48,10 @@ THEMES = [
      [('ak.heads', 'Get {n} headshots with the AK-47', (3, 4)), ('pistol.kills', 'Get {n} kills with the M1911', (6, 7))], [('best:ak.kills', 'Get {n} kills with the AK-47 in one match', (14, 16))]),
     ('Special forces', 'The M4A1 and the G17', [('ar.kills', 'Get {n} kills with the M4A1', (8, 10)), ('glock.kills', 'Get {n} kills with the G17', (3, 4))],
      [('ar.heads', 'Get {n} headshots with the M4A1', (3, 4)), ('glock.kills', 'Get {n} kills with the G17', (6, 7))], [('best:ar.kills', 'Get {n} kills with the M4A1 in one match', (14, 16))]),
+    ('Hand cannon', 'Seven rounds, no mercy', [('deagle.damage', 'Deal {n} damage with the Desert Eagle', (500, 600)), ('deagle.kills', 'Get {n} kills with the Desert Eagle', (4, 5))],
+     [('deagle.heads', 'Get {n} headshots with the Desert Eagle', (2, 3)), ('deagle.kills', 'Get {n} kills with the Desert Eagle', (7, 8))], [('best:deagle.kills', 'Get {n} Desert Eagle kills in one match', (8, 10))]),
+    ('Overwatch', 'Somebody has to watch their backs', [('marksman.damage', 'Deal {n} damage with the Dragunov', (600, 800)), ('far', 'Get {n} kills from far away', (3, 4))],
+     [('marksman.kills', 'Get {n} kills with the Dragunov', (7, 8)), ('marksman.heads', 'Get {n} headshots with the Dragunov', (3, 4))], [('best:marksman.kills', 'Get {n} kills with the Dragunov in one match', (10, 12))]),
 ]
 XP = (300, 600, 1000)
 SPECIAL = {(12, 24), (12, 25), (12, 26), (12, 31), (1, 1), (10, 31)}   # month, day: two packs, as at the weekend

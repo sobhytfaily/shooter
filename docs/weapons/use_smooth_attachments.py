@@ -21,7 +21,7 @@ for a in E.list_assets(W + 'Attachments', False):
     d = unreal.load_asset(str(a).split('.')[0]); ps, k = turn(list(d.get_editor_property('pieces')))
     if k: d.set_editor_property('pieces', ps); assets += E.save_loaded_asset(d, False); parts += k
 log('attachments changed', assets, 'pieces', parts)
-for gun in ('AK', 'AssualtRifle', 'Glock', 'GranadeLuncher', 'LMG', 'Pistol', 'RocketLuncher', 'shotgun', 'SMG', 'SniperRifle'):
+for gun in ('AK', 'AssualtRifle', 'Glock', 'GranadeLuncher', 'LMG', 'Pistol', 'RocketLuncher', 'shotgun', 'SMG', 'SniperRifle', 'DesertEagle', 'Dragunov'):
     bp = unreal.load_asset(W + 'BP_' + gun); c = unreal.get_default_object(bp.generated_class()); ms = list(c.get_editor_property('mounts')); k = 0
     for m in ms:
         fs = list(m.get_editor_property('fits'))

@@ -694,6 +694,7 @@ void ULevelSubsystem::OpenPack(const FString& Crate, const FString& Gun, TFuncti
 	Body->SetStringField(TEXT("crate"), Crate);
 	if (What->bPick) Body->SetStringField(TEXT("gun"), Gun);
 	Body->SetBoolField(TEXT("knives"), true);   // this game can show one
+	Body->SetBoolField(TEXT("new_guns"), true);   // and knows the Desert Eagle and the Dragunov
 	Body->SetBoolField(TEXT("back"), true);     // and brass that comes back
 	Body->SetNumberField(TEXT("opened"), Packs.Opened);   // should the answer get lost, asking again gives the same one
 	Ask(TEXT("POST"), TEXT("/v1/open"), Body, [this, Then = MoveTemp(Then)](int32 Code, const TSharedPtr<FJsonObject>& Said)

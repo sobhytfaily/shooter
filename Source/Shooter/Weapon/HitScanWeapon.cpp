@@ -140,8 +140,10 @@ void AHitScanWeapon::WeaponTraceHit(const FVector& TraceStart, const FVector& Hi
 		// Aiming, the barrel is right behind the sight: the trail starts further out or it seems to come from the sight
 		const AShooterCharacter* Holder = Cast<AShooterCharacter>(GetOwner());
 		const bool bBehindSight = Holder && Holder->IsAimingConst() && Holder->IsInFirstPersonView() && Holder->IsLocallyControlled() && Holder->IsPlayerControlled();
-		if (bBehindSight) BeamStart += (BeamEnd - BeamStart).GetSafeNormal() * 1200.f;
-		const bool bRoom = !bBehindSight || FVector::DotProduct(BeamEnd - BeamStart, End - TraceStart) > 0.f;
+		// A big pistol jumps away from its own trail: the cut end would hang in the air next to the smoke
+		const bool bJumps = IsHandCannon() && Holder && Holder->FirstPersonRig && Holder->FirstPersonRig->IsOwnView();
+		if (bBehindSight || bJumps) BeamStart += (BeamEnd - BeamStart).GetSafeNormal() * 1200.f;
+		const bool bRoom = !(bBehindSight || bJumps) || FVector::DotProduct(BeamEnd - BeamStart, End - TraceStart) > 0.f;
 		if (BeamParticle && bRoom)
 		{
 			UParticleSystemComponent* Beam = UGameplayStatics::SpawnEmitterAtLocation(
@@ -155,7 +157,7 @@ void AHitScanWeapon::WeaponTraceHit(const FVector& TraceStart, const FVector& Hi
 			if (Beam)
 			{
 				Beam->SetVectorParameter(FName("Target"), BeamEnd);
-				if (!bBehindSight && Holder && Holder->FirstPersonRig && Holder->FirstPersonRig->IsOwnView()) Holder->FirstPersonRig->AddTrail(Beam);
+				if (!bBehindSight && !bJumps && Holder && Holder->FirstPersonRig && Holder->FirstPersonRig->IsOwnView()) Holder->FirstPersonRig->AddTrail(Beam);
 			}
 		}
 	}

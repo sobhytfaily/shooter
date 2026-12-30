@@ -42,8 +42,8 @@ RULES = {
     'first_level': 3000, 'level_step': 500, 'top_level': 50,   # XP for the second level, and how much more for each one after it. A match brings about 1,500. Whoever plays already keeps their level when this changes
     'first_gun_level': 500, 'gun_level_step': 100, 'top_gun_level': 30,   # each gun has its own level, from its own kills and headshots
 }
-GUNS = ('ar', 'ak', 'lmg', 'smg', 'shotgun', 'sniper', 'pistol', 'glock', 'rocket', 'launcher', 'grenade', 'other')   # the last two have no level
-WORDS = dict(zip(GUNS, ('M4A1', 'AK-47', 'M249', 'MAC-10', 'M1014', 'L96A1', 'M1911', 'G17', 'SMAW', 'XM25')))
+GUNS = ('ar', 'ak', 'lmg', 'smg', 'shotgun', 'sniper', 'pistol', 'glock', 'rocket', 'launcher', 'deagle', 'marksman', 'grenade', 'other')   # the last two have no level
+WORDS = dict(zip(GUNS, ('M4A1', 'AK-47', 'M249', 'MAC-10', 'M1014', 'L96A1', 'M1911', 'G17', 'SMAW', 'XM25', 'Desert Eagle', 'Dragunov')))
 SCHEMA = '''
 create table if not exists players(id text primary key, xp integer not null default 0, matches integer not null default 0, wins integer not null default 0,
  kills integer not null default 0, heads integer not null default 0, assists integer not null default 0, deaths integer not null default 0, since real not null, seen real not null,
@@ -198,12 +198,13 @@ class Levels(shop.Shop):
     def camos(self):
         return {(gun, c['id']): c for gun, table in self.unlocks.items() for c in table.get('camos', []) if c['by'] == 'pack'}
 
-    def chances(self, player, crate, gun=None, sure=False, mine=None, knives=False):
+    def chances(self, player, crate, gun=None, sure=False, mine=None, knives=False, without=()):
         """(what such a pack holds for this player: per cent of each rarity, and of a knife if the game knows them; what is left of each). Always the same, also for a rarity they have all of: that one pays brass back. A sure epic takes the place of the common and rare ones and makes no legendary likelier"""
         odds, left, knife = self.rules['crates'][crate]['odds'], [[], [], [], [], []], self.rules['crates'][crate].get('knife', 0)
         if mine is None: mine = set(self.db.execute('select gun,camo from won where player=?', (player,)))
         for key, c in self.camos().items():
             if key[0] == 'knife': left[4] += [key] if key not in mine else []
+            elif key[0] in without: pass   # a gun their game does not have
             elif key not in mine and gun in (None, key[0]) and odds[c['rarity']] > 0: left[c['rarity']].append(key)
         out = list(odds) if any(left[:4]) else [0] * 4
         if sure: out = [0, 0, sum(out[:3]), out[3]]
@@ -272,7 +273,7 @@ class Levels(shop.Shop):
             if have < 1: raise Refused(409, 'no pack')
             for_gun = body.get('gun') if self.rules['crates'][crate].get('pick') else None
             if self.rules['crates'][crate].get('pick') and (not isinstance(for_gun, str) or for_gun not in self.unlocks or for_gun == 'knife'): raise Refused(400, 'for which gun')
-            odds, left = self.chances(player, crate, for_gun, dry >= self.rules['sure_after'] - 1, None, body.get('knives') is True)   # an older game could not show one
+            odds, left = self.chances(player, crate, for_gun, dry >= self.rules['sure_after'] - 1, None, body.get('knives') is True, () if body.get('new_guns') is True else ('deagle', 'marksman'))   # an older game could not show one
             if not sum(odds): raise Refused(409, 'you have it all')
             rarity = LUCK.choices(range(len(odds)), odds)[0]
             often = {g for g, in self.db.execute('select gun from guns where player=? and kills>0 order by kills desc limit 3', (player,))}   # the three guns they play most come up more

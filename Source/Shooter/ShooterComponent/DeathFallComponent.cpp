@@ -51,6 +51,7 @@ FVector UDeathFallComponent::PushOf(const AShooterCharacter& Victim, const ACont
 	case (uint8)EWeaponType::EWT_LMG: Speed = 330.f; break;
 	case AShooterCharacter::CauseKnife: Speed = 190.f; break;
 	case (uint8)EWeaponType::EWT_SniperRifle: Speed = 480.f; break;
+	case (uint8)EWeaponType::EWT_Marksman: Speed = 380.f; break;
 	case (uint8)EWeaponType::EWT_ShotGun: Speed = FMath::GetMappedRangeValueClamped(FVector2f(300.f, 1500.f), FVector2f(560.f, 280.f), Far); break;
 	default: break;
 	}

@@ -23,7 +23,7 @@ public:
 	static void Throw(const AWeapon* Gun);
 
 private:
-	enum EKind { Nine, FortyFive, Rifle, Kalashnikov, Sniper, Shotgun, Link, NumKinds };
+	enum EKind { Nine, FortyFive, Rifle, Kalashnikov, Sniper, Shotgun, Link, Fifty, Rimmed, NumKinds };
 	/** How a gun throws them: to its right, up and forward in cm/s, turns a second */
 	struct FWay { const TCHAR* Gun; EKind Kind; float Aside, Up, Ahead, Turns; };
 	static const FWay Ways[];

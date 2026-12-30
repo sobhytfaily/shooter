@@ -33,6 +33,7 @@ namespace
 		case EWeaponType::EWT_AssualtRifle:  return Range < 600.f ? 6.f : (Range < 3000.f ? 6.5f : 5.5f);
 		case EWeaponType::EWT_LMG:           return Range < 600.f ? 5.f : (Range < 3500.f ? 7.f : 5.5f);
 		case EWeaponType::EWT_ShotGun:       return Range < 700.f ? 9.f : (Range < 1200.f ? 4.f : 1.f);
+		case EWeaponType::EWT_Marksman:      return Range > 1800.f ? 8.f : (Range > 700.f ? 6.f : 3.f);
 		case EWeaponType::EWT_SniperRifle:   return Range > 2200.f ? 9.f : (Range > 700.f ? 5.f : 2.f);
 		case EWeaponType::EWT_RocketLuncher: return Range < 500.f ? 3.f : (Range < 3000.f ? 7.f : 5.f);
 		case EWeaponType::EWT_GranadeLuncher: return Range < 500.f ? 3.f : (Range < 2500.f ? 6.f : 5.f);
@@ -257,7 +258,7 @@ bool UBotBrainComponent::TryStartFetch(AShooterCharacter* Pawn, AShooterAIContro
 		if (const AAmmoPickUp* Ammo = Cast<AAmmoPickUp>(P))
 		{
 			EWeaponType A = Ammo->GetAmmoWeaponType();
-			if (A == EWeaponType::EWT_AssualtRifle && Prim == EWeaponType::EWT_LMG) A = EWeaponType::EWT_LMG;   // rifle rounds fit the belt
+			if (bHasWeapon && A != Prim && !(bHasSec && A == Sec) && RoundsFit(A, Prim)) A = Prim;
 			if (bHasWeapon && A == Prim)
 			{
 				const float Need = Carried <= 0 ? 1.f : FMath::Clamp(1.f - Carried / (float)FMath::Max(Cap * 3, 30), 0.f, 1.f);

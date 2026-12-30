@@ -1222,6 +1222,7 @@ namespace Inspecting
 		case EWeaponType::EWT_LMG: return bOver ? HeavyOver : Heavy;
 		case EWeaponType::EWT_ShotGun: return bOver ? PumpOver : Pump;
 		case EWeaponType::EWT_SniperRifle: return bOver ? MarksmanOver : Marksman;
+		case EWeaponType::EWT_Marksman: return bOver ? KalashOver : Kalash;
 		case EWeaponType::EWT_AssualtRifle: return Gun.bInspectMagazine ? (bOver ? KalashOver : Kalash) : (bOver ? RifleOver : Rifle);
 		default: return bOver ? LauncherOver : Launcher;
 		}
@@ -2414,14 +2415,18 @@ void AShooterCharacter::UpdateReloadRound()
 	else if (Gun && Gun->ReloadSounds.Num() > 0)
 	{
 		// The shared clips: what the hands do is heard from the gun's own list, on every machine
-		const float Time = GetReloadTime();   // to its real end: the engine calls the clip over a quarter of a second early, and the slide of the pistol was never heard
+		float Time = GetReloadTime();   // to its real end: the engine calls the clip over a quarter of a second early, and the slide of the pistol was never heard
+		// The big pistol and the Dragunov shut their action after the shared clip is over: the hands go on by themselves (UFirstPersonRigComponent::TickWork), and at the same pace so do the slide and its sound
+		const bool bGoesOn = Time < 0.f && Gun->bEmptyReload && (Gun->IsHandCannon() || Gun->GetWeaponType() == EWeaponType::EWT_Marksman) && Gun->ReloadHeard > Gun->SlideHome() - 0.75f && Gun->ReloadHeard < Gun->SlideHome() + 0.5f && !bElimed && !Combat->WasJustCut() && !Combat->IsSwapping();
+		if (bGoesOn) Time = Gun->ReloadHeard + GetWorld()->GetDeltaSeconds() * Gun->GetWorkPace();
 		if (Time < 0.f && Gun->ReloadHeard >= 0.f) UE_LOG(LogTemp, Verbose, TEXT("[Reload] %s heard until %.2f"), *Gun->GetName(), Gun->ReloadHeard);
 		if (Time >= 0.f && Gun->ReloadHeard < 0.f) Gun->bEmptyReload = Gun->IsEmpty();
 		Gun->ReloadPulls(Time);
+		Gun->ShutSlide(Time);
 		// Shell by shell the clip jumps back to its first one
 		if (Time < Gun->ReloadHeard - 0.2f) Gun->ReloadHeard = Time;
 		const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
-		const bool bFading = !(Anim && Anim->Montage_IsPlaying(ReloadMontage));   // the hands are on their way back: heard, but no more knocks, the calm end is wanted
+		const bool bFading = !bGoesOn && !(Anim && Anim->Montage_IsPlaying(ReloadMontage));   // the hands are on their way back: heard, but no more knocks, the calm end is wanted
 		UShooterAudioSubsystem* Audio = UShooterAudioSubsystem::Get(this);
 		if (Time >= 0.f) for (const FReloadCue& Cue : Gun->ReloadSounds)
 		{
@@ -2472,7 +2477,8 @@ FName AShooterCharacter::ReloadSectionOf(const AWeapon& Gun)
 	if (Gun.HasOwnReload()) return Gun.GetReloadSection();
 	switch (Gun.GetWeaponType())
 	{
-	case EWeaponType::EWT_AssualtRifle:   return FName("Rifle");
+	case EWeaponType::EWT_AssualtRifle:
+	case EWeaponType::EWT_Marksman:       return FName("Rifle");
 	case EWeaponType::EWT_LMG:            return FName("LMG");
 	case EWeaponType::EWT_RocketLuncher:  return FName("RocketLuncher");
 	case EWeaponType::EWT_Pistol:         return FName("Pistol");

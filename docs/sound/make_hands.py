@@ -5,13 +5,15 @@
 import glob, os, unreal
 E, TO = unreal.EditorAssetLibrary, '/Game/Sound/Hands'
 ROOT = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()) + 'SourceAudio/Pro/out/'
-KEEP = ('attenuation_settings', 'sound_class_object', 'priority', 'virtualization_mode', 'loading_behavior', 'volume', 'pitch', 'looping')
+KEEP = ('attenuation_settings', 'concurrency_set', 'sound_class_object', 'priority', 'virtualization_mode', 'loading_behavior', 'volume', 'pitch', 'looping')
 def log(*a): unreal.log_warning('[PY] ' + ' '.join(str(x) for x in a))
-jobs, was, new, bad = [], {}, [], 0
-ONLY = globals().get('ONLY', '')            # a few new ones: exec this file with ONLY = 'Magnifier'. Then nothing else is touched or taken away
-for f in sorted(glob.glob(ROOT + 'hands/SW_%s*.wav' % ONLY) + ([] if ONLY else glob.glob(ROOT + 'knife/Knife_*.wav'))):
+jobs, was, new, seen, bad = [], {}, [], set(), 0
+ONLY = globals().get('ONLY', '')            # a few new ones: exec this file with ONLY = 'Magnifier' or ('Grip_', 'Knife_Grip'). Then nothing else is touched or taken away
+for f in sorted(glob.glob(ROOT + 'hands/SW_*.wav') + glob.glob(ROOT + 'knife/Knife_*.wav')):
+    if ONLY and not os.path.basename(f).replace('SW_', '').startswith(ONLY): continue
     n = os.path.basename(f)[:-4]; path = TO + '/' + n
-    for d in ('/Game/Sound/Knife', '/Game/Sound/Pro'):
+    seen.add(n)
+    for d in ('/Game/Sound/Knife', '/Game/Sound/Pro', TO):
         if E.does_asset_exist(d + '/' + n): path = d + '/' + n; s = unreal.load_asset(path); was[path] = {k: s.get_editor_property(k) for k in KEEP}
     if path not in was: new.append(path)
     t = unreal.AssetImportTask()
@@ -28,7 +30,6 @@ for path, old in was.items():
     for k, v in old.items():
         if s.get_editor_property(k) != v: s.set_editor_property(k, v)
     bad += not E.save_loaded_asset(s, False)
-names = {p.rsplit('/', 1)[1] for p in new}
 for a in [] if ONLY else unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_path(TO):
-    if str(a.asset_name) not in names: log('no longer made', a.asset_name, E.delete_asset(str(a.package_name)))
+    if str(a.asset_name) not in seen: log('no longer made', a.asset_name, E.delete_asset(str(a.package_name)))
 log('hands', len(new), 'onto their own', len(was), 'not saved', bad)

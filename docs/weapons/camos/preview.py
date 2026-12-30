@@ -32,7 +32,7 @@ float ppow(float a,float b){return exp2(b*log2(max(abs(a),1e-7)));} vec3 ppow(ve
 HELP
 void main(){ vec2 z=gl_FragCoord.xy; float px=z.x<700.?13.:z.x<1400.?13.:44.; vec2 v0=vec2(mod(z.x,700.),z.y); vec2 q=v0/px+(px>20.?vec2(24.,5.):vec2(-14.,-5.)); bool act=z.x>=700.; 
 vec4 Frame=vec4(-25,66,-7,19); vec2 Heart=vec2(10,8); float Size=1.,Big_=1.; float u=saturate((q.x+25.)/91.),w=saturate((q.y+7.)/26.),t=T; float cyl=(q.y-7.)/14.; vec3 n=normalize(vec3(1.,.10*sin(q.x*.35),cyl*.75)); vec3 p=vec3(2.6-cyl*cyl,q); vec3 look=normalize(vec3(1.,-.02*(q.x-8.),.25)); float f=1.-saturate(dot(n,look));
-float Heat=act?Live.x:0.,Streak=act?Live.y:0.,Rounds=act?Live.z:1.,Health=act?Live.w:1.,Head=0.,Kill=0.,Frost=act?1.:.6,Beat=T; vec3 Plain=vec3(.12); float l=.85; vec3 C=Plain,E=vec3(0); float R=.6,M=0.,Hgt=0.;
+float Heat=act?Live.x:0.,Streak=act?Live.y:0.,Rounds=act?Live.z:1.,Health=act?Live.w:1.,Head=0.,Kill=0.,Frost=act?1.:.6,Beat=T; vec3 Plain=vec3(.12); float l=.85; vec3 C=Plain,E=vec3(0); float R=.6,M=0.,Hgt=0.,Gloss=0.,Veil=.25;
 {
 CODE
 }

@@ -74,6 +74,7 @@ A = {
  'Mag_Glock_Ext': ('More rounds before you reload', dict(rounds=1.5, reload=.90, aim=.97, move=.99)), 'Mag_Sniper_Ext': ('More rounds before you reload', dict(rounds=1.6, reload=.88, aim=.96, move=.99)),
  'Mag_AR_Drum': ('Twice the rounds. Heavy, slow to reload', dict(rounds=2, reload=.76, aim=.89, move=.96)), 'Mag_AK_Drum': ('Twice the rounds. Heavy, slow to reload', dict(rounds=2, reload=.76, aim=.89, move=.96)),
  'Mag_SMG_Drum': ('Twice the rounds. Heavy, slow to reload', dict(rounds=2, reload=.76, aim=.89, move=.96)), 'Mag_Glock_Drum': ('Twice the rounds. Heavy, slow to reload', dict(rounds=2, reload=.76, aim=.87, move=.96)),
+ 'Mag_Deagle_Ext': ('More rounds before you reload', dict(rounds=10/7, reload=.90, aim=.97, move=.99)), 'Mag_Dragunov_Ext': ('More rounds before you reload', dict(rounds=1.5, reload=.88, aim=.96, move=.99)),
  'Mag_LMG_Box': ('Longest fire without reloading. Very heavy', dict(rounds=1.5, reload=.82, aim=.93, move=.96)), 'Mag_Shotgun_Tube': ('More shells before you reload', dict(rounds=1.25, aim=.95, move=.98)),
  # stocks: they replace the gun's own
  'Stock_AR_None': ('Fastest M4 there is, but it kicks hard', dict(aim=1.17, move=1.04, up=1.26, side=1.22)),

@@ -11,9 +11,11 @@
 #include "Materials/MaterialInterface.h"
 #include "Particles/ParticleSystem.h"
 #include "Particles/ParticleSystemComponent.h"
+#include "ProceduralMeshComponent.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/Weapon.h"
 #include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMarks, Log, All);
@@ -43,6 +45,16 @@ AShotMarks::AShotMarks()
 	Dust = Make(TEXT("Dust"), TEXT("/Engine/BasicShapes/Plane"), TEXT("/Game/BluePrints/Weapon/Marks/M_Dust"));
 	Chips = Make(TEXT("Chips"), TEXT("/Engine/BasicShapes/Cube"), TEXT("/Game/BluePrints/Weapon/Marks/M_Chip"));
 	Lines = Make(TEXT("Lines"), TEXT("/Engine/BasicShapes/Plane"), TEXT("/Game/BluePrints/Weapon/Marks/M_Streak"));
+	Smoke = Make(TEXT("Smoke"), TEXT("/Engine/BasicShapes/Plane"), TEXT("/Game/BluePrints/Weapon/Marks/M_GunSmoke"));
+	Veil = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Veil"));
+	Veil->SetupAttachment(RootComponent);
+	Veil->SetMaterial(0, ConstructorHelpers::FObjectFinder<UMaterialInterface>(TEXT("/Game/BluePrints/Weapon/Marks/M_SmokeVeil")).Object);
+	Veil->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Veil->SetGenerateOverlapEvents(false);
+	Veil->SetCanEverAffectNavigation(false);
+	Veil->SetCastShadow(false);
+	Veil->SetReceivesDecals(false);
+	Puffs.SetNum(NumPuffs);
 	DustBits.SetNum(NumBits);
 	ChipBits.SetNum(NumBits);
 	PrimaryActorTick.bCanEverTick = true;
@@ -54,8 +66,8 @@ void AShotMarks::Burst(const FVector& At, const FVector& Out, ESurface Surface, 
 	// Broken stone is paler than its wall: that is what makes the dust show
 	static const FLinearColor DustColour[] = { FLinearColor(0.72f, 0.64f, 0.54f), FLinearColor(0.5f, 0.5f, 0.5f), FLinearColor(0.6f, 0.45f, 0.3f), FLinearColor(0.75f, 0.82f, 0.85f), FLinearColor(0.74f, 0.52f, 0.32f) };
 	static const FLinearColor ChipColour[] = { FLinearColor(0.5f, 0.42f, 0.34f), FLinearColor(0.25f, 0.25f, 0.27f), FLinearColor(0.34f, 0.2f, 0.1f), FLinearColor(0.7f, 0.85f, 0.9f), FLinearColor(0.5f, 0.3f, 0.16f) };
-	const int32 Puffs = bFull ? 4 : 1, Bits = bFull ? 6 : 2;
-	for (int32 i = 0; i < Puffs; ++i)
+	const int32 Clouds = bFull ? 4 : 1, Bits = bFull ? 6 : 2;
+	for (int32 i = 0; i < Clouds; ++i)
 	{
 		FBit& Bit = DustBits[NextDust];
 		NextDust = (NextDust + 1) % NumBits;
@@ -103,6 +115,249 @@ void AShotMarks::Gas(const UObject* Context, const FVector& At, const FVector& S
 	Bit.Colour = FLinearColor(0.62f, 0.62f, 0.62f);
 	Bit.Turn = FQuat(FVector::UpVector, FMath::FRandRange(0.f, UE_TWO_PI));
 	Me->SetActorTickEnabled(true);
+}
+
+AShotMarks::FPuff& AShotMarks::NewPuff()
+{
+	FPuff& Puff = Puffs[NextPuff];
+	NextPuff = (NextPuff + 1) % NumPuffs;
+	Puff = FPuff();
+	Puff.Age = 0.f;
+	Puff.Turn = FMath::FRandRange(0.f, UE_TWO_PI);
+	Puff.Which = FMath::FRand();
+	return Puff;
+}
+
+void AShotMarks::Prepare(UWorld* World)
+{
+	if (World && World->IsGameWorld() && !World->bIsTearingDown && World->GetNetMode() != NM_DedicatedServer && !TActorIterator<AShotMarks>(World)) World->SpawnActor<AShotMarks>();
+}
+
+void AShotMarks::GunBlast(const AWeapon* Gun, float Size)
+{
+	UWorld* World = Gun ? Gun->GetWorld() : nullptr;
+	if (World == nullptr || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer) return;
+	TActorIterator<AShotMarks> It(World);
+	AShotMarks* Me = It ? *It : World->SpawnActor<AShotMarks>();
+	if (Me == nullptr) return;
+	const FVector At = Gun->GetEffectTransform(Gun->GetMuzzleTip()).GetLocation();
+	const AShooterCharacter* Holder = Cast<AShooterCharacter>(Gun->GetOwner());
+	const FVector Way = Holder ? Holder->GetBaseAimRotation().Vector() : Gun->GetActorForwardVector();
+	const FVector Aside = FVector::CrossProduct(FVector::UpVector, Way).GetSafeNormal();
+	auto R = [](float A, float B) { return FMath::FRandRange(A, B); };
+	const float Thin = Holder && Holder->IsAimingConst() && Holder->IsLocallyControlled() ? 0.6f : 1.f;   // it hangs right behind the sights: whoever aims has to see the target for the next shot
+	// As in slow motion films of the real one: a ball of fire for a blink, and right after it clear air with hardly a haze in it
+	for (int32 i = 0; i < 9; ++i)
+	{
+		FPuff& Puff = Me->NewPuff();
+		const float Far = i / 8.f;
+		Puff.Life = R(0.3f, 0.42f) * FMath::Lerp(1.f, Thin, 0.5f);
+		Puff.At = At + Way * (2.f + 9.f * Far);
+		Puff.Speed = FMath::VRandCone(Way, 0.14f) * (70.f + 640.f * Far) * R(0.85f, 1.15f);
+		Puff.From = 9.f + 9.f * Far;
+		Puff.To = R(46.f, 58.f) + 26.f * Far;
+		Puff.Strength = 0.12f * Size * Thin;
+		Puff.Glow = 2.4f * Size;
+		Puff.Spin = R(-0.6f, 0.6f);
+	}
+	FBarrel* Hot = Me->Barrels.FindByPredicate([Gun](const FBarrel& Each) { return Each.Gun == Gun; });
+	if (Hot == nullptr) Hot = &Me->Barrels.AddDefaulted_GetRef();
+	Hot->Gun = Gun;
+	Hot->Age = 0.f;
+	Hot->Seed = FMath::FRandRange(0.f, 50.f);
+	// The shot blows away what still hangs in front of the barrel
+	for (int32 i = 0; i < Hot->Wisps.Num(); ++i)
+	{
+		FWisp& Wisp = Hot->Wisps[i];
+		Wisp.Strength *= FMath::Min(1.f, (Hot->Wisps.Num() - 1 - i) / 7.f);   // it runs out here: no line from the old smoke to the new
+		const float Near = FMath::Exp(-(float)FVector::Dist(Wisp.At, At) / 22.f);
+		Wisp.Speed += Way * 70.f * Near;
+		Wisp.Fade = FMath::Lerp(3.f, 16.f, Near);
+	}
+	Hot->Size = Size;
+	Me->SetActorTickEnabled(true);
+}
+
+void AShotMarks::DrawSmoke(const FVector& Eye, float DeltaTime, bool& bAny)
+{
+	TArray<FTransform> Shown;
+	TArray<float> Data;
+	TArray<const FPuff*, TInlineAllocator<NumPuffs>> InOrder;
+	for (FPuff& Puff : Puffs)
+	{
+		if (Puff.Age >= Puff.Life) continue;
+		Puff.Age += DeltaTime;
+		Puff.Speed *= FMath::Exp(-7.5f * DeltaTime);   // stops in the air within a hand's breadth
+		Puff.Speed.Z += 14.f * DeltaTime;
+		Puff.At += Puff.Speed * DeltaTime;
+		Puff.Turn += Puff.Spin * DeltaTime;
+		if (Puff.Age < Puff.Life) InOrder.Add(&Puff);
+	}
+	InOrder.Sort([&Eye](const FPuff& A, const FPuff& B) { return FVector::DistSquared(A.At, Eye) > FVector::DistSquared(B.At, Eye); });   // far ones first
+	for (const FPuff* Puff : InOrder)
+	{
+		const float Share = Puff->Age / Puff->Life, Wide = FMath::Lerp(Puff->From, Puff->To, FMath::Sqrt(Share));
+		Shown.Add(FTransform(FRotationMatrix::MakeFromZ(Eye - Puff->At).ToQuat() * FQuat(FVector::UpVector, Puff->Turn), Puff->At, FVector(Wide / 100.f)));
+		// Nothing right in front of the eye: running into the own smoke would be a grey wall
+		const float Near = FMath::SmoothStep(14.f, 45.f, (float)FVector::Dist(Puff->At, Eye));
+		Data.Append({ Puff->Strength * FMath::Min(1.f, 0.35f + Share * 14.f) * FMath::Square(1.f - Share) * Near, Share, Puff->Glow * FMath::Square(FMath::Max(0.f, 1.f - Puff->Age / 0.085f)), Puff->Which });
+	}
+	bAny |= Shown.Num() > 0;
+	Show(Smoke, Shown, Data);
+}
+
+void AShotMarks::DrawVeil(const FVector& Eye, float DeltaTime, bool& bAny)
+{
+	constexpr float Smokes = 1.5f, Every = 0.02f;   // how long the barrel smokes after a shot, and how far apart in time the points of the ribbon are
+	constexpr int32 Between = 3, Strands = 3;       // steps drawn from point to point, and ribbons lying over each other
+	const double Now = GetWorld()->GetTimeSeconds();
+	TArray<FVector> Points, Normals;
+	TArray<FVector2D> UV0, UV1, UV2, UV3;
+	auto Row = [&](const FVector& At, const FVector& Half, float Along, float Strength, float Seed, float Share)
+	{
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			Points.Add(At + Half * (Side ? 1.0 : -1.0));
+			UV0.Add(FVector2D(Side, Along));
+			UV1.Add(FVector2D(Strength, Seed));
+			UV2.Add(FVector2D(Share, 0.0));
+		}
+	};
+	for (int32 i = Barrels.Num() - 1; i >= 0; --i)
+	{
+		FBarrel& Hot = Barrels[i];
+		Hot.Age += DeltaTime;
+		Hot.Clock += DeltaTime;
+		for (FWisp& Wisp : Hot.Wisps)
+		{
+			Wisp.Age += DeltaTime;
+			Wisp.Strength *= FMath::Exp(-Wisp.Fade * DeltaTime);
+			// What pushed it out is spent soon, then the warm smoke climbs. The air that bends it is the same for its neighbours: the ribbon curls, it never tears
+			Wisp.Speed.X *= FMath::Exp(-4.5f * DeltaTime);
+			Wisp.Speed.Y *= FMath::Exp(-4.5f * DeltaTime);
+			Wisp.Speed.Z = FMath::Lerp(34.0, Wisp.Speed.Z, (double)FMath::Exp(-4.f * DeltaTime));
+			const float Lift = Wisp.At.Z * 0.045f - Now * 1.1f, Loose = FMath::Min(1.f, Wisp.Age * 2.2f);
+			const FVector Air(FMath::PerlinNoise1D(Lift + Hot.Seed) + 0.5f * FMath::PerlinNoise1D(Lift * 2.3f + Hot.Seed + 9.f), FMath::PerlinNoise1D(Lift + Hot.Seed + 37.f) + 0.5f * FMath::PerlinNoise1D(Lift * 2.3f + Hot.Seed + 71.f), 0.f);
+			Wisp.At += (Wisp.Speed + Air * 26.f * Loose) * DeltaTime;
+		}
+		// Smoke spreads: a sharp bend from the kick of the gun rounds itself off
+		const double Even = 1.0 - FMath::Exp(-16.0 * DeltaTime);
+		FVector Was = Hot.Wisps.Num() > 0 ? Hot.Wisps[0].At : FVector::ZeroVector;
+		for (int32 w = 1; w < Hot.Wisps.Num() - 1; ++w)
+		{
+			const FVector Mine = Hot.Wisps[w].At;
+			Hot.Wisps[w].At = FMath::Lerp(Mine, (Was + Hot.Wisps[w + 1].At) * 0.5, Even);
+			Was = Mine;
+		}
+		int32 Gone = 0;
+		while (Gone < Hot.Wisps.Num() && Hot.Wisps[Gone].Age >= Hot.Wisps[Gone].Life) ++Gone;
+		if (Gone > 0) Hot.Wisps.RemoveAt(0, Gone);
+		const AWeapon* Gun = Hot.Gun.Get();
+		const bool bSmokes = Gun && Hot.Age < Smokes && !Gun->IsHidden();
+		if (!bSmokes && Hot.Wisps.Num() < 2) { Barrels.RemoveAtSwap(i); continue; }
+		bAny = true;
+		TArray<FWisp> Line = Hot.Wisps;
+		if (bSmokes)
+		{
+			const FTransform Tip = Gun->GetMuzzleTip();
+			const FVector At = Gun->GetEffectTransform(Tip).GetLocation();
+			const FVector Way = (At - Gun->GetEffectTransform(FTransform(Tip.GetRotation(), Tip.GetLocation() - Gun->GetWeaponMesh()->GetComponentQuat().GetAxisY() * 10.0)).GetLocation()).GetSafeNormal();
+			const AShooterCharacter* Holder = Cast<AShooterCharacter>(Gun->GetOwner());
+			const FVector With = Holder ? Holder->GetVelocity() * 0.35 : FVector::ZeroVector;
+			const bool bSights = Holder && Holder->IsAimingConst() && Holder->IsLocallyControlled();   // the shooter has to see past it
+			const float Left = 1.f - Hot.Age / Smokes;
+			if (Hot.Wisps.Num() == 0 || Hot.WasWay.IsZero()) { Hot.Was = At; Hot.WasWay = Way; Hot.WasWith = With; }
+			auto Leave = [&](float Back)   // Back: 0 now, 1 at the last frame
+			{
+				FWisp New;
+				const FVector Dir = FMath::Lerp(Way, Hot.WasWay, Back);
+				New.Age = Back * DeltaTime;
+				New.Speed = Dir * (22.f + 150.f * FMath::Square(Left)) + FMath::Lerp(With, Hot.WasWith, Back);
+				New.At = FMath::Lerp(At, Hot.Was, Back) + New.Speed * New.Age;
+				New.Life = 0.55f + 0.5f * Left;
+				New.Strength = FMath::SmoothStep(0.f, 0.1f, Hot.Age) * FMath::SmoothStep(0.f, 0.6f, Left) * Hot.Size * (bSights ? 0.5f : 1.f);
+				New.Born = Hot.Clock - New.Age;
+				return New;
+			};
+			for (Hot.Owed += DeltaTime; Hot.Owed >= Every; Hot.Owed -= Every) Hot.Wisps.Add(Leave(FMath::Clamp((Hot.Owed - Every) / FMath::Max(DeltaTime, 0.001f), 0.f, 1.f)));
+			Line = Hot.Wisps;
+			Line.Add(Leave(0.f));   // it always begins at the barrel, wherever that has moved to
+			Hot.Was = At;
+			Hot.WasWay = Way;
+			Hot.WasWith = With;
+		}
+		// How dense it is at each point. The same smoke drawn out over a longer way is thinner; where it turns back on itself it would show an edge
+		TArray<float> Thick;
+		Thick.Init(1.f, Line.Num());
+		for (int32 p = 0; p < Line.Num(); ++p)
+		{
+			const FVector Before = Line[p].At - Line[FMath::Max(p - 1, 0)].At, After = Line[FMath::Min(p + 1, Line.Num() - 1)].At - Line[p].At;
+			const FVector Come = Line[p].At - Line[FMath::Max(p - 4, 0)].At, Go = Line[FMath::Min(p + 4, Line.Num() - 1)].At - Line[p].At;
+			const float Drawn = (Before.Size() + After.Size()) * 0.5f / Every, Bend = Come.IsNearlyZero(0.05) || Go.IsNearlyZero(0.05) ? 1.f : (float)(Come.GetSafeNormal() | Go.GetSafeNormal());
+			Thick[p] = Line[p].Strength * FMath::Clamp(105.f / FMath::Max(Drawn, 1.f), 0.12f, 1.f) * FMath::SmoothStep(-0.2f, 0.75f, Bend) * FMath::Min(1.f, p / 6.f);
+		}
+		for (int32 Round = 0; Round < 3; ++Round)
+		{
+			const TArray<float> Raw = Thick;
+			for (int32 p = 0; p < Raw.Num(); ++p) Thick[p] = (Raw[FMath::Max(p - 1, 0)] + 2.f * Raw[p] + Raw[FMath::Min(p + 1, Raw.Num() - 1)]) * 0.25f;
+		}
+		if (Line.Num() < 2 || Points.Num() / 2 + (Line.Num() * Between + 2) * Strands > VeilRows) continue;
+		for (int32 Strand = 0; Strand < Strands; ++Strand)
+		{
+			FVector WasSide = FVector::ZeroVector;
+			const float Mine = Hot.Seed + Strand * 13.7f;
+			for (int32 p = 0; p < Line.Num() - 1; ++p)
+			{
+				const FWisp &P0 = Line[FMath::Max(p - 1, 0)], &P1 = Line[p], &P2 = Line[p + 1], &P3 = Line[FMath::Min(p + 2, Line.Num() - 1)];
+				const int32 Last = p == Line.Num() - 2 ? Between : Between - 1;
+				for (int32 Step = 0; Step <= Last; ++Step)
+				{
+					const float T = Step / (float)Between, Age = FMath::Lerp(P1.Age, P2.Age, T), Share = FMath::Clamp(Age / FMath::Lerp(P1.Life, P2.Life, T), 0.f, 1.f), Born = FMath::Lerp(P1.Born, P2.Born, T);
+					FVector At = FMath::CubicInterp(P1.At, (P2.At - P0.At) * 0.5, P2.At, (P3.At - P1.At) * 0.5, (double)T);
+					const FVector Dir = FMath::CubicInterpDerivative(P1.At, (P2.At - P0.At) * 0.5, P2.At, (P3.At - P1.At) * 0.5, (double)T).GetSafeNormal();
+					const FVector Look = (Eye - At).GetSafeNormal();
+					FVector Side = FVector::CrossProduct(Dir, Look);
+					if (!WasSide.IsZero())
+					{
+						if ((Side | WasSide) < 0.0) Side = -Side;
+						Side = FMath::Lerp(WasSide, Side, 0.22);   // seen end on it has no side of its own: it keeps the one before
+					}
+					Side = Side.GetSafeNormal(UE_SMALL_NUMBER, FVector::CrossProduct(FVector::UpVector, Look).GetSafeNormal());
+					WasSide = Side;
+					// Wide where it is old. A sheet that turns as it climbs: narrow and dense seen from its edge, wide and nearly clear from its face
+					const float Open = 0.5f + 0.5f * FMath::Sin(Born * (5.1f + Strand) + Mine + Age * 1.7f), Full = 1.1f + (Strand == 0 ? 17.f : 10.f) * FMath::Pow(Age, 1.15f);
+					const float Wide = Full * FMath::Lerp(0.4f, 1.f, Open);
+					At += Side * (Strand == 0 ? 0.f : Full * 0.55f * FMath::PerlinNoise1D(Born * 2.6f + Mine) * FMath::Min(1.f, Age * 4.f));
+					const float Near = FMath::SmoothStep(14.f, 45.f, (float)FVector::Dist(At, Eye));
+					const float Dense = (Strand == 0 ? 0.78f : 0.5f) * FMath::Lerp(1.25f, 0.75f, Open) * FMath::Lerp(Thick[p], Thick[p + 1], T) * FMath::Pow(1.f - Share, 1.1f) * FMath::SmoothStep(0.f, 0.03f, Age + 0.012f) * Near;
+					const bool bEnd = (p == 0 && Step == 0) || (p == Line.Num() - 2 && Step == Last);
+					Row(At, Side * Wide * 0.5, Born * 3.f, Dense, Mine, Share);
+					if (bEnd) Row(At, Side * Wide * 0.5, Born * 3.f, Dense, Mine, Share);   // twice: the piece to the next ribbon has no width, so nothing is drawn
+				}
+			}
+		}
+	}
+	const bool bShow = Points.Num() > 0;
+	if (Veil->IsVisible() != bShow) Veil->SetVisibility(bShow);
+	if (!bShow) return;
+	// Always as many as were made at the start, the rest lies on one spot
+	const FVector Rest = Points.Last();
+	while (Points.Num() < VeilRows * 2) { Points.Add(Rest); UV0.Add(FVector2D::ZeroVector); UV1.Add(FVector2D::ZeroVector); UV2.Add(FVector2D::ZeroVector); }
+	Veil->UpdateMeshSection(0, Points, Normals, UV0, UV1, UV2, UV3, TArray<FColor>(), TArray<FProcMeshTangent>());
+}
+
+void AShotMarks::BeginPlay()
+{
+	Super::BeginPlay();
+	// Its material is set before the first shot, so the card can get ready
+	TArray<FVector> Points;
+	TArray<FVector2D> UV;
+	TArray<int32> Corners;
+	Points.Init(GetActorLocation(), VeilRows * 2);
+	UV.Init(FVector2D::ZeroVector, VeilRows * 2);
+	for (int32 i = 0; i < VeilRows - 1; ++i) Corners.Append({ i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3 });
+	Veil->CreateMeshSection(0, Points, Corners, TArray<FVector>(), UV, UV, UV, TArray<FVector2D>(), TArray<FColor>(), TArray<FProcMeshTangent>(), false);
+	Veil->SetVisibility(false);
 }
 
 void AShotMarks::Bleed(const FVector& At, const FVector& Way, float Scale, bool bFull)
@@ -209,6 +464,8 @@ void AShotMarks::Tick(float DeltaTime)
 	bool bAny = false;
 	Draw(Dust, DustBits, true, Eye, DeltaTime, bAny);
 	Draw(Chips, ChipBits, false, Eye, DeltaTime, bAny);
+	DrawSmoke(Eye, DeltaTime, bAny);
+	DrawVeil(Eye, DeltaTime, bAny);
 	int32 Wide = 0, High = 0;
 	if (Viewer) Viewer->GetViewportSize(Wide, High);
 	DrawStreaks(Eye, Viewer && Viewer->PlayerCameraManager ? 2.f * FMath::Tan(FMath::DegreesToRadians(Viewer->PlayerCameraManager->GetFOVAngle() * 0.5f)) / FMath::Max(Wide, 640) : 0.001f, DeltaTime, bAny);

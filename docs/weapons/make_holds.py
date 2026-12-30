@@ -9,10 +9,10 @@
 #   python make_holds.py lay        only puts these two fingers into the holds that are there
 #   python make_holds.py move BP_Pistol 0 1.4 2.2      moves the whole right arm on that gun (cm, gun axes), then lay. The game never learns the right hand
 #     anew, so a log made later has the moved hand in it already
-#   python make_holds.py fit        writes the hands that fit_fingers.js fitted (Saved/Grips/fit) into the holds: this is how the five-finger hands hold a gun.
+#   python make_holds.py fit BP_X   writes the hands that fit_fingers.js fitted (Saved/Grips/fit) into the holds: this is how the five-finger hands hold a gun.
 #     lay and move are from before that; never use them on a fitted hold
 import glob, json, math, os, re, sys
-GUNS = ['BP_AK', 'BP_AssualtRifle', 'BP_SMG', 'BP_LMG', 'BP_SniperRifle', 'BP_shotgun', 'BP_Pistol', 'BP_Glock', 'BP_RocketLuncher', 'BP_GranadeLuncher']
+GUNS = ['BP_AK', 'BP_AssualtRifle', 'BP_SMG', 'BP_LMG', 'BP_SniperRifle', 'BP_shotgun', 'BP_Pistol', 'BP_Glock', 'BP_RocketLuncher', 'BP_GranadeLuncher', 'BP_DesertEagle', 'BP_Dragunov']
 if sys.argv[1] == 'script':
     print('0.3 calm 1\n1 tp -9000 7900 100\n1.2 look 0 180\n2 tap V\n2.4 giveme BP_AK\n3.2 tap One')   # the first gun goes to the back
     t = 4.6
@@ -46,7 +46,10 @@ if sys.argv[1] == 'fit':
         m = re.search(r'TEXT\("(\w+)"\), \{ (.*?) \}, \{ (.*?) \}', l)
         if m: rows[gun][m[1]] = [float(x.strip(' f')) for x in (m[2] + ',' + m[3]).split(',')]
     done = 0
+    ONLY = sys.argv[2:]   # names: only these guns. The others were made smaller after their fit (resize_hold.js): without names their approved holds are lost
+    if not ONLY: sys.exit('say which guns: make_holds.py fit BP_X ...')
     for f in sorted(glob.glob(os.path.join(HERE, '..', '..', 'Saved', 'Grips', 'fit', '*.json'))):
+        if os.path.basename(f)[:-5].split('@')[0] not in ONLY: continue
         for fit in json.load(open(f)).values():
             gun = (fit['gun'][:-2], '' if fit['kind'] == 'None' else fit['kind']); base = rows[(gun[0], '')]; new = {b: v[:] for b, v in base.items()}
             for side in 'lr':   # the arm goes along with its hand; the game bends the elbow itself
