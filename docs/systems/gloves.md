@@ -4,7 +4,7 @@ Fourteen pairs in three cuts (Driver, Sport, Moto), colours and materials only, 
 
 ## Rules
 - "gloves" is kept like a gun whose camo is the pair, the same way as "knife": in the setups, in every class and on the levels server. None = the soldier's own (STANDARD).
-- They only come out of packs, look MYTHIC like the knives, and a pair is never won twice: Standard 0.8 %, Match Grade 2 %, Custom Shop 4 %, on top of the knife's own odds. All pairs are equally likely.
+- They only come out of packs, look MYTHIC like the knives, and a pair is never won twice: Standard 0.4 %, Match Grade 1 %, Custom Shop 2 %, the same as the knives and on top of the knife's own odds (until 2027-01-01 it was double that). All pairs are equally likely.
 - A game that does not know them never gets one: it has to send `gloves: true` (`docs/levels/server/levels.py`). The server is updated first, then the game.
 - All cuts end under the sleeve.
 - They change nothing about play.

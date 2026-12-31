@@ -5,7 +5,7 @@ Happy New Year! 2027 starts with gloves, and with fixes for the things you repor
 
 Gloves
 * 14 Gloves: Leather, sport and motorcycle gloves in colors and patterns, from plain Cognac to the tiger stripes of Bengal.
-* Where to Get Them: Only in packs, and rare: 0.8% in Standard, 2% in Match Grade and 4% in Custom Shop. You never get the same one twice.
+* Where to Get Them: Only in packs, and rare: 0.4% in Standard, 1% in Match Grade and 2% in Custom Shop. You never get the same one twice.
 * Seen by Everyone: Other players see your gloves too.
 
 Gameplay

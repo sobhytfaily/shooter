@@ -33,8 +33,8 @@ RULES = {
     'gun_level_coins': 0, 'gun_level_coins_every': 10,   # and for every so many levels of a gun
     'task_coins': [20, 30, 50],   # brass for each task of the day, twice as much on days that are worth two packs
     # What brass buys. Only this list says what there is, what it costs and what the chances are: common, rare, epic, legendary
-    'crates': {'standard': {'name': 'Standard', 'price': 100, 'odds': [62, 27, 8, 3], 'knife': 0.4, 'gloves': 0.8}, 'match': {'name': 'Match Grade', 'price': 250, 'odds': [10, 62, 20, 8], 'knife': 1.0, 'gloves': 2.0},
-               'custom': {'name': 'Custom Shop', 'price': 400, 'odds': [5, 47, 33, 15], 'knife': 2.0, 'gloves': 4.0, 'pick': True}},   # pick: the player says for which gun. knife, gloves: per cent, out of the biggest of the others, always the same: nothing makes it more or less
+    'crates': {'standard': {'name': 'Standard', 'price': 100, 'odds': [62, 27, 8, 3], 'knife': 0.4, 'gloves': 0.4}, 'match': {'name': 'Match Grade', 'price': 250, 'odds': [10, 62, 20, 8], 'knife': 1.0, 'gloves': 1.0},
+               'custom': {'name': 'Custom Shop', 'price': 400, 'odds': [5, 47, 33, 15], 'knife': 2.0, 'gloves': 2.0, 'pick': True}},   # pick: the player says for which gun. knife, gloves: per cent, out of the biggest of the others, always the same: nothing makes it more or less
     'brass_back': 0.6,          # a pack that lands on a rarity they have all of pays back this share of its price. The chances stay what they are: whoever opens many is no nearer to a legendary one with the next
     'shop': shop.RULES,
     'days_for_sure': 7,         # so many finished days, not in a row: the next pack is an epic or better

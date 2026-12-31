@@ -154,7 +154,7 @@ class Rules(unittest.TestCase):
 
     # ---------------------------------------------------------------- gloves
     def test_gloves_come_as_often_as_it_says(self):
-        for crate, rare, gun in (('standard', .8, None), ('match', 2., None), ('custom', 4., 'ar')):
+        for crate, rare, gun in (('standard', .4, None), ('match', 1., None), ('custom', 2., 'ar')):
             self.assertEqual(levels.RULES['crates'][crate]['gloves'], rare); self.s.rules['crates'][crate]['gloves'] = rare * 5
             seen = self.many_packs(crate, 700, gun, gloves=True); p = rare / 20; self.assertAlmostEqual(seen[5] / 700, p, delta=4 * (p * (1 - p) / 700) ** .5, msg=(crate, seen))
 
@@ -165,11 +165,11 @@ class Rules(unittest.TestCase):
 
     def test_glove_odds_are_told(self):
         self.s.login('dev:1'); shown = lambda i: self.s.packs('1')['crates'][i]
-        self.assertEqual([shown(i)['odds6'] for i in range(3)], [[60.8, 27, 8, 3, .4, .8], [10, 59, 20, 8, 1, 2], [5, 41, 33, 15, 2, 4]])
+        self.assertEqual([shown(i)['odds6'] for i in range(3)], [[61.2, 27, 8, 3, .4, .4], [10, 60, 20, 8, 1, 1], [5, 43, 33, 15, 2, 2]])
         self.assertEqual([shown(i)['odds5'] for i in range(3)], [[61.6, 27, 8, 3, .4], [10, 61, 20, 8, 1], [5, 45, 33, 15, 2]])   # what older games show stays true for them
         for name in ('gloves', 'knife'): self.assertNotIn(name, shown(0)); self.assertNotIn(name, shown(2)['guns6']); self.assertNotIn(name, shown(2)['guns_full'])
-        self.assertEqual(shown(2)['guns6']['ar'], [5, 41, 33, 15, 2, 4])
-        self.s.give('1', 0); self.s.db.execute('update packs set dry=9'); self.assertEqual(shown(0)['odds6'][:2] + shown(0)['odds6'][3:], [0, 0, 3, .4, .8]); self.assertAlmostEqual(sum(shown(0)['odds6']), 100, 1)
+        self.assertEqual(shown(2)['guns6']['ar'], [5, 43, 33, 15, 2, 2])
+        self.s.give('1', 0); self.s.db.execute('update packs set dry=9'); self.assertEqual(shown(0)['odds6'][:2] + shown(0)['odds6'][3:], [0, 0, 3, .4, .4]); self.assertAlmostEqual(sum(shown(0)['odds6']), 100, 1)
 
     def test_no_gloves_twice_and_none_to_choose(self):
         self.s.login('dev:1'); self.s.rules['crates']['custom'].update(gloves=100, knife=0, odds=[0, 100, 0, 0]); self.s.give('1', 20, 'custom'); got = set(); says = {'crate': 'custom', 'gun': 'ar', 'knives': True, 'gloves': True}
