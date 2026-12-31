@@ -240,12 +240,17 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 				const FVector2f Lo(FMath::Min(P.X, Q.X), FMath::Min(P.Y, Q.Y)), Hi(FMath::Max(P.X, Q.X), FMath::Max(P.Y, Q.Y));
 				Box(AllottedGeometry, LBack, C + Lo - Half, Hi - Lo + Half * 2.f, Color, Plain);
 			};
+			// A jump shot goes anywhere in the cone: the lines open as far as it reaches and the middle is empty
+			const float Air = Cross.AirShare;
+			const float LensFov = PC->PlayerCameraManager ? PC->PlayerCameraManager->GetFOVAngle() : 20.f;
+			const float Cone = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Cross.CrosshairSpreadDeg, 0.f, 60.f))) / FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(LensFov, 1.f, 170.f) * 0.5f)) * S.X * 0.5f;
+			const float Hole = Air > 0.f ? FMath::Min(Cone, 0.6f * R) : 0.f;
 			// A scope that was put on brings its own cross, on the same middle
 			const bool bOwnCross = Cross.Reticle.ToString().StartsWith(TEXT("Long"));
 			if (bOwnCross && A > 0.f)
 			{
 				FHudPaint P(AllottedGeometry, OutDrawElements, BaseFont, bHasFont);
-				P.Alpha = A;
+				P.Alpha = A * (1.f - 0.85f * Air);
 				const bool bScreen = Cross.Reticle == TEXT("LongDigital");   // glows by itself, the others are etched into the glass
 				FSightReticle::Paint(P, LBack, C, R / 150.f, Cross.Reticle, bScreen ? Cross.ReticleTone : FLinearColor(0.004f, 0.004f, 0.005f, 0.94f));
 				FSightReticle::Paint(P, LFill, C, R / 150.f, TEXT("LongDot"), Cross.ReticleTone);
@@ -253,16 +258,17 @@ int32 UMatchHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allo
 			else for (const FVector2f D : { FVector2f(1, 0), FVector2f(-1, 0), FVector2f(0, 1), FVector2f(0, -1) })
 			{
 				const bool bUp = D.Y < 0.f, bDown = D.Y > 0.f;
-				Bar(D, 0.03f * Full, 0.1f * Full, Thin, Ink);
-				Bar(D, 0.1f * Full, (bUp ? 0.97f : 0.62f) * R, Thin, Ink);
+				if (Hole < 0.1f * Full) Bar(D, FMath::Max(0.03f * Full, Hole), 0.1f * Full, Thin, Ink);
+				Bar(D, FMath::Max(0.1f * Full, Hole), FMath::Max((bUp ? 0.97f : 0.62f) * R, Hole), Thin, Ink);
 				if (!bUp) Bar(D, 0.62f * R, 0.97f * R, Thin * 3.f, Ink);
 				for (int32 i = 1; i <= 5; ++i)
 				{
+					if (0.1f * i * Full < Hole) continue;
 					const float At = Snap(0.1f * i * Full), Half = Snap((bDown ? 0.018f + 0.009f * i : i % 2 ? 0.014f : 0.024f) * Full);
 					Bar(D, At - Thin * 0.5f, At + Thin * 0.5f, Half * 2.f, Ink);
 				}
 			}
-			if (!bOwnCross) Box(AllottedGeometry, LFill, C - FVector2f(Thin * 1.5f), FVector2f(Thin * 3.f), Lit, &RoundBrush);
+			if (!bOwnCross) Box(AllottedGeometry, LFill, C - FVector2f(Thin * 1.5f), FVector2f(Thin * 3.f), Lit * FLinearColor(1.f, 1.f, 1.f, 1.f - Air), &RoundBrush);
 
 			// How far it is zoomed: clear after a change, then only faint
 			const AShooterCharacter* Viewer = Cast<AShooterCharacter>(PC->GetPawn());

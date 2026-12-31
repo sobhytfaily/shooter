@@ -141,6 +141,7 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		HitTarget = HitResult.ImpactPoint;
 		if (UKnifeComponent* Knife = Character->GetKnife()) Knife->OwnerTick(DeltaTime);
 		UpdateShotBlocked();
+		UpdateAirShare(DeltaTime);
 		SetHudCrosshairs(DeltaTime);
 		InterpFov(DeltaTime);
 		RaiseSights(DeltaTime);
@@ -185,9 +186,11 @@ void UCombatComponent::SetHudCrosshairs(float DeltaTime)
 			// With the knife in the hand nothing of the gun on the back counts: only the dot, also on the run
 			const bool bKnife = KnifeOut();
 			// Aiming: in first person the gun's own sights do the job, and the sniper has its scope. Over the shoulder keeps only the dot.
-			const bool bOwnSights = bAiming && (Character->IsInFirstPersonView() || Character->IsScoped());
+			// In the air they do not: the marks open round them. The scope opens its own cross
+			HUDPackage.AirShare = bKnife ? 0.f : GetAirShare();
+			const bool bOwnSights = bAiming && ((Character->IsInFirstPersonView() && HUDPackage.AirShare <= 0.f) || Character->IsScoped());
 			HUDPackage.bShowCrosshair = (bKnife || (EquippedWeapon && !Character->IsSprinting())) && !Character->IsElimed() && !Character->IsUsingBomb() && !Character->IsClimbing() && !bOwnSights;
-			HUDPackage.bDotOnly = bAiming || bKnife;
+			HUDPackage.bDotOnly = bKnife || (bAiming && HUDPackage.AirShare <= 0.f);   // in the air the marks open round the sights as well
 			HUDPackage.OpticAlpha = !bKnife && EquippedWeapon && EquippedWeapon->bOpticReticle && Character->FirstPersonRig ? Character->FirstPersonRig->GetSightAlpha() : 0.f;
 			HUDPackage.OpticLabel = EquippedWeapon ? EquippedWeapon->OpticLabel : FString();
 			if (EquippedWeapon) { HUDPackage.Reticle = EquippedWeapon->Reticle; HUDPackage.ReticleTone = EquippedWeapon->ReticleTone; HUDPackage.ReticleSize = EquippedWeapon->ReticleSize; }
@@ -290,14 +293,14 @@ void UCombatComponent::ServerSetAimView_Implementation(AWeapon* Gun, uint8 View)
 }
 int32 UCombatComponent::GetMagnification() const
 {
-	if (EquippedWeapon == nullptr || !bAiming || Character == nullptr) return 1;
+	if (EquippedWeapon == nullptr || !bAiming || Character == nullptr || Character->AreHandsOffSights()) return 1;
 	if (EquippedWeapon->bThroughScope) return Character->IsScoped() ? GetScopeTimes() : 1;
 	return Character->IsInFirstPersonView() ? FMath::Max(1, FCString::Atoi(*EquippedWeapon->OpticLabel)) : 1;
 }
 void UCombatComponent::InterpFov(float DeltaTime)
 {
 	if (Character == nullptr) return;
-	if (bAiming && EquippedWeapon)   // a gun that is gone while aiming: the view goes back out
+	if (bAiming && EquippedWeapon && !Character->AreHandsOffSights())   // a gun that is gone while aiming, or a reload: the view goes back out
 	{
 		const bool bShoulder = EquippedWeapon->ShoulderZoomFov > 0.f && !Character->IsInFirstPersonView();   // no scope at the eye, no scope zoom
 		// Never wider than the player's own field of view
@@ -526,6 +529,7 @@ void UCombatComponent::Fire()
 			// This shot uses the cone as it is now; then the spray blooms for the next one
 			ShotSpreadDeg = GetCurrentSpreadDeg();
 			UE_LOG(LogTemp, Verbose, TEXT("[Shot] spread %.2f aiming %d %s"), ShotSpreadDeg, bAiming, *GetNameSafe(EquippedWeapon));
+			UE_LOG(LogTemp, Verbose, TEXT("[Shot] air %.2f"), GetAirShare());
 			EquippedWeapon->AddShotBloom(GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f);
 			CrosshairShootingFactor = 1.f;
 			if (IsHumanControlled()) UE_LOG(LogTemp, Verbose, TEXT("[Shot] fired %s of %d"), *GetNameSafe(EquippedWeapon->GetClass()), EquippedWeapon->GetAmmo());
@@ -566,7 +570,7 @@ void UCombatComponent::FireProjectileWeapon()
 		// Spread turns the shot but keeps its distance: lofted grenades need to know how far the target is
 		const FVector Origin = EquippedWeapon->GetShotOrigin();
 		const double Range = FVector::Dist(Origin, FVector(HitTarget));
-		const FVector Spread = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
+		const FVector Spread = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg, GetAirShare());
 		// HitTarget itself stays on the crosshair: the body aims the gun at it, and must not jerk toward each shot's spread
 		const FVector ShotTarget = Origin + (Spread - Origin).GetSafeNormal() * Range;
 		TellShot({ ShotTarget });
@@ -580,7 +584,7 @@ void UCombatComponent::FireHitScanWeapon()
 	if (EquippedWeapon)
 	{
 		// Check if scatter should be applied based on aiming state
-		const FVector ShotTarget = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg);
+		const FVector ShotTarget = EquippedWeapon->TraceEndWithSpread(HitTarget, ShotSpreadDeg, GetAirShare());
 		TellShot({ ShotTarget });
 		if (Character && !Character->HasAuthority())	LocalFire(ShotTarget);
 		ServerFire(ShotTarget, EquippedWeapon->FireDelay);
@@ -1227,7 +1231,8 @@ static void SizeInHands(AActor* Item)
 }
 void UCombatComponent::AttachActorToRightHand(AActor* ActorToAttach)
 {
-	if (Character == nullptr || ActorToAttach == nullptr || Character->GetMesh() == nullptr) return;
+	// Not to the dead: a late moment of a swap or a throw took a gun back that lay on the ground
+	if (Character == nullptr || Character->IsElimed() || ActorToAttach == nullptr || Character->GetMesh() == nullptr) return;
 	// The knife is in that hand: the gun hangs where the other ones hang, whoever asks
 	if (ActorToAttach == EquippedWeapon && KnifeOut()) { AttachActorToBackPack(ActorToAttach); return; }
 	const USkeletalMeshSocket* HandSocket = Character->GetMesh()->GetSocketByName(FName("RightHandSocket"));
@@ -1239,7 +1244,7 @@ void UCombatComponent::AttachActorToRightHand(AActor* ActorToAttach)
 }
 void UCombatComponent::AttachActorToLeftHand(AActor* ActorToAttach)
 {
-	if (Character == nullptr || ActorToAttach == nullptr || Character->GetMesh() == nullptr || EquippedWeapon == nullptr) return;
+	if (Character == nullptr || Character->IsElimed() || ActorToAttach == nullptr || Character->GetMesh() == nullptr || EquippedWeapon == nullptr) return;
 	bool bUsePistolSocket = EquippedWeapon->GetWeaponType() == EWeaponType::EWT_Pistol || EquippedWeapon->GetWeaponType() == EWeaponType::EWT_SMG;
 	FName SocketName = bUsePistolSocket ? FName("PistolSocket") : FName("LeftHandSocket");
 	const USkeletalMeshSocket* HandSocket =  Character->GetMesh()->GetSocketByName(SocketName);
@@ -1251,7 +1256,7 @@ void UCombatComponent::AttachActorToLeftHand(AActor* ActorToAttach)
 }
 void UCombatComponent::AttachActorToBackPack(AActor* ActorToAttach)
 {
-	if (Character == nullptr || ActorToAttach == nullptr || Character->GetMesh() == nullptr) return;
+	if (Character == nullptr || Character->IsElimed() || ActorToAttach == nullptr || Character->GetMesh() == nullptr) return;
 	const AWeapon* Gun = Cast<AWeapon>(ActorToAttach);
 	// Back and right thigh hold one gun each. While the knife is out there can be two of a kind: the second pistol goes on the other leg
 	const bool bSecond = Gun && Gun == EquippedWeapon && KnifeOut() && IsValid(SecondaryWeapon) && GoesOnThigh(SecondaryWeapon) == GoesOnThigh(Gun);
@@ -2330,6 +2335,32 @@ bool UCombatComponent::SpawnGrenadeProjectile(const FVector_NetQuantize& Target,
 	return true;
 }
 
+void UCombatComponent::DropLiveGrenade()
+{
+	// The pin is out: whoever is hit now lets it fall, and it goes off when its time is up. A smoke or flash has no such time and stays unused
+	if (Character == nullptr || !Character->HasAuthority() || bLiveGrenadeFell || bGrenadeLaunched || bThrowingSmokeGernade || CombatState != ECombatState::ECS_ThrowingGernade) return;
+	const UStaticMeshComponent* Hand = Character->GetAttachedGernade();
+	UWorld* World = GetWorld();
+	if (World == nullptr || GernadeClass == nullptr || Hand == nullptr) return;
+	const FVector Chest = Character->GetActorLocation() + FVector(0.f, 0.f, 30.f);
+	FVector From = Hand->GetComponentLocation();
+	if (FVector::DistSquared(From, Chest) > FMath::Square(120.f)) From = Chest;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LiveGrenade), true, Character);
+	Params.AddIgnoredActor(EquippedWeapon);
+	FHitResult Wall;
+	if (World->LineTraceSingleByChannel(Wall, Chest, From, ECC_Visibility, Params)) From = Wall.Location + (Chest - Wall.Location).GetSafeNormal() * 12.f;   // a hand can be in a wall
+	const FTransform At(FRotator(0.f, Character->GetActorRotation().Yaw, 0.f), From);
+	AProjectile* Grenade = World->SpawnActorDeferred<AProjectile>(GernadeClass, At, Character, Character, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Grenade == nullptr) return;
+	Grenade->SetFuse(FMath::Max(GetFragFuseLeft(), 0.05f));
+	// Out of the fingers, not thrown: a little of the way they were running
+	if (AProjectileGranade* Frag = Cast<AProjectileGranade>(Grenade)) Frag->Falls = Character->GetVelocity().GetClampedToMaxSize(500.f) * 0.35f + Character->GetActorForwardVector() * 40.f + FVector(0.f, 0.f, 30.f);
+	Grenade->FinishSpawning(At);
+	Grenade->ForceNetUpdate();
+	bLiveGrenadeFell = true;
+	UE_LOG(LogTemp, Verbose, TEXT("[Throw] %s dies with a live grenade in the hand, %.2f s left"), *GetNameSafe(Character), GetFragFuseLeft());
+}
+
 float UCombatComponent::GetFragFuse() const
 {
 	const AProjectile* Frag = GernadeClass ? GernadeClass->GetDefaultObject<AProjectile>() : nullptr;
@@ -2438,7 +2469,7 @@ void UCombatComponent::CancelGrenade()
 		ShowAttachedGernade(false);
 		if (Character->HasAuthority())
 		{
-			RefundGrenade(bThrowingSmokeGernade);
+			if (!bLiveGrenadeFell) RefundGrenade(bThrowingSmokeGernade);
 			if (CombatState == ECombatState::ECS_ThrowingGernade)
 			{
 				CombatState = ECombatState::ECS_Unoccupied;
@@ -2448,6 +2479,7 @@ void UCombatComponent::CancelGrenade()
 	}
 	bGrenadeHeld = false;
 	bGrenadeLaunched = false;
+	bLiveGrenadeFell = false;
 	bThrowingSmokeGernade = false;
 }
 
@@ -2572,6 +2604,26 @@ float UCombatComponent::GetCurrentSpreadDeg() const
 	return Share <= 0.f ? GetSpreadDeg(false) : Share >= 1.f ? GetSpreadDeg(true) : FMath::Lerp(GetSpreadDeg(false), GetSpreadDeg(true), Share);
 }
 
+float UCombatComponent::GetAirShare() const
+{
+	const UCharacterMovementComponent* Move = Character ? Character->GetCharacterMovement() : nullptr;
+	if (Move == nullptr) return 0.f;
+	if (!IsHumanControlled()) return Move->IsFalling() ? 1.f : 0.f;
+	return Move->IsFalling() && Move->Velocity.Z > 150.f ? 1.f : AirShare;   // off the ground by a jump: from the first moment
+}
+
+void UCombatComponent::UpdateAirShare(float DeltaTime)
+{
+	const UCharacterMovementComponent* Move = Character->GetCharacterMovement();
+	if (Move == nullptr) return;
+	const bool bAir = Move->IsFalling();
+	AirTime = bAir ? AirTime + DeltaTime : 0.f;
+	if (bAir && Move->Velocity.Z > 150.f) AirShare = 1.f;
+	// A kerb or a stair is no jump: walking off something counts after a moment
+	else if (bAir) AirShare = FMath::Max(AirShare, FMath::Clamp((AirTime - 0.12f) / 0.15f, 0.f, 1.f));
+	else AirShare = FMath::Max(0.f, AirShare - DeltaTime / (EquippedWeapon ? EquippedWeapon->GetLandingTime() : 0.2f));
+}
+
 float UCombatComponent::GetSpreadDeg(bool bAimed) const
 {
 	if (EquippedWeapon == nullptr || Character == nullptr) return 0.f;
@@ -2583,9 +2635,10 @@ float UCombatComponent::GetSpreadDeg(bool bAimed) const
 		const float RefSpeed = FMath::Max(Character->GetGroundMoveSpeed(false, false), 1.f);   // walk speed
 		const float MoveAlpha = FMath::Clamp(Character->GetVelocity().Size2D() / RefSpeed, 0.f, 1.f);
 		Penalty += EquippedWeapon->MoveSpreadDeg * MoveAlpha;
-		if (Move->IsFalling()) Penalty += EquippedWeapon->AirSpreadDeg;
 	}
 	if (bAimed) Penalty *= EquippedWeapon->AimedPenaltyScale;
+	// Sights do not help in the air. Bots keep their old share, they have an error of their own for it
+	Penalty += EquippedWeapon->AirSpreadDeg * GetAirShare() * (!bAimed ? 1.f : IsHumanControlled() ? EquippedWeapon->GetAimedAirShare() : EquippedWeapon->AimedPenaltyScale);
 	float Spread = EquippedWeapon->GetBaseSpreadDeg(bAimed) + Penalty;
 	if (!bAimed && EquippedWeapon->bHasLaser && bLaserOn) Spread *= EquippedWeapon->LaserSpread;
 	Spread *= EquippedWeapon->GetAttachSpread(bAimed);

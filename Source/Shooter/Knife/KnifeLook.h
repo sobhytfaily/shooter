@@ -38,13 +38,17 @@ namespace KnifeLook
 	/** The name of a knife with its finish on the levels server, karambit.opal, and back. False: there is no such one */
 	FName IdOf(FName Knife, FName Finish);
 	bool Read(const FString& Id, FName& Knife, FName& Finish);
+	/** For what can also show a pair of gloves: then Knife is its key. Anything else is the plain knife */
+	void ReadAny(FName Id, FName& Knife, FName& Finish);
+	/** Only another paint and not another thing */
+	bool IsAlike(FName A, FName B);
 	FString PaintPath(FName Finish);
 	class UMaterialInterface* Paint(FName Finish);
 	/** Loads all of it in the background, so that nothing stutters when it is drawn for the first time. Keep what comes back */
 	TSharedPtr<FStreamableHandle> Warm(FName Knife, FName Finish);
 }
 
-/** The pieces of a knife as they stand in the world */
+/** The pieces of a knife as they stand in the world. Or a pair of gloves (FGloves), which is one piece */
 struct FKnifeParts
 {
 	FName Knife, Finish;

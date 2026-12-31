@@ -80,6 +80,9 @@ public:
 	FName GetFinish() const { return SeenFinish; }
 	/** Server. NewOf: whose it is by the word of the levels server; every game asks for itself and shows the plain one until it hears a yes. Empty: put on by a test */
 	void SetKnife(FName NewKnife, FName NewFinish, const FString& NewOf = FString());
+	/** Which gloves are on these hands, known on every machine and asked for in the same way. None: the soldier's own */
+	FName GetGloves() const { return SeenGloves; }
+	void SetGloves(FName New, const FString& NewOf = FString());
 	/** As it is written on the screen */
 	FString GetTitle() const;
 
@@ -121,6 +124,11 @@ public:
 	TArray<TWeakObjectPtr<AShooterCharacter>> Backs;
 	TWeakObjectPtr<AShooterCharacter> Prey;   // whose back the special one goes for
 
+	/** On the body as others see it: again after a change of clothes, on arrival and when it falls */
+	void ShowGloves();
+	FName GetSeenGloves() const { return SeenGloves; }
+	bool bArriving = false;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -130,11 +138,22 @@ protected:
 	FName Knife = TEXT("field");
 	UPROPERTY(ReplicatedUsing = OnRep_Knife)
 	FName Finish = NAME_None;
-	UPROPERTY(ReplicatedUsing = OnRep_Knife)
+	UPROPERTY(ReplicatedUsing = OnRep_OwnerId)
 	FString OwnerId;
 	FName SeenKnife = TEXT("field"), SeenFinish;   // on this machine
 	FTimerHandle AskTimer;
 	bool MayShow() const;
+	bool MayShow(const TCHAR* What, const FString& Id) const;
+	UPROPERTY(ReplicatedUsing = OnRep_Gloves)
+	FName Gloves = NAME_None;
+	FName SeenGloves;
+	TWeakObjectPtr<class UBodyGlove> BodyGloves;   // for the others
+	FTimerHandle GlovesTimer;
+	FName WarmFor;
+	TWeakObjectPtr<const class USkeletalMesh> WarmBody;
+	TSharedPtr<FStreamableHandle> Warm;
+	UFUNCTION() void OnRep_Gloves();
+	UFUNCTION() void OnRep_OwnerId() { OnRep_Knife(); OnRep_Gloves(); }
 	TSharedPtr<FStreamableHandle> Loaded;
 	/** For everybody else: the move in the low three bits, above them a number that counts up, or a second slash the same way would not arrive */
 	UPROPERTY(ReplicatedUsing = OnRep_Seen)

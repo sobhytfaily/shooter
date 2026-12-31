@@ -67,6 +67,10 @@ public:
 	// Real players inside, without bots, and how many fit
 	static int32 GetPlayers(const FOnlineSessionSearchResult& Result);
 	static int32 GetCapacity(const FOnlineSessionSearchResult& Result);
+	// The host's game against this one: older -1, newer 1. Another one cannot be joined
+	static int32 CompareVersion(const FOnlineSessionSearchResult& Result);
+	// The game started without Steam: nobody can be found until it is started again
+	static bool SteamMissing();
 	static bool HasBots(const FOnlineSessionSearchResult& Result);
 	static bool IsCodeRight(const FOnlineSessionSearchResult& Result, const FString& Code);
 	// Host: true if somebody connecting with these URL options may come in (always in a public match)
@@ -125,6 +129,16 @@ private:
 	FDelegateHandle DestroySessionCompleteDelegateHandle;
 	FOnStartSessionCompleteDelegate StartSessionCompleteDelegate;
 	FDelegateHandle StartSessionCompleteDelegateHandle;
+
+	// One search at a time; in the packaged game it is our own
+	bool bFinding = false;
+	double FindingSince = 0.0;
+	void AskSteam();
+	bool TickSteamSearch(float DeltaTime);
+	FTSTicker::FDelegateHandle SteamTickerHandle;
+	uint64 SteamCall = 0;
+	double SteamCallSince = 0.0;
+	int32 SteamTries = 0;
 
 	bool bCreateSessionOnDestroy{ false };
 	int32 LastNumPublicConnections;

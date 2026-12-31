@@ -10,6 +10,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Shooter/HUD/CharacterOverlay.h"
 #include "Shooter/HUD/HudPaint.h"
+#include "Shooter/HUD/LoadingScreens.h"
 #include "Shooter/HUD/TeamSelectWidget.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
@@ -152,7 +153,7 @@ void UChatBox::Open()
 	const AShooterPlayerController* Mine = Cast<AShooterPlayerController>(PC);
 	UGameViewportClient* View = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
 	// A menu, a page or the choice of a side has the mouse
-	if (bOpen || Taken.IsValid() || Entry == nullptr || View == nullptr || PC == nullptr || PC->bShowMouseCursor || (Mine && (Mine->SideChoice || Mine->IsViewHeld()))) return;
+	if (bOpen || Taken.IsValid() || Entry == nullptr || View == nullptr || PC == nullptr || PC->bShowMouseCursor || (Mine && (Mine->SideChoice || Mine->IsViewHeld())) || ULoadingScreens::IsCovering(this)) return;
 	bOpen = true;
 	Taken = View;
 	OpenedAt = FPlatformTime::Seconds();

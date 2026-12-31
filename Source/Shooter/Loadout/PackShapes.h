@@ -1,4 +1,4 @@
-// The shadows behind the case when it is sure to be a knife: one after the other, whichever, so nobody knows which it will be.
+// The shadows behind the case when it is sure to be a knife or gloves: one after the other, whichever, so nobody knows which it will be.
 // Real knives, turned slowly far away from everything, caught as black and white by a small camera; the wall behind the case puts them in front of its light
 
 #pragma once

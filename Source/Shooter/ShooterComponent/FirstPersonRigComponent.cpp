@@ -1570,7 +1570,7 @@ FTransform UFirstPersonRigComponent::ComputeGunView(const AWeapon* Weapon, float
 	const bool bAir = Move && Move->IsFalling();
 	const bool bAim = Character->IsAiming();
 
-	AimAlpha = FMath::FInterpTo(AimAlpha, bAim && Character->GetOwnReload() < 0.f && (!Weapon->bThroughScope || Character->IsScoped()) ? 1.f : 0.f, DeltaTime, 16.f * (GunFor.IsValid() ? GunFor->GetAimSpeed() : 1.f));
+	AimAlpha = FMath::FInterpTo(AimAlpha, bAim && Character->GetOwnReload() < 0.f && !Character->AreHandsOffSights() && (!Weapon->bThroughScope || Character->IsScoped()) ? 1.f : 0.f, DeltaTime, 16.f * (GunFor.IsValid() ? GunFor->GetAimSpeed() : 1.f));
 	FollowSight(*Weapon, DeltaTime);
 	SprintAlpha = FMath::FInterpTo(SprintAlpha, Character->IsSprinting() && !bAim && !bAir && Speed > 100.f ? 1.f : 0.f, DeltaTime, 9.f);
 	AirAlpha = FMath::FInterpTo(AirAlpha, bAir ? 1.f : 0.f, DeltaTime, 8.f);
@@ -1882,7 +1882,7 @@ void UFirstPersonRigComponent::CheckArms(AShooterCharacter* Character)
 void UFirstPersonRigComponent::TickGloves(const AShooterCharacter* Character)
 {
 	UPoseableMeshComponent* Copy = Cast<UPoseableMeshComponent>(Arms.Copy.Get());
-	const FName Want = Copy && Character->IsPlayerControlled() ? FGloves::Worn() : NAME_None;
+	const FName Want = Copy && Character->IsPlayerControlled() ? FGloves::Worn(Character) : NAME_None;
 	if (Gloves && (Want != GlovesFor || Copy == nullptr || Gloves->BoneSpaceTransforms.Num() != Copy->BoneSpaceTransforms.Num()))
 	{
 		Gloves->DestroyComponent();
@@ -1960,9 +1960,12 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	}
 	const bool bGoingAway = bSwapping && Weapon != Character->GetCombat()->GetHudEquippedWeapon();
 	const bool bInHand = Weapon && Weapon->GetWeaponMesh() && Weapon->GetWeaponMesh()->IsVisible() && Weapon->GetAttachParentActor() == Character;
-	// Over the shoulder the scope is looked through as well
+	// Over the shoulder the scope is looked through as well. The gun was at the shoulder there: it does not come up from below once more
+	const bool bWasShowing = bShowing;
 	SetShowing((Character->IsInFirstPersonView() || Character->IsScoped()) && !Character->IsElimed() && !Character->IsOnLadderState() && !Character->IsClimbing() && !Character->IsUsingBomb() && bInHand);
 	// Hands were busy without the gun: it comes back up from below
+	const bool bAtOnce = bShowing && !bWasShowing && Character->IsOverShoulder();
+	if (bAtOnce) { bComesUp = false; AimAlpha = 0.5f; }
 	const bool bBusy = Character->IsUsingBomb() || Character->IsOnLadderState() || Character->IsClimbing();
 	if (bBusy) bComesUp = true;
 	else if (bShowing && bComesUp) { SwapLower = 1.f; bComesUp = false; return; }   // the camera is not set up for it before the next picture
@@ -1980,7 +1983,7 @@ void UFirstPersonRigComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	if (GunFor.Get() != Weapon)
 	{
 		RebuildGun(Weapon);
-		SwapLower = 1.f;
+		SwapLower = bAtOnce ? 0.f : 1.f;
 	}
 	const bool bDown = bGoingAway;
 	const float LowerWas = SwapLower;

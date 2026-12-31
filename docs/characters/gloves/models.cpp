@@ -77,8 +77,6 @@ static void sport(Layers& l) {
 static void moto(Layers& l) {
 	const Spot& s = l.s; const V3 p = s.p; const V2 q{ p.x,p.y }; const bool back = s.side > 0;
 	l.cover(FBACK, step(.45f, .5f, s.on) * (back ? 1.f : 0.f)); sides(l, .30f, true); patches(l, STRAP, .045f);
-	// the gauntlet over the sleeve
-	{ float x = p.y / 4.02f, z = (p.z - .02f) / 3.42f, k = std::hypot(x, z), g = std::hypot(x / 4.02f, z / 3.42f), d = k * (k - 1) / std::max(g, .01f), open = step(-.75f, -1.75f, p.x); l.h += open * std::max(0.f, l.s.b.d - .13f - d); }
 	if (back) {
 		// arrows pointing to the fingers: two panels and the stripe between them
 		static const Shape A({ {.9f,-5.3f},{4.6f,-5.1f},{5.75f,-4.2f},{5.35f,-2.7f},{5.0f,-1.3f},{4.9f,-.3f},{5.05f,.8f},{5.35f,1.9f},{5.65f,2.7f},{4.6f,3.55f},{1.3f,4.0f},{1.6f,3.1f},{2.75f,2.0f},{3.6f,.7f},{3.85f,-.3f},{3.6f,-1.4f},{2.75f,-2.6f},{1.6f,-3.9f} }, 2);
@@ -98,8 +96,9 @@ static void moto(Layers& l) {
 			if (s.f < 4) { plate(F.L[0] * .63f, F.L[0] * .165f, w * .70f); plate(F.L[0] + F.L[1] * .66f, F.L[1] * .20f, w * .60f); } else { plate(F.L[0] * .70f, F.L[0] * .20f, w * .68f); plate(F.L[0] + F.L[1] * .60f, F.L[1] * .22f, w * .60f); } }
 	}
 	tips(l, 2.40f, .03f, true);
-	{ float an = std::atan2(p.z * 1.17f, p.y), e = p.x + 1.95f; if (e < .5f) { l.cover(CUFF, step(l.px, -l.px, e)); l.groove(e, .05f, .035f); l.stitch(e, an * 3.9f, .12f); l.stitch(e, an * 3.9f, .23f); float b = p.x + 4.95f; l.cord(b, PIPE, .09f);
-		float sd = box({ p.x + 3.35f,0 }, { .56f,9 }, .1f); l.piece(sd, STRAP, .14f, .06f, .05f); l.stitch(sd, an * 3.9f, .10f); if (back) { float t = box({ p.x + 3.35f,p.y - .55f }, { .74f,1.55f }, .30f); l.piece(t, GUARD2, .14f, .09f, .05f); l.piece(t + .20f, GUARD, .03f, .06f, .02f); l.rigid = std::max(l.rigid, 0.f); } } }
+	// a short leather band at the wrist, the sleeve comes over its end; round it the strap with its hard tab
+	{ float e = p.x + .50f; if (e < .8f) { float an = std::atan2(p.z, p.y); l.even(step(.03f, -.03f, e) * .7f); l.piece(e, CUFF, .07f, .08f); l.cord(e + .02f, PIPE, .055f); l.stitch(e, an * 2.9f, .17f); float sd = box({ p.x + 1.20f,0 }, { .50f,9 }, .1f); l.piece(sd, STRAP, .13f, .06f, .05f); l.stitch(sd, an * 2.9f, .10f);
+		if (back) { float t = box({ p.x + 1.20f,p.y - .35f }, { .64f,1.50f }, .28f); l.even(step(.03f, -.03f, t)); l.h += .13f * step(.03f, -.03f, t); l.piece(t, GUARD2, .10f, .08f, .05f); l.piece(t + .18f, GUARD, .03f, .06f, .02f); } } }
 	l.h += folds(s, .9f) * (1 - l.w[GUARD]) * (1 - l.w[GUARD2]) * (1 - l.w[METAL]);
 }
 void dress(int m, const Spot& s, Layers& l) { if (m == 0) driver(l); else if (m == 1) sport(l); else moto(l); }

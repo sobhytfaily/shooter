@@ -46,6 +46,7 @@ namespace LevelGuns
 	{
 		for (int32 i = 0; i < (int32)ELevelGun::Num; ++i) if (Name == Keys[i]) return Kinds[i];
 		if (Name == TEXT("knife")) return TEXT("MELEE");
+		if (Name == TEXT("gloves")) return TEXT("HANDS");
 		return FString();
 	}
 }

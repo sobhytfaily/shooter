@@ -118,7 +118,7 @@ class Rules(unittest.TestCase):
     # ---------------------------------------------------------------- knives
     def many_packs(self, crate, n, gun=None, **says):
         """n first packs of so many players: how often each rarity came"""
-        seen, body = [0] * 5, {'opened': 0, 'crate': crate, 'knives': True, **({'gun': gun} if gun else {}), **says}
+        seen, body = [0] * 6, {'opened': 0, 'crate': crate, 'knives': True, **({'gun': gun} if gun else {}), **says}
         self.s.login('dev:7'); self.s.give('7', n, crate)
         for _ in range(n):
             self.s.db.execute("delete from won where player='7'"); self.s.db.execute("update packs set opened=0,dry=0 where player='7'"); self.s.db.execute("update crates set dry=0 where player='7'")
@@ -141,7 +141,7 @@ class Rules(unittest.TestCase):
         self.assertEqual([shown(i)['odds5'] for i in range(3)], [[61.6, 27, 8, 3, .4], [10, 61, 20, 8, 1], [5, 45, 33, 15, 2]]); self.assertEqual(shown(0)['odds'], [62, 27, 8, 3]); self.assertNotIn('knife', shown(0)); self.assertNotIn('knife', shown(2)['guns5']); self.assertNotIn('knife', shown(2)['guns'])
         self.s.give('1', 0); self.s.db.execute('update packs set dry=9'); self.assertEqual(shown(0)['odds5'][4], .4); self.assertEqual(shown(0)['odds5'][:2], [0, 0]); self.assertAlmostEqual(sum(shown(0)['odds5']), 100, 1)   # a sure epic is no better chance of a knife
         for gun, t in self.s.unlocks.items():   # all camos there are, and no knife: nothing is sold that could only be one
-            if gun != 'knife': self.s.db.executemany("insert into won values('1',?,?,0,?,0)", [(gun, c['id'], 1000 + hash((gun, c['id'])) % 10 ** 9) for c in t['camos'] if c['by'] == 'pack'])
+            if gun not in levels.EXTRAS: self.s.db.executemany("insert into won values('1',?,?,0,?,0)", [(gun, c['id'], 1000 + hash((gun, c['id'])) % 10 ** 9) for c in t['camos'] if c['by'] == 'pack'])
         self.assertEqual((shown(0)['odds5'], shown(0)['unseen']), ([0] * 5, 0)); self.pay(100)
         with self.assertRaises(Refused): self.buy()
         with self.assertRaises(Refused): self.s.open_pack('1', {'opened': 0, 'knives': True})
@@ -151,6 +151,31 @@ class Rules(unittest.TestCase):
         with self.assertRaises(Refused): self.s.open_pack('1', {'opened': 0, 'crate': 'custom', 'gun': 'knife', 'knives': True})
         for i in range(88): got.add(self.s.open_pack('1', {'opened': i, 'crate': 'custom', 'gun': 'ar', 'knives': True})['won']['id'])
         self.assertEqual(len(got), 88); r = self.s.open_pack('1', {'opened': 88, 'crate': 'custom', 'gun': 'ar', 'knives': True}); self.assertEqual(r['won']['gun'], 'ar'); self.assertEqual(set(r['guns']['knife']['open']), got)
+
+    # ---------------------------------------------------------------- gloves
+    def test_gloves_come_as_often_as_it_says(self):
+        for crate, rare, gun in (('standard', .8, None), ('match', 2., None), ('custom', 4., 'ar')):
+            self.assertEqual(levels.RULES['crates'][crate]['gloves'], rare); self.s.rules['crates'][crate]['gloves'] = rare * 5
+            seen = self.many_packs(crate, 700, gun, gloves=True); p = rare / 20; self.assertAlmostEqual(seen[5] / 700, p, delta=4 * (p * (1 - p) / 700) ** .5, msg=(crate, seen))
+
+    def test_an_older_game_gets_no_gloves(self):
+        self.s.rules['crates']['standard']['gloves'] = 50
+        for says in ({}, {'gloves': 1}, {'gloves': 'true'}, {'gloves': True, 'knives': False}): self.assertEqual(self.many_packs('standard', 40, **says)[5], 0)
+        self.assertGreater(self.many_packs('standard', 40, gloves=True)[5], 5)
+
+    def test_glove_odds_are_told(self):
+        self.s.login('dev:1'); shown = lambda i: self.s.packs('1')['crates'][i]
+        self.assertEqual([shown(i)['odds6'] for i in range(3)], [[60.8, 27, 8, 3, .4, .8], [10, 59, 20, 8, 1, 2], [5, 41, 33, 15, 2, 4]])
+        self.assertEqual([shown(i)['odds5'] for i in range(3)], [[61.6, 27, 8, 3, .4], [10, 61, 20, 8, 1], [5, 45, 33, 15, 2]])   # what older games show stays true for them
+        for name in ('gloves', 'knife'): self.assertNotIn(name, shown(0)); self.assertNotIn(name, shown(2)['guns6']); self.assertNotIn(name, shown(2)['guns_full'])
+        self.assertEqual(shown(2)['guns6']['ar'], [5, 41, 33, 15, 2, 4])
+        self.s.give('1', 0); self.s.db.execute('update packs set dry=9'); self.assertEqual(shown(0)['odds6'][:2] + shown(0)['odds6'][3:], [0, 0, 3, .4, .8]); self.assertAlmostEqual(sum(shown(0)['odds6']), 100, 1)
+
+    def test_no_gloves_twice_and_none_to_choose(self):
+        self.s.login('dev:1'); self.s.rules['crates']['custom'].update(gloves=100, knife=0, odds=[0, 100, 0, 0]); self.s.give('1', 20, 'custom'); got = set(); says = {'crate': 'custom', 'gun': 'ar', 'knives': True, 'gloves': True}
+        with self.assertRaises(Refused): self.s.open_pack('1', {**says, 'opened': 0, 'gun': 'gloves'})
+        for i in range(14): won = self.s.open_pack('1', {**says, 'opened': i})['won']; self.assertEqual((won['gun'], won['rarity']), ('gloves', 5)); got.add(won['id'])
+        self.assertEqual(len(got), 14); r = self.s.open_pack('1', {**says, 'opened': 14}); self.assertEqual(r['won']['gun'], 'ar'); self.assertEqual(set(r['guns']['gloves']['open']), got); self.assertEqual(r['packs']['crates'][2]['odds6'][5], 0)
 
     # ---------------------------------------------------------------- packs
     def rich(self, player='1', n=500): self.s.login('dev:' + player); self.s.db.execute('update packs set have=? where player=?', (n, player))

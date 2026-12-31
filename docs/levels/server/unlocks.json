@@ -7619,5 +7619,108 @@
     "rarity": 4
    }
   ]
+ },
+ "gloves": {
+  "attachments": [],
+  "camos": [
+   {
+    "id": "cognac",
+    "name": "Cognac",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "oxblood",
+    "name": "Oxblood",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "noir",
+    "name": "Noir",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "baroque",
+    "name": "Baroque",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "riviera",
+    "name": "Riviera",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "emerald",
+    "name": "Emerald",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "volt",
+    "name": "Volt",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "sakura",
+    "name": "Sakura",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "heatwave",
+    "name": "Heatwave",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "fjord",
+    "name": "Fjord",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "redline",
+    "name": "Redline",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "hornet",
+    "name": "Hornet",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "bengal",
+    "name": "Bengal",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   },
+   {
+    "id": "porcelain",
+    "name": "Porcelain",
+    "by": "pack",
+    "need": 0,
+    "rarity": 5
+   }
+  ]
  }
 }

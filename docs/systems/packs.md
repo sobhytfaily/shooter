@@ -15,6 +15,7 @@ A pack holds one camo for one gun. Packs are earned, or bought with brass, the m
 | Custom Shop | 400 | 5 % | 47 % | 33 % | 15 % | the player says |
 
 - **Knives:** the rarest of all, red. By the rules in the repository 0.4 %, 1 % and 2 % of a Standard, Match Grade and Custom Shop box; the most common rarity gives them up. The chance is always the same: nothing raises it, not the tenth pack either, and nobody can end up buying a sure one. An older game that does not ask for `knives` never gets one.
+- **Gloves** (2026-12-30): as rare a sight as the knives and just as red: 0.8 %, 2 % and 4 %, beside the knife. The most common rarity gives them up as well, so a Standard box shows 60.8 % common. See [gloves](gloves.md).
 - Nobody gets the same camo twice.
 - **The chances never move.** Whoever opens many packs is no nearer to a legendary one with the next. A pack that lands on a rarity they have all of pays 60 % of its price back in brass (`brass_back`): 60, 150 or 240. INSIDE shows it beside that rarity.
 - After nine packs of a kind without an epic or a legendary one the tenth of that kind is an epic one. It is a legendary one as often as any other pack, not more: so the cheap box is no cheap way to them (about 3,300, 3,100 and 2,700 brass for each legendary one).

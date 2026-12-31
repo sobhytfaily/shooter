@@ -118,11 +118,19 @@ public:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<class UKnifeComponent> Knife;
 	friend class UKnifeComponent;
+	/** The soldier worn now, with his hands */
+	class USkeletalMesh* GetWholeBody() const;
+	/** Bare: the same one without them, for other gloves; null: with them */
+	void WearBody(class USkeletalMesh* Bare);
 	class UKnifeComponent* GetKnife() const { return Knife; }
 	/** The feet: for the owner and the server the word that comes with every move, so both walk the same way */
 	bool RunsWithKnife() const;
 	/** In first person and not on the way back to third person */
-	bool IsInFirstPersonView() const { return inFirst && !Changefov; }
+	bool IsInFirstPersonView() const { return (inFirst && !Changefov) || bEyeAtSight; }
+	/** The third-person view, also while the eye is at a scope from there */
+	bool IsOverShoulder() const { return !inFirst; }
+	/** Reloading or throwing: no sight and no zoom meanwhile, however long aim is held */
+	bool AreHandsOffSights() const;
 	/** Search and Destroy is played in first person, no looking round corners from behind */
 	bool IsFirstPersonOnly() const;
 	UStaticMeshComponent* GetHeadwear() const { return MaskMesh; }
@@ -525,6 +533,9 @@ private:
 	FAimAssist AimAssist;
 	float ScaleLook(float Value, const struct FKey& Stick, const struct FKey& SwappedStick);
 	bool bScopePulledIn = false;
+	/** Over the shoulder with a magnifying sight on a rifle made for a scope: the eye goes to it, as it does to the scope. True once the camera is there */
+	bool bEyeAtSight = false;
+	bool WantsEyeAtSight() const;
 	UPROPERTY(Transient)
 	TObjectPtr<class UStaticMeshComponent> ReloadRound;
 	FTransform RocketInHand = FTransform::Identity;

@@ -13,6 +13,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Net/UnrealNetwork.h"
 #include "EngineUtils.h"
 
 AProjectileGranade::AProjectileGranade()
@@ -44,8 +45,19 @@ AProjectileGranade::AProjectileGranade()
 }
 
 
+void AProjectileGranade::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(AProjectileGranade, Falls, COND_InitialOnly);
+}
+
 void AProjectileGranade::BeginPlay()
 {
+	if (!Falls.IsZero())
+	{
+		ProjectileMovementComponent->Velocity = Falls;
+		ProjectileMovementComponent->UpdateComponentVelocity();
+	}
 	float Radius, Half;
 	FVector Middle;
 	FitBody(Radius, Half, Middle);

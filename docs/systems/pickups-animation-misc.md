@@ -49,3 +49,6 @@ PERF-007 (empty ticks on `APickUp`, `APickUpSpawnPoint`, `UBuffComponent`), DEBT
 After the graph: stride, pistol hold, lean, bomb work (`WorkOnBomb`), ladder (`Climb`), toes. They need no clips, only the ladder's base clip `climbingLadder`.
 - `BringGunIn`: the left hand stays on the gun when the body is turned far from the feet. The feet stay planted up to 90 degrees, and then the left arm is too short for a hold far out (the machine gun's hand sat 8 cm behind its grip). Both hands and the gun come in by exactly what is missing. Off while reloading, sprinting, with pistols and in the own first person.
 - `CloseFingers` also lays the thumb: `LeftThumb` on a weapon, `Hold.OuterThumb` on a grip, a direction in the gun's axes. Zero leaves it as the clips have it; round an upright grip it then came out at the top of the gun.
+
+## A gun coming back on the map
+`AWeapon::ScheduleRespawn` waits with a timer and holds the gun's class with `TStrongObjectPtr`. A plain class pointer in the timer is not kept alive: the class could be cleaned up in the meantime and the host crashed (fixed in 0.25.0).

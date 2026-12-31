@@ -6,6 +6,7 @@
 #include "Engine/Texture.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "GameFramework/Actor.h"
+#include "Shooter/ShooterComponent/Gloves.h"
 
 const TArray<FKnifeShape>& KnifeLook::All()
 {
@@ -61,6 +62,19 @@ bool KnifeLook::Read(const FString& Id, FName& Knife, FName& Finish)
 	return true;
 }
 
+void KnifeLook::ReadAny(FName Id, FName& Knife, FName& Finish)
+{
+	Knife = All()[0].Key;
+	Finish = NAME_None;
+	if (!FGloves::PairPath(Id).IsEmpty()) Knife = Id;
+	else Read(Id.ToString(), Knife, Finish);
+}
+
+bool KnifeLook::IsAlike(FName A, FName B)
+{
+	return A == B || (!FGloves::PairPath(A).IsEmpty() && FGloves::PairPath(A) == FGloves::PairPath(B));
+}
+
 static FString MeshPath(const FKnifeShape& Shape, const FKnifePiece& Piece)
 {
 	FString Key = Shape.Key;
@@ -80,6 +94,7 @@ UMaterialInterface* KnifeLook::Paint(FName Finish)
 void KnifeLook::AddMeshes(TArray<FSoftObjectPath>& To)
 {
 	for (const FKnifeShape& Shape : All()) for (const FKnifePiece& Piece : Shape.Pieces) To.Emplace(MeshPath(Shape, Piece));
+	for (const FGloves::FLook& Each : FGloves::All()) To.AddUnique(FSoftObjectPath(FGloves::PairPath(Each.Key)));
 }
 
 TSharedPtr<FStreamableHandle> KnifeLook::Warm(FName Knife, FName Finish)
@@ -101,11 +116,12 @@ bool FKnifeParts::Take(AActor* Owner, FName NewKnife, FName NewFinish, TFunction
 	Knife = NewKnife;
 	Finish = NewFinish;
 	const FKnifeShape& Shape = KnifeLook::Find(Knife);
-	for (const FKnifePiece& Piece : Shape.Pieces)
+	const FString Pair = FGloves::PairPath(Knife);
+	auto Add = [&](const FString& Path)
 	{
 		UStaticMeshComponent* New = NewObject<UStaticMeshComponent>(Owner, NAME_None, RF_Transient);
 		New->SetMobility(EComponentMobility::Movable);
-		New->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, *MeshPath(Shape, Piece)));
+		New->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, *Path));
 		New->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		New->SetGenerateOverlapEvents(false);
 		New->SetCanEverAffectNavigation(false);
@@ -114,7 +130,15 @@ bool FKnifeParts::Take(AActor* Owner, FName NewKnife, FName NewFinish, TFunction
 		Setup(New);
 		if (!New->IsRegistered()) New->RegisterComponent();
 		Pieces.Add(New);
+		return New;
+	};
+	if (!Pair.IsEmpty())
+	{
+		UStaticMeshComponent* Gloves = Add(Pair);
+		if (UMaterialInterface* Look = FGloves::Has(Knife) ? LoadObject<UMaterialInterface>(nullptr, *FGloves::LookPath(Knife), nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr) Gloves->SetMaterialByName(TEXT("Glove"), Look);
+		return true;
 	}
+	for (const FKnifePiece& Piece : Shape.Pieces) Add(MeshPath(Shape, Piece));
 	if (UMaterialInterface* Paint = KnifeLook::Paint(Finish)) Cover(Shape, Paint, Glow);
 	return true;
 }
@@ -129,7 +153,7 @@ static FVector OffsetOf(const FKnifeShape& Shape, int32 i)
 FBox FKnifeParts::GetBox() const
 {
 	FBox All(ForceInit);
-	const FKnifeShape& Shape = KnifeLook::Find(Knife);
+	const FKnifeShape& Shape = KnifeLook::Find(Knife);   // of gloves it is the first one, whose only piece is in its place too
 	for (int32 i = 0; i < Pieces.Num(); ++i) if (const UStaticMesh* Mesh = Pieces[i].IsValid() ? Pieces[i]->GetStaticMesh() : nullptr) All += Mesh->GetBoundingBox().ShiftBy(OffsetOf(Shape, i));
 	return All;
 }
@@ -175,6 +199,11 @@ void FKnifeParts::Place(const FTransform& World, const float (&Angles)[2])
 {
 	const FKnifeShape& Shape = KnifeLook::Find(Knife);
 	TArray<FTransform, TInlineAllocator<4>> Turned;   // each piece's part of the knife, as it has moved in the knife's own axes
+	if (!FGloves::PairPath(Knife).IsEmpty())
+	{
+		if (UStaticMeshComponent* Mesh = Pieces.Num() ? Pieces[0].Get() : nullptr) Mesh->SetWorldTransform(World);
+		return;
+	}
 	for (int32 i = 0; i < Shape.Pieces.Num() && i < Pieces.Num(); ++i)
 	{
 		const FKnifePiece& Piece = Shape.Pieces[i];

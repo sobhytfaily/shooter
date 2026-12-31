@@ -32,7 +32,7 @@ static void fill(Image4& im, const vector<u8>& have, int N) {
 static Image4 half(const Image4& a) { Image4 o(a.w / 2, a.h / 2); parRows(o.h, [&](int y) { for (int x = 0; x < o.w; ++x) for (int k = 0; k < 4; ++k) o.at(x, y)[k] = (u8)((a.at(x * 2, y * 2)[k] + a.at(x * 2 + 1, y * 2)[k] + a.at(x * 2, y * 2 + 1)[k] + a.at(x * 2 + 1, y * 2 + 1)[k] + 2) / 4); }); return o; }
 
 static void model(const string& O, int M, int N, FILE* about) {
-	Clock ck; Mesh m = net(M, .085f, { M == 2 ? -5.7f : -4.6f,-7.2f,-5.2f }); int was = m.tris(); m = simplify(m, 30000, .012f); for (size_t i = 0; i < m.t.size(); i += 3) {} m.normals(); { double s = 0; for (size_t i = 0; i < m.p.size(); i += 97) s += dot(m.n[i], unit(grad(m.p[i], M, true, .02f))); if (s < 0) { m.flip(); m.normals(); } }
+	Clock ck; Mesh m = net(M, .085f, { -4.6f,-7.2f,-5.2f }); int was = m.tris(); m = simplify(m, 30000, .012f); for (size_t i = 0; i < m.t.size(); i += 3) {} m.normals(); { double s = 0; for (size_t i = 0; i < m.p.size(); i += 97) s += dot(m.n[i], unit(grad(m.p[i], M, true, .02f))); if (s < 0) { m.flip(); m.normals(); } }
 	int nt = m.tris(); printf("%s: %d of %d triangles %.1f s\n", MODEL[M], nt, was, ck.s());
 	// pieces: what belongs to the same side of the same finger and hangs together; crumbs go to their neighbour
 	vector<int> reg(nt), up(nt); par(nt, [&](int t) { reg[t] = region((m.p[m.t[t * 3]] + m.p[m.t[t * 3 + 1]] + m.p[m.t[t * 3 + 2]]) / 3.f); }); std::unordered_map<uint64_t, vector<int>> E; for (int t = 0; t < nt; ++t) for (int k = 0; k < 3; ++k) { u32 a = m.t[t * 3 + k], b = m.t[t * 3 + (k + 1) % 3]; E[((uint64_t)std::min(a, b) << 32) | std::max(a, b)].push_back(t); }

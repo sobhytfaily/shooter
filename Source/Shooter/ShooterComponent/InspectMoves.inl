@@ -31,6 +31,30 @@ part BP_SMG b_gun_shelleject
 part BP_GranadeLuncher Clip_Bone 0 1.9
 part BP_SniperRifle Ammo 0 11.8  -4.0 4.9 10.2  0.3
 hangs BP_SMG b_gun_rem01 7.7 11.7
+# close gun shape down left press ahead: middle, ring and little finger of the trigger hand on the grip while the gun is looked over; how far the hand is from the hold (cm lower on the grip,
+# cm nearer to the gun's right side) how far the thumb is pressed on, degrees; cm further ahead. Fitted to the guns' own surface, joint by joint: docs/weapons/grip_fit/README.md; a changed grip needs it anew
+shape look_gripsmg curl 0 0 0  59 54 41  74 25 43  72 23 23  fans 0 -11 -7 5  thumb 8.0 3.6 6.7
+close BP_SMG look_gripsmg 0.8 0.0 2.5 0.5
+shape look_gripak curl 0 0 0  53 77 37  74 55 40  85 27 28  fans 0 2 -3 -4  thumb 8.0 3.6 6.7
+close BP_AK look_gripak 0.0 0.4 5.5
+shape look_gripassualtrifle curl 0 0 0  43 73 41  56 66 32  83 22 28  fans 0 -3 -10 -5  thumb 8.0 3.6 6.7
+close BP_AssualtRifle look_gripassualtrifle 0.8 0.4 4.0
+shape look_gripdeserteagle curl 0 0 0  34 62 42  47 49 40  49 28 24  fans 0 -12 -2 -1  thumb 8.0 3.6 6.7
+close BP_DesertEagle look_gripdeserteagle 0.8 0.4 -1.5 1.0
+shape look_gripdragunov curl 0 0 0  54 66 40  73 41 44  82 16 22  fans 0 -9 -6 -2  thumb 8.0 3.6 6.7
+close BP_Dragunov look_gripdragunov 0.0 0.4 2.0
+shape look_gripglock curl 0 0 0  49 67 38  64 40 44  69 16 17  fans 0 -10 -2 5  thumb 8.0 3.6 6.7
+close BP_Glock look_gripglock 0.4 0.0 2.0
+shape look_gripgranadeluncher curl 0 0 0  32 60 38  41 49 40  53 19 28  fans 0 -8 3 -0  thumb 8.0 3.6 6.7
+close BP_GranadeLuncher look_gripgranadeluncher 0.8 0.4 2.5
+shape look_griplmg curl 0 0 0  44 84 45  65 70 46  71 42 42  fans 0 -7 -9 -3  thumb 8.0 3.6 6.7
+close BP_LMG look_griplmg 0.4 0.4 3.0
+shape look_grippistol curl 0 0 0  37 60 43  49 50 39  58 29 22  fans 0 -8 4 4  thumb 8.0 3.6 6.7
+close BP_Pistol look_grippistol 0.8 0.4 3.0
+shape look_gripsniperrifle curl 0 0 0  49 60 37  61 40 44  64 23 26  fans 0 -3 -0 2  thumb 8.0 3.6 6.7
+close BP_SniperRifle look_gripsniperrifle 1.2 0.8 5.5
+shape look_gripshotgun curl 0 0 0  45 66 39  64 55 36  85 22 24  fans 0 -12 -11 -7  thumb 8.0 3.6 6.7
+close BP_shotgun look_gripshotgun 0.4 0.4 5.5
 shape look_rest curl 16 24 13  25 32 18  33 40 23  38 44 26  thumb 9.8 4.6 3.4
 shape look_ease curl 23 31 18  35 43 25  42 49 29  45 51 31  thumb 9.5 3.9 4.0
 shape look_open curl 10 14 8  14 18 10  18 22 12  24 26 14  spread 5 thumb 8.6 6.6 3.0

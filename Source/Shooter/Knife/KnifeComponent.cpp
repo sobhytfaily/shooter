@@ -1,4 +1,6 @@
 #include "KnifeComponent.h"
+#include "Shooter/ShooterComponent/BodyGlove.h"
+#include "Shooter/ShooterComponent/DeathFallComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -19,6 +21,7 @@
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/ShooterComponent/FirstPersonRigComponent.h"
+#include "Shooter/ShooterComponent/Gloves.h"
 #include "Shooter/ShooterComponent/LagCompensationComponent.h"
 #include "Shooter/ShooterComponent/ShooterMovementComponent.h"
 #include "Shooter/Weapon/Projectile.h"
@@ -73,12 +76,14 @@ void UKnifeComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	DOREPLIFETIME(UKnifeComponent, Knife);
 	DOREPLIFETIME(UKnifeComponent, Finish);
 	DOREPLIFETIME(UKnifeComponent, OwnerId);
+	DOREPLIFETIME(UKnifeComponent, Gloves);
 }
 
 void UKnifeComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	OnRep_Knife();
+	OnRep_Gloves();
 	if (bOut) HangGun();   // somebody who had it out when this player joined
 }
 
@@ -138,14 +143,20 @@ bool UKnifeComponent::MayShow() const
 {
 	const UWorld* World = GetWorld();
 	if (World == nullptr || World->GetNetMode() == NM_Standalone || (Finish.IsNone() && Knife == TEXT("field"))) return true;
+	return MayShow(TEXT("knife"), KnifeLook::IdOf(Knife, Finish).ToString());
+}
+
+bool UKnifeComponent::MayShow(const TCHAR* What, const FString& Id) const
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr || World->GetNetMode() == NM_Standalone) return true;
 #if !UE_BUILD_SHIPPING
 	if (OwnerId.IsEmpty()) return true;
 #endif
 	ULevelSubsystem* Levels = World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<ULevelSubsystem>() : nullptr;
-	const FString Id = KnifeLook::IdOf(Knife, Finish).ToString();
-	if (Levels == nullptr || OwnerId.IsEmpty() || Finish.IsNone()) return false;
-	if (IsOwn() && Levels->IsOpen(TEXT("knife"), Id)) return true;
-	return Levels->Owns(OwnerId, TEXT("knife"), Id) == ULevelSubsystem::EOwns::Yes;
+	if (Levels == nullptr || OwnerId.IsEmpty() || Id.IsEmpty() || Id == TEXT("None")) return false;
+	if (IsOwn() && Levels->IsOpen(What, Id)) return true;
+	return Levels->Owns(OwnerId, What, Id) == ULevelSubsystem::EOwns::Yes;
 }
 
 void UKnifeComponent::OnRep_Knife()
@@ -158,6 +169,43 @@ void UKnifeComponent::OnRep_Knife()
 	if (GetWorld() == nullptr) return;
 	if (bMay) GetWorld()->GetTimerManager().ClearTimer(AskTimer);
 	else if (!AskTimer.IsValid()) GetWorld()->GetTimerManager().SetTimer(AskTimer, this, &UKnifeComponent::OnRep_Knife, 1.f, true);
+}
+
+void UKnifeComponent::SetGloves(FName New, const FString& NewOf)
+{
+	if (GetOwner() == nullptr || !GetOwner()->HasAuthority()) return;
+	Gloves = New;
+	if (!NewOf.IsEmpty()) OwnerId = NewOf;
+	OnRep_Gloves();
+	GetOwner()->ForceNetUpdate();
+}
+
+void UKnifeComponent::OnRep_Gloves()
+{
+	const bool bMay = Gloves.IsNone() || MayShow(TEXT("gloves"), Gloves.ToString());
+	SeenGloves = bMay && FGloves::Has(Gloves) ? Gloves : FName();
+	if (GetWorld() == nullptr) return;
+	ShowGloves();
+	if (bMay) GetWorld()->GetTimerManager().ClearTimer(GlovesTimer);
+	else if (!GlovesTimer.IsValid()) GetWorld()->GetTimerManager().SetTimer(GlovesTimer, this, &UKnifeComponent::OnRep_Gloves, 1.f, true);
+}
+
+void UKnifeComponent::ShowGloves()
+{
+	AShooterCharacter* Body = Me();
+	if (Body == nullptr || Body->GetMesh() == nullptr || GetWorld() == nullptr || GetNetMode() == NM_DedicatedServer || (Body->DeathFall && Body->DeathFall->IsFalling())) return;
+	// The player too, who sees them in third person. Nobody has any while they are still being printed
+	const USkeletalMesh* Whole = Body->GetWholeBody();
+	FName Want = bArriving ? FName() : SeenGloves;
+	if (!SeenGloves.IsNone() && (WarmFor != SeenGloves || WarmBody != Whole))
+	{
+		WarmFor = SeenGloves;
+		WarmBody = Whole;
+		Warm = FGloves::Warm(SeenGloves, Whole, FStreamableDelegate::CreateUObject(this, &UKnifeComponent::ShowGloves));
+	}
+	if (!Want.IsNone() && FGloves::Bare(Whole) == nullptr) Want = NAME_None;   // on its way
+	const bool bOn = FGloves::DressBody(Body->GetMesh(), Want, BodyGloves);
+	Body->WearBody(bOn ? FGloves::Bare(Whole) : nullptr);
 }
 
 FString UKnifeComponent::GetTitle() const

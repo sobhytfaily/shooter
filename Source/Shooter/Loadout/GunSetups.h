@@ -24,6 +24,8 @@ namespace GunSetup
 {
 	/** Not one of the guns, but it has its row on the page and its camo is the knife itself with its finish: karambit.opal. None: the plain one everybody has */
 	const TCHAR* const Knife = TEXT("knife");
+	/** The same for the gloves: the camo is the pair (ShooterComponent/Gloves.h) */
+	const TCHAR* const Gloves = TEXT("gloves");
 	TArrayView<const FGunOnPage> All();
 	TSubclassOf<AWeapon> ClassOf(const FString& Key);
 	/** Its name on the levels server; empty: not one of these guns */

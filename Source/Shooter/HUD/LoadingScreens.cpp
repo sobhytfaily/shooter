@@ -371,6 +371,13 @@ bool ULoadingScreens::Tick(float)
 	return true;
 }
 
+bool ULoadingScreens::IsCovering(const UObject* Context)
+{
+	const UWorld* World = Context ? Context->GetWorld() : nullptr;
+	const ULoadingScreens* Screens = World && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<ULoadingScreens>() : nullptr;
+	return Screens && Screens->IsShowing() && Screens->Look.Leave <= 0.;
+}
+
 void ULoadingScreens::ShowOverlay()
 {
 	UGameViewportClient* View = GetGameInstance()->GetGameViewportClient();

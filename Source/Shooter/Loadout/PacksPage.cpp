@@ -1007,7 +1007,7 @@ int32 UPacksPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry,
 		if (Now)
 		{
 			Guns(P, L + 3, S, F);
-			const TStaticArray<float, 5>* Its = Now->bPick && GunSetup::All().IsValidIndex(GunPick) ? Now->Guns.Find(GunSetup::All()[GunPick].Key) : nullptr;
+			const TStaticArray<float, FCrate::Most>* Its = Now->bPick && GunSetup::All().IsValidIndex(GunPick) ? Now->Guns.Find(GunSetup::All()[GunPick].Key) : nullptr;
 			const float* Odds = Its ? &(*Its)[0] : Now->Odds;
 			const uint8* ItsFull = Now->bPick && GunSetup::All().IsValidIndex(GunPick) ? Now->GunsFull.Find(GunSetup::All()[GunPick].Key) : nullptr;
 			const uint8 Full = Now->Back > 0 ? ItsFull ? *ItsFull : Now->Full : 0;
@@ -1016,10 +1016,10 @@ int32 UPacksPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry,
 			P.Text(L + 3, FVector2f(X, Y), TEXT("INSIDE"), Face(TEXT("Regular"), 10.f * F, 160), With(Soft, 0.75f), 0.f, 0.5f);
 			P.Text(L + 3, FVector2f(X1, Y), Now->bPick ? TEXT("no duplicates") : TEXT("no duplicates"), Face(TEXT("Regular"), 10.f * F, 30), Muted, 1.f, 0.5f);
 			Y += 40.f * F;
-			for (int32 i = 0; i < (Now->bKnives ? 5 : 4); ++i, Y += 34.f * F)
+			for (int32 i = 0; i < Now->Kinds; ++i, Y += 34.f * F)
 			{
-				P.Box(L + 3, FVector2f(X, Y - 6.f * F), FVector2f(3.f, 12.f) * F, With(HudColor::Rarity(i), Odds[i] > 0.f ? 1.f : 0.3f));
-				P.Text(L + 3, FVector2f(X + 16.f * F, Y), i == 4 ? TEXT("KNIFE") : Rarities[i], Face(TEXT("BoldCondensed"), 14.f * F, 80), With(White, Odds[i] > 0.f ? 1.f : 0.3f), 0.f, 0.5f);
+				P.Box(L + 3, FVector2f(X, Y - 6.f * F), FVector2f(3.f, 12.f) * F, With(HudColor::Rarity(FMath::Min(i, 4)), Odds[i] > 0.f ? 1.f : 0.3f));
+				P.Text(L + 3, FVector2f(X + 16.f * F, Y), i == 5 ? TEXT("GLOVES") : i == 4 ? TEXT("KNIFE") : Rarities[i], Face(TEXT("BoldCondensed"), 14.f * F, 80), With(White, Odds[i] > 0.f ? 1.f : 0.3f), 0.f, 0.5f);
 				const float Edge = X1 - 12.f * F - P.Text(L + 3, FVector2f(X1, Y), Odds[i] > 0.f ? FString::Printf(TEXT("%g %%"), Odds[i]) : FString(TEXT("none")), Face(TEXT("Regular"), 12.f * F, 20), With(Soft, Odds[i] > 0.f ? 1.f : 0.4f), 1.f, 0.5f).X;
 				if (i < 4 && Odds[i] > 0.f && Full & 1 << i)   // all of those are theirs: brass instead
 				{
@@ -1082,13 +1082,13 @@ int32 UPacksPage::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry,
 			P.Text(L + 4, At + FVector2f(0.f, 10.f * (1.f - B)) * F, (Prize.Brass > 0 ? FString::Printf(TEXT("+%d BRASS"), Prize.Brass) : Prize.Name.ToUpper()), Face(TEXT("BoldCondensed"), (46.f + 14.f * (1.f - B)) * F, 90), White, 0.5f, 0.5f);
 			P.Box(L + 4, At + FVector2f(-60.f * B, 40.f) * F, FVector2f(120.f * B, 2.f) * F, Glow);
 			if (Prize.Brass > 0) P.Text(L + 4, At + FVector2f(0.f, 62.f) * F, FString::Printf(TEXT("YOU OWN EVERY %s CAMO"), Rarities[FMath::Clamp(Prize.Rarity, 0, 3)]), Face(TEXT("Regular"), 12.f * F, 130), Soft, 0.5f, 0.5f);
-			else if (Prize.Gun != GunSetup::Knife) P.Text(L + 4, At + FVector2f(0.f, 62.f) * F, TEXT("FOR THE ") + LevelGuns::Label(Prize.Gun), Face(TEXT("Regular"), 12.f * F, 130), Soft, 0.5f, 0.5f);
+			else if (Prize.Gun != GunSetup::Knife) P.Text(L + 4, At + FVector2f(0.f, 62.f) * F, (Prize.Gun == GunSetup::Gloves ? TEXT("") : TEXT("FOR THE ")) + LevelGuns::Label(Prize.Gun), Face(TEXT("Regular"), 12.f * F, 130), Soft, 0.5f, 0.5f);
 			for (int32 i = Prize.Brass > 0 ? 1 : 0; i < 2; ++i)
 			{
 				const FVector2f Mid = Spot(S, Prize.Brass > 0 ? FVector2f(960.f, Buttons[i].Y) : Buttons[i]) + FVector2f(0.f, 8.f * F * (1.f - C));
 				const bool bOn = i == 0 && bWorn;
 				P.Alpha = C;
-				const FString Word = i == 0 ? FString(Prize.Gun == GunSetup::Knife ? (bWorn ? TEXT("IN YOUR HAND") : TEXT("CARRY IT")) : bWorn ? TEXT("ON YOUR GUN") : TEXT("PUT IT ON")) : Packs.Have ? FString::Printf(TEXT("NEXT PACK  %d"), Packs.Have) : FString(TEXT("DONE"));
+				const FString Word = i == 0 ? FString(Prize.Gun == GunSetup::Knife ? (bWorn ? TEXT("IN YOUR HAND") : TEXT("CARRY IT")) : Prize.Gun == GunSetup::Gloves ? (bWorn ? TEXT("ON YOUR HANDS") : TEXT("PUT THEM ON")) : bWorn ? TEXT("ON YOUR GUN") : TEXT("PUT IT ON")) : Packs.Have ? FString::Printf(TEXT("NEXT PACK  %d"), Packs.Have) : FString(TEXT("DONE"));
 				P.Text(L + 4, Mid, Word, Face(TEXT("BoldCondensed"), 18.f * F, 80), bOn ? Amber : FMath::Lerp(With(White, 0.72f), White, ButtonLit[i]), 0.5f, 0.5f);
 				const float Half = FMath::Lerp(18.f, 46.f, ButtonLit[i]) * F;
 				P.Box(L + 4, Mid + FVector2f(-Half, 22.f * F), FVector2f(Half * 2.f, 2.f * F), bOn || ButtonLit[i] > 0.02f ? With(Amber, bOn ? 1.f : ButtonLit[i]) : With(White, 0.f));

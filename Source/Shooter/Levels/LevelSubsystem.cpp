@@ -253,8 +253,8 @@ void ULevelSubsystem::Learn(const TSharedPtr<FJsonObject>& Body)
 			One->TryGetNumberField(TEXT("have"), Each.Have);
 			One->TryGetNumberField(TEXT("unseen"), Each.Unseen);
 			const TArray<TSharedPtr<FJsonValue>>* Odds = nullptr;
-			Each.bKnives = One->HasField(TEXT("odds5"));
-			if (One->TryGetArrayField(Each.bKnives ? TEXT("odds5") : TEXT("odds"), Odds)) for (int32 i = 0; i < FMath::Min(5, Odds->Num()); ++i) Each.Odds[i] = (*Odds)[i]->AsNumber();
+			Each.Kinds = One->HasField(TEXT("odds6")) ? 6 : One->HasField(TEXT("odds5")) ? 5 : 4;
+			if (One->TryGetArrayField(Each.Kinds == 6 ? TEXT("odds6") : Each.Kinds == 5 ? TEXT("odds5") : TEXT("odds"), Odds)) for (int32 i = 0; i < FMath::Min(Each.Kinds, Odds->Num()); ++i) Each.Odds[i] = (*Odds)[i]->AsNumber();
 			One->TryGetNumberField(TEXT("until"), Each.Until);
 			One->TryGetNumberField(TEXT("back"), Each.Back);
 			const auto Bits = [](const TArray<TSharedPtr<FJsonValue>>& From) { uint8 Out = 0; for (const TSharedPtr<FJsonValue>& Which : From) Out |= 1 << FMath::Clamp((int32)Which->AsNumber(), 0, 7); return Out; };
@@ -264,12 +264,12 @@ void ULevelSubsystem::Learn(const TSharedPtr<FJsonObject>& Body)
 			if (One->TryGetObjectField(TEXT("guns_full"), GunsFull)) for (const auto& Gun : (*GunsFull)->Values) if (Gun.Value.IsValid() && Gun.Value->TryGetArray(Full)) Each.GunsFull.Add(FString(Gun.Key), Bits(*Full));
 			One->TryGetBoolField(TEXT("pick"), Each.bPick);
 			const TSharedPtr<FJsonObject>* ForGuns = nullptr;
-			if (One->TryGetObjectField(Each.bKnives ? TEXT("guns5") : TEXT("guns"), ForGuns)) for (const auto& Gun : (*ForGuns)->Values)
+			if (One->TryGetObjectField(Each.Kinds == 6 ? TEXT("guns6") : Each.Kinds == 5 ? TEXT("guns5") : TEXT("guns"), ForGuns)) for (const auto& Gun : (*ForGuns)->Values)
 			{
 				const TArray<TSharedPtr<FJsonValue>>* Mine = nullptr;
 				if (!Gun.Value.IsValid() || !Gun.Value->TryGetArray(Mine)) continue;
-				TStaticArray<float, 5>& Its = Each.Guns.Add(FString(Gun.Key));
-				for (int32 i = 0; i < 5; ++i) Its[i] = Mine->IsValidIndex(i) ? (*Mine)[i]->AsNumber() : 0.f;
+				TStaticArray<float, FCrate::Most>& Its = Each.Guns.Add(FString(Gun.Key));
+				for (int32 i = 0; i < FCrate::Most; ++i) Its[i] = Mine->IsValidIndex(i) ? (*Mine)[i]->AsNumber() : 0.f;
 			}
 		}
 		if ((*Part)->TryGetArrayField(TEXT("shop"), Sold)) for (const TSharedPtr<FJsonValue>& Value : *Sold)
@@ -327,6 +327,7 @@ void ULevelSubsystem::Learn(const TSharedPtr<FJsonObject>& Body)
 				FString By;
 				if (!One->TryGetStringField(TEXT("by"), By)) { Each.Need = MAX_int32; continue; }   // kept from before there were goals; the server says the new ones at the next login
 				One->TryGetNumberField(TEXT("rarity"), Each.Rarity);
+				Each.Rarity = FMath::Min(Each.Rarity, 4);   // the server counts gloves apart from knives; both are the red ones
 				Each.By = By == TEXT("pack") ? FUnlock::Pack : By == TEXT("all") ? FUnlock::All : By == TEXT("heads") ? FUnlock::Heads : By == TEXT("damage") ? FUnlock::Damage : FUnlock::Kills;
 				Each.Need = (int32)One->GetNumberField(TEXT("need"));
 			}
@@ -694,6 +695,7 @@ void ULevelSubsystem::OpenPack(const FString& Crate, const FString& Gun, TFuncti
 	Body->SetStringField(TEXT("crate"), Crate);
 	if (What->bPick) Body->SetStringField(TEXT("gun"), Gun);
 	Body->SetBoolField(TEXT("knives"), true);   // this game can show one
+	Body->SetBoolField(TEXT("gloves"), true);   // and those
 	Body->SetBoolField(TEXT("new_guns"), true);   // and knows the Desert Eagle and the Dragunov
 	Body->SetBoolField(TEXT("back"), true);     // and brass that comes back
 	Body->SetNumberField(TEXT("opened"), Packs.Opened);   // should the answer get lost, asking again gives the same one
@@ -703,7 +705,7 @@ void ULevelSubsystem::OpenPack(const FString& Crate, const FString& Gun, TFuncti
 		const TSharedPtr<FJsonObject>* One = nullptr;
 		if (Code != 200 || !Said->TryGetObjectField(TEXT("won"), One)) { Then(nullptr); return; }
 		Learn(Said);
-		FPrize Prize{ (*One)->GetStringField(TEXT("gun")), (*One)->GetStringField(TEXT("id")), (*One)->GetStringField(TEXT("name")), (int32)(*One)->GetNumberField(TEXT("rarity")) };
+		FPrize Prize{ (*One)->GetStringField(TEXT("gun")), (*One)->GetStringField(TEXT("id")), (*One)->GetStringField(TEXT("name")), FMath::Min((int32)(*One)->GetNumberField(TEXT("rarity")), 4) };
 		(*One)->TryGetNumberField(TEXT("brass"), Prize.Brass);
 		UE_LOG(LogLevels, Log, TEXT("Pack: %s for %s, rarity %d, brass %d, %d left"), *Prize.Name, *Prize.Gun, Prize.Rarity, Prize.Brass, Packs.Have);
 		Then(&Prize);

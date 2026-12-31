@@ -25,6 +25,7 @@ private:
 	TObjectPtr<class UPoseableMeshComponent> Body;
 	UPROPERTY()
 	TObjectPtr<class UStaticMeshComponent> Headwear;
+	TWeakObjectPtr<class UBodyGlove> Gloves;
 	UPROPERTY()
 	TObjectPtr<class UMaterialInterface> FadeLook;
 	UPROPERTY()

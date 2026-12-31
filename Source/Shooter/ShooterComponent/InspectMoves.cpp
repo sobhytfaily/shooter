@@ -47,6 +47,7 @@ namespace InspectBook
 		struct FMoving { FName Bone; FVector Axis, Held; double Share; };
 		struct FHanging { FName Bone; double Keep[2]; };
 		TMap<FName, FMoving> Parts;
+		TMap<FName, TPair<FName, FVector4>> Holds;
 		TMap<FName, FHanging> Slings;
 		FInspectLook* Look = nullptr;
 		TArray<FString> Lines;
@@ -63,6 +64,7 @@ namespace InspectBook
 			else if (W[0] == TEXT("look")) { Look = &Guns.FindOrAdd(Class()).AddDefaulted_GetRef(); if (N(3) > 0.) Look->Live = N(3); }
 			else if (W[0] == TEXT("rack")) Look = &Racks.Add(Class());
 			else if (W[0] == TEXT("trigger")) { TArray<FVector>& Ways = Fingers.Add(Class()); for (int32 j = 0; j < 3; ++j) Ways.Add(FVector(N(2 + j * 3), N(3 + j * 3), N(4 + j * 3)).GetSafeNormal()); }
+			else if (W[0] == TEXT("close") && W.Num() > 2) Holds.Add(Class(), { FName(*W[2]), FVector4(N(3), N(4), N(5), N(6)) });
 			else if (W[0] == TEXT("part") && W.Num() > 2) Parts.Add(Class(), { *W[2], FVector(N(3), 0., N(4)), FVector(N(5), N(6), N(7)), W.Num() > 8 ? N(8) : 1. });
 			else if (W[0] == TEXT("hangs") && W.Num() > 2) Slings.Add(Class(), { *W[2], { N(3), W.Num() > 4 ? N(4) : N(3) } });
 			else if (Look == nullptr) continue;
@@ -97,6 +99,7 @@ namespace InspectBook
 				if (One.Grips.Num()) { FInspectLook::FGrip Usual; Usual.At = One.Grips[0].At - 0.4; One.Grips.Insert(Usual, 0); }
 				One.End = One.Beats.Last().At;
 				for (const TArray<FInspectLook::FKey>& Keys : One.Keys) if (Keys.Num()) One.End = FMath::Max(One.End, Keys.Last().At);
+				if (const TPair<FName, FVector4>* Hold = Holds.Find(Gun.Key)) { One.Closed = Hold->Key; One.Nearer = Hold->Value; }
 				if (const FHanging* Hanging = Slings.Find(Gun.Key)) { One.Part = One.Sling = Hanging->Bone; for (int32 k = 0; k < 2; ++k) One.SlingKeep[k] = Hanging->Keep[k]; }
 				if (One.Steps.Num())
 				{
@@ -275,6 +278,9 @@ void FInspectHands::PoseHands(TArray<FTransform>& Pose, const FReferenceSkeleton
 	{
 		Straight = Look->bTrigger ? float(FMath::SmoothStep(0.14, 0.42, Time) * (1. - FMath::SmoothStep(Look->End - 0.5, Look->End - 0.2, Time))) : 0.f;
 		for (int32 j = 0; j < 3; ++j) Trigger[j] = Look->Trigger[j];
+		Beside = float(FMath::SmoothStep(0.1, 0.5, Time) * (1. - FMath::SmoothStep(Look->End - 0.55, Look->End - 0.15, Time)));
+		Closed = Look->Closed;
+		Nearer = Look->Nearer;
 		Lies = FQuat::Identity;
 		if (Look->Grips.Num())
 		{
@@ -287,14 +293,14 @@ void FInspectHands::PoseHands(TArray<FTransform>& Pose, const FReferenceSkeleton
 			for (double& Of : Open[Side]) Of = 0.;
 			for (const FInspectLook::FGrip& G : Side == 0 ? Look->Grips : Look->Eases)
 			{
-				for (int32 f = 0; f < 3 + Side; ++f) Open[Side][f] += G.Open * Once((Time - G.At - f * 0.085) / 0.34);   // the right first finger lies beside the trigger
+				for (int32 f = 0; f < 3 + Side; ++f) Open[Side][f] += G.Open * (Side == 0 && !Closed.IsNone() ? 0.6 : 1.) * Once((Time - G.At - f * 0.085) / 0.34);   // the right first finger lies beside the trigger
 				Open[Side][4] += G.Open * 0.6 * Once((Time - G.At - 0.2) / 0.42);
 			}
 		}
 	}
 	for (int32 Side = 1; Side >= 0; --Side) PoseHand(Side, Pose, Own, Shapes, bLook ? Look : nullptr, Time, BodyInView, Ahead, Sway, Soft);
 	Settle(1, Pose, Own, Soft * float(1. - Hands[1].Off));
-	PoseGrip(Pose, Own, GunInView.GetRotation(), BodyInView.GetRotation(), Soft * float(1. - Hands[0].Off));   // away from the grip there is nothing to settle
+	PoseGrip(Pose, Own, Shapes, GunInView.GetRotation(), BodyInView.GetRotation(), Soft * float(1. - Hands[0].Off));   // away from the grip there is nothing to settle
 }
 
 FTransform FInspectHands::Reach(int32 Side, const FInspectLook& Look, double Time, const FReferenceSkeleton& Own, FHandShapes& Shapes, const FTransform& Grip, double BodySize, double Ahead, const FVector& Sway)
@@ -434,7 +440,25 @@ void FInspectHands::Settle(int32 Side, TArray<FTransform>& Pose, const FReferenc
 	}
 }
 
-void FInspectHands::PoseGrip(TArray<FTransform>& Pose, const FReferenceSkeleton& Own, const FQuat& Gun, const FQuat& Body, float Soft) const
+void FInspectHands::Close(TArray<FTransform>& Pose, const FReferenceSkeleton& Own, FHandShapes& Shapes, const FQuat& Gun, float Much) const
+{
+	const int32 Hand = Own.FindBoneIndex(TEXT("hand_r"));
+	if (Much <= 0.f || Closed.IsNone() || Hand == INDEX_NONE) return;
+	InspectBook::Carry(Pose, Own, Hand, FTransform(Gun.RotateVector(FVector(0., -0.33, -0.944) * Nearer.X + FVector(Nearer.Y, Nearer.W, 0.)) * Much));
+	TArray<FTransform> One = Pose;
+	Shapes.Lay(One, Own, 0, Closed, Much);
+	for (const TCHAR* Name : { TEXT("middle_01_r"), TEXT("ring_01_r"), TEXT("pinky_01_r") })
+	{
+		const int32 First = Own.FindBoneIndex(Name);
+		for (int32 Bone = First; First != INDEX_NONE && Bone < Pose.Num(); ++Bone) if (Bone == First || Own.BoneIsChildOf(Bone, First)) Pose[Bone] = One[Bone];
+	}
+	const int32 Root = Own.FindBoneIndex(TEXT("thumb_01_r")), Next = Own.FindBoneIndex(TEXT("thumb_02_r")), Last = Own.FindBoneIndex(TEXT("thumb_03_r")), Finger = Own.FindBoneIndex(TEXT("middle_02_r"));
+	if (Root == INDEX_NONE || Next == INDEX_NONE || Last == INDEX_NONE || Finger == INDEX_NONE) return;
+	const FVector Tip = Pose[Last].GetLocation(), Middle = (Pose[Finger].GetLocation() + Pose[Next].GetLocation()) * 0.5, Axis = FVector::CrossProduct((Tip - Pose[Root].GetLocation()).GetSafeNormal(), Tip - Middle);
+	if (Axis.Size() >= 0.05) InspectBook::Bend(Pose, Own, Root, Axis.GetSafeNormal(), -Nearer.Z * Much);
+}
+
+void FInspectHands::PoseGrip(TArray<FTransform>& Pose, const FReferenceSkeleton& Own, FHandShapes& Shapes, const FQuat& Gun, const FQuat& Body, float Soft) const
 {
 	using namespace InspectBook;
 	if (Soft <= 0.f) return;
@@ -445,6 +469,7 @@ void FInspectHands::PoseGrip(TArray<FTransform>& Pose, const FReferenceSkeleton&
 	const FQuat Whole = FQuat::Slerp(FQuat::Identity, FQuat::MakeFromRotationVector(Body.UnrotateVector(Lead)) * (GunTurn * Lies * GunTurn.Inverse()), Soft);
 	const FVector About = (Pose[Finger].GetLocation() + Pose[Thumb].GetLocation()) * 0.5;
 	Carry(Pose, Own, Hand, FTransform(Whole, About - Whole.RotateVector(About)));
+	Close(Pose, Own, Shapes, GunTurn, Soft * Beside);
 	Settle(0, Pose, Own, Soft);
 
 	if (Straight <= 0.f) return;

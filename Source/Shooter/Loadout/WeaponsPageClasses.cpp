@@ -7,6 +7,7 @@
 #include "PlayerGuns.h"
 #include "Shooter/HUD/HudPaint.h"
 #include "Shooter/Levels/LevelGuns.h"
+#include "Shooter/ShooterComponent/Gloves.h"
 #include "Shooter/PlayerController/ShooterPlayerController.h"
 #include "Shooter/Weapon.h"
 #include "Shooter/Weapon/WeaponAttachment.h"
@@ -29,9 +30,10 @@ namespace ClassView
 	struct FCell { const TCHAR* Title; float X, Y, Text, Half, Top, Bottom; };
 	const FCell Cells[] = {
 		{ TEXT("PRIMARY"), 1284.f, 340.f, 478.f, 410.f, 170.f, 598.f },
-		{ TEXT("SECONDARY"), 940.f, 706.f, 794.f, 168.f, 612.f, 886.f },
-		{ TEXT("TACTICAL"), 1284.f, 706.f, 794.f, 168.f, 612.f, 886.f },
-		{ TEXT("KNIFE"), 1628.f, 706.f, 794.f, 168.f, 612.f, 886.f } };
+		{ TEXT("SECONDARY"), 880.f, 706.f, 794.f, 160.f, 612.f, 886.f },
+		{ TEXT("TACTICAL"), 1168.f, 706.f, 794.f, 126.f, 612.f, 886.f },
+		{ TEXT("KNIFE"), 1424.f, 706.f, 794.f, 126.f, 612.f, 886.f },
+		{ TEXT("GLOVES"), 1680.f, 706.f, 794.f, 126.f, 612.f, 886.f } };
 }
 
 
@@ -45,13 +47,19 @@ FString UWeaponsPage::PartKey(int32 Which) const
 {
 	const UGunClasses* Classes = UGunClasses::Get(this);
 	const FGunClass& Class = Classes->At(Classes->GetChosen());
-	return Which == Big ? Class.Big : Which == Small ? Class.Small : Which == Tactical ? FString(TEXT("tactical")) : RowOf(GunSetup::Knife) != INDEX_NONE ? FString(GunSetup::Knife) : FString();
+	return Which == Big ? Class.Big : Which == Small ? Class.Small : Which == Tactical ? FString(TEXT("tactical")) : RowOf(Which == Hands ? GunSetup::Gloves : GunSetup::Knife) != INDEX_NONE ? FString(Which == Hands ? GunSetup::Gloves : GunSetup::Knife) : FString();
 }
 
 FString UWeaponsPage::PartName(int32 Which) const
 {
 	const UGunClasses* Classes = UGunClasses::Get(this);
 	if (Which == Tactical) return Classes->At(Classes->GetChosen()).bFlash ? TEXT("FLASHBANG") : TEXT("SMOKE");
+	if (Which == Hands)
+	{
+		const FName On = UGunSetups::Get(this)->CamoOf(GunSetup::Gloves, Classes->GetChosen());
+		for (const FGloves::FLook& Each : FGloves::All()) if (On == Each.Key) return Each.Title;
+		return TEXT("STANDARD");
+	}
 	if (Which != Blade) return LevelGuns::Label(PartKey(Which));
 	FName Knife = TEXT("field"), Finish;
 	const FName Has = UGunSetups::Get(this)->CamoOf(GunSetup::Knife, Classes->GetChosen());
@@ -101,6 +109,7 @@ void UWeaponsPage::LayClass(bool bAnew)
 	All.Add({ GunSetup::ClassOf(Class.Small), Setups->On(Class.Small), Setups->CamoOf(Class.Small) });
 	All.AddDefaulted_GetRef().Thrown = Thrown[Class.bFlash];
 	if (!PartKey(Blade).IsEmpty()) All.AddDefaulted_GetRef().Camo = Setups->CamoOf(GunSetup::Knife);
+	if (const FName On = Setups->CamoOf(GunSetup::Gloves); !PartKey(Hands).IsEmpty()) All.AddDefaulted_GetRef().Camo = On.IsNone() ? FGloves::Issued : On;
 	Stage->LayOut(All);
 	LayTiles();
 	Count();
@@ -186,8 +195,9 @@ void UWeaponsPage::UsePart()
 		Stage->LayOut({});
 		Gun = FMath::Max(0, RowOf(PartKey(Part)));
 		Listed.Reset();   // what it can be changed for, on the same page. The knives are all on one page, like the camos of a gun
-		if (Part == Blade) Listed.Add(Gun);
+		if (Part >= Blade) Listed.Add(Gun);
 		else for (const FString& Key : Part == Small ? GunClasses::Small() : GunClasses::Big()) if (const int32 Row = RowOf(Key); Row != INDEX_NONE) Listed.Add(Row);
+		Listed.Sort();   // by their groups, as in the list of all
 		ShowGun();
 		OpenGun();
 		Count();
@@ -244,7 +254,7 @@ void UWeaponsPage::PutParts(const FVector2f& Screen)
 	for (int32 i = Small; i < NumParts; ++i)
 	{
 		const ClassView::FCell& Cell = ClassView::Cells[i];
-		Stage->PutExtra(i - Small, (Spot(Screen, FVector2f(Cell.X, Cell.Y)) - Screen * 0.5f) / Screen.Y, i == Blade ? 0.125f : 0.115f, i == Tactical ? 0.105f : 0.12f, i == Part && View == EView::Classes ? 1.f : 0.f);
+		Stage->PutExtra(i - Small, (Spot(Screen, FVector2f(Cell.X, Cell.Y)) - Screen * 0.5f) / Screen.Y, i == Blade ? 0.125f : 0.115f, i == Tactical ? 0.105f : i == Hands ? 0.122f : 0.12f, i == Part && View == EView::Classes ? 1.f : 0.f);
 	}
 }
 

@@ -756,7 +756,7 @@ void FShooterAnimInstanceProxy::HoldKnife(FPoseContext& Output)
 	// The pose below is made for a pistol: trigger finger out, thumb up. Round a knife both hands are fists.
 	// Where each part of a finger points, in the fist's axes: ahead, to the thumb's side, to the palm
 	static const TCHAR* const Fingers[] = { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
-	static const FVector Ways[2][3] = { { FVector(0.72, 0.1, 0.68), FVector(0.86, -0.42, 0.28), FVector(0.7, -0.66, -0.1) }, { FVector(0.5, 0., 0.86), FVector(-0.84, 0., 0.54), FVector(-0.8, 0., -0.6) } };
+	static const FVector Ways[2][3] = { { FVector(0.6, -0.05, 0.8), FVector(0.6, -0.68, 0.42), FVector(0.3, -0.95, 0.05) }, { FVector(0.5, 0., 0.86), FVector(-0.84, 0., 0.54), FVector(-0.8, 0., -0.6) } };
 	static const TArray<FName> Joints = []()
 	{
 		TArray<FName> All;
@@ -1102,6 +1102,8 @@ void UShooterAnimInstance::UpdateHandsPush(float DeltaTime)
 	const bool bOnGun = !bOwnFirstPerson && !bElimed && bUseFabrick && EquippedWeapon;
 	FingerAlpha = bOwnFirstPerson ? 0.f : FMath::FInterpTo(FingerAlpha, bOnGun ? 1.f : 0.f, DeltaTime, 12.f);
 	FingerCurl = EquippedWeapon ? EquippedWeapon->LeftFingerCurl * FingerAlpha : FVector4(0., 0., 0., 0.);
+	// Round a pistol the free hand's fingers lie on the other fist. The pose leaves them hanging open under the grip
+	if (bPistol) FingerCurl = FVector4(45., 30., 25., 0.) * (PistolAlpha * ShooterCharacter->GetLyraGripAlpha());
 	ThumbWay = EquippedWeapon ? EquippedWeapon->LeftHandRotation.UnrotateVector(EquippedWeapon->LeftThumb.GetSafeNormal()) * FingerAlpha : FVector::ZeroVector;
 	// Only while both hands just hold it
 	const bool bHolds = bOnGun && !bPistol && !bReloading && !bIsSprinting && !bHoldingTheFlag;

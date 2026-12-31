@@ -16,6 +16,10 @@ class SHOOTER_API AProjectileGranade : public AProjectile
 
 public:
 	AProjectileGranade();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	/** Let fall instead of thrown, with this speed. Sent along: everybody works out the way it takes on their own, and saw it thrown far away */
+	UPROPERTY(Replicated)
+	FVector_NetQuantize Falls = FVector::ZeroVector;
 	virtual void Destroyed() override;
 	virtual void Tick(float DeltaTime) override;
 	/** Where a throw of this class goes until it first touches something, with the shape and the collision of the real one */

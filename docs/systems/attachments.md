@@ -138,3 +138,8 @@ Every sight has its own design, drawn by code in `Source/Shooter/HUD/SightReticl
 - Made by `docs/weapons/make_attach_metal.py`. The metal brings a soft light of its own that goes with the camera, or steel would be black: no map has much to mirror. It fades with distance, so nobody is given away.
 - Camos read the part's `Sheet` parameter, so it has to stay.
 - Run it alone: the editor cannot save the material while a game of this project runs.
+
+## A 3x or 4x on a sniper rifle, over the shoulder (2026-12-30)
+The large scopes are one picture and work from both views (`IsScoped`). A 3x or 4x on a rifle made for a scope (L96A1, Dragunov) used to zoom over the shoulder without going to the sight. Now the eye goes to it as well: `WantsEyeAtSight`, and once the camera is there `bEyeAtSight` counts as first person for everything that asks `IsInFirstPersonView`. Other guns keep their small zoom over the shoulder.
+
+While the hands reload or throw there is no sight and no zoom, whatever is on the gun (`AreHandsOffSights`). With aim held, the sight comes back by itself afterwards.

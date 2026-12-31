@@ -171,4 +171,13 @@ public:
 	/** What of the slot Hand sits on the forearm (strap and pad) gets the slot Band, so that it stays when other gloves are worn. Returns how many triangles, -1 on failure */
 	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
 	static int32 SplitHand(USkeletalMesh* Mesh, float Beyond = 74.6f);
+	/** How many of its triangles each level of detail keeps, before it is filled or trimmed (it is built anew then) */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 SetLodShares(USkeletalMesh* Mesh, const TArray<float>& Shares);
+	/** Takes off what lies this far out on both sides, the hands: for the soldiers other gloves are put on. Returns how many triangles went, -1 on failure */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 TrimHands(USkeletalMesh* Mesh, float Beyond);
+	/** The other way round: writes the part with this slot into a file FillHands reads. Returns how many triangles */
+	UFUNCTION(BlueprintCallable, Category = "Shooter|Editor")
+	static int32 SaveHands(USkeletalMesh* Mesh, FName Slot, const FString& File);
 };

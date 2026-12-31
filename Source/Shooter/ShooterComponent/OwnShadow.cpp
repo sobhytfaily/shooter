@@ -99,7 +99,7 @@ void FOwnShadow::Tick(AShooterCharacter& Who, UPoseableMeshComponent& Arms, cons
 	};
 #endif
 	USkeletalMeshComponent* Body = Who.GetMesh();
-	USkeletalMesh* Mesh = Body ? Body->GetSkeletalMeshAsset() : nullptr;
+	USkeletalMesh* Mesh = Body && Body->GetSkeletalMeshAsset() ? Who.GetWholeBody() : nullptr;   // with his hands: under won gloves the body has none
 	const USkinnedAsset* ArmsMesh = Arms.GetSkinnedAsset();
 	if (Mesh == nullptr || ArmsMesh == nullptr) { Off(); return; }
 	const FReferenceSkeleton& Bones = Mesh->GetRefSkeleton();

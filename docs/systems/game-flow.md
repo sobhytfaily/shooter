@@ -158,3 +158,7 @@ The player is the pack's pilot in plain black (`ARangeGameMode::PlayerLook`, `AS
 ## The sky light
 
 A map whose sky light photographs the sky once can open before the sky is ready to be drawn, on the first start after an update. Then the shade is pitch black for the whole match, except with the best light setting. `Source/Shooter/Game/SkyAgain.*` takes that picture again 1 and 3 seconds after a map has opened, on every map, and after 7, 14 and 30 seconds only if the light has still changed or the sky itself is not on the graphics card yet. Every picture holds the game up for 40 ms: those of second 14 and 30 used to hit in the middle of play. `-LogCmds="LogTemp Verbose"` shows each decision (`[Sky]`).
+
+## Controls across matches
+A menu's UI-only input mode sits in the viewport client and outlives the travel to the next match: everything was dead there. `ReceivedPlayer()` gives the
+keys back to the game, and no pause menu or chat opens while a loading picture covers the screen (`LoadingScreens::IsCovering`).

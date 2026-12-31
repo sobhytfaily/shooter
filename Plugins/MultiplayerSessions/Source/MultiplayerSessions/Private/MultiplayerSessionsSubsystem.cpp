@@ -14,11 +14,23 @@
 #include "Containers/Ticker.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/SecureHash.h"
+#include "GeneralProjectSettings.h"
+#include "Interfaces/OnlineIdentityInterface.h"
 
 #if MPSESSIONS_WITH_STEAM
 THIRD_PARTY_INCLUDES_START
 #include "steam/steam_api.h"
 THIRD_PARTY_INCLUDES_END
+#endif
+
+// The packaged game looks for matches itself. The engine's search asks Steam once more for every match it was told about and wants exactly as
+// many answers back: one that never comes, or one that is left over from the search before, and the whole list was empty, often until the game
+// was started again. It also only asks for matches nearby. In the editor (modules on their own) this function of the engine cannot be reached.
+#define MPSESSIONS_OWN_SEARCH (MPSESSIONS_WITH_STEAM && IS_MONOLITHIC)
+#if MPSESSIONS_OWN_SEARCH
+#include "OnlineSubsystemSteam.h"
+class FUniqueNetIdSteam;
+bool FillSessionFromLobbyData(FOnlineSubsystemSteam* SteamSubsystem, const FUniqueNetIdSteam& LobbyId, class FOnlineSession& Session, FOnlineSessionSearchResult* SearchData);
 #endif
 
 namespace MPKeys
@@ -28,6 +40,9 @@ namespace MPKeys
 	static const FName CodeCheck(TEXT("UACODE"));
 	static const FName Players(TEXT("UAPLAYERS"));
 	static const FName Bots(TEXT("UABOTS"));
+	static const FName Version(TEXT("UAVERSION"));
+	constexpr double AnswerWithin = 8.0;   // one question to Steam
+	constexpr int32 MostTries = 2;
 
 	int32 Number(const FOnlineSessionSettings& Settings, FName Key, int32 Default)
 	{
@@ -58,6 +73,31 @@ FString UMultiplayerSessionsSubsystem::GetMatchType(const FOnlineSessionSearchRe
 bool UMultiplayerSessionsSubsystem::IsPrivate(const FOnlineSessionSearchResult& Result) { return MPKeys::Number(Result.Session.SessionSettings, MPKeys::Private, 0) != 0; }
 bool UMultiplayerSessionsSubsystem::HasBots(const FOnlineSessionSearchResult& Result) { return MPKeys::Number(Result.Session.SessionSettings, MPKeys::Bots, 0) > 0; }
 int32 UMultiplayerSessionsSubsystem::GetCapacity(const FOnlineSessionSearchResult& Result) { return FMath::Max(Result.Session.SessionSettings.NumPublicConnections, 1); }
+
+bool UMultiplayerSessionsSubsystem::SteamMissing()
+{
+#if MPSESSIONS_OWN_SEARCH
+	const IOnlineSubsystem* Online = IOnlineSubsystem::Get();
+	return (!Online || Online->GetSubsystemName() != STEAM_SUBSYSTEM) && !FParse::Param(FCommandLine::Get(), TEXT("nosteam"));
+#else
+	return false;
+#endif
+}
+
+int32 UMultiplayerSessionsSubsystem::CompareVersion(const FOnlineSessionSearchResult& Result)
+{
+	FString Theirs;
+	Result.Session.SessionSettings.Get(MPKeys::Version, Theirs);
+	TArray<FString> A, B;
+	Theirs.ParseIntoArray(A, TEXT("."));
+	GetDefault<UGeneralProjectSettings>()->ProjectVersion.ParseIntoArray(B, TEXT("."));
+	for (int32 i = 0; i < FMath::Max(A.Num(), B.Num()); ++i)
+	{
+		const int32 One = A.IsValidIndex(i) ? FCString::Atoi(*A[i]) : 0, Other = B.IsValidIndex(i) ? FCString::Atoi(*B[i]) : 0;
+		if (One != Other) return One < Other ? -1 : 1;
+	}
+	return 0;
+}
 
 int32 UMultiplayerSessionsSubsystem::GetPlayers(const FOnlineSessionSearchResult& Result)
 {
@@ -243,6 +283,8 @@ void UMultiplayerSessionsSubsystem::Deinitialize()
 	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
 	PostLoadMapHandle.Reset();
 	FTSTicker::GetCoreTicker().RemoveTicker(SnapshotTickerHandle);
+	FTSTicker::GetCoreTicker().RemoveTicker(SteamTickerHandle);
+	bFinding = false;
 	if (SessionInterface.IsValid()) SessionInterface->ClearOnSessionUserInviteAcceptedDelegate_Handle(InviteHandle);
 	if (GEngine) GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
 
@@ -345,6 +387,7 @@ void UMultiplayerSessionsSubsystem::CreateSession(int32 NumPublicConnections, FS
 		LastSessionSettings->Set(MPKeys::CodeCheck, MPKeys::Check(DesiredCode), EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	}
 	LastSessionSettings->Set(MPKeys::Private, bDesiredPrivate ? 1 : 0, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	LastSessionSettings->Set(MPKeys::Version, GetDefault<UGeneralProjectSettings>()->ProjectVersion, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	LastSessionSettings->Set(MPKeys::Players, 1, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	LastSessionSettings->Set(MPKeys::Bots, 0, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	PublishedPlayers = PublishedBots = -1;
@@ -362,7 +405,9 @@ void UMultiplayerSessionsSubsystem::CreateSession(int32 NumPublicConnections, FS
 void UMultiplayerSessionsSubsystem::FindSessions(int32 MaxSearchResults)
 {
 	const FString SubsystemName = IOnlineSubsystem::Get() ? IOnlineSubsystem::Get()->GetSubsystemName().ToString() : TEXT("NONE");
-	UE_LOG(LogTemp, Warning, TEXT("[MPSessions] FindSessions called. Subsystem=%s MaxResults=%d"), *SubsystemName, MaxSearchResults);
+	// Two at once: the engine drops the second and still says it runs, and the answer to the first was then read from the empty second one
+	if (bFinding && FPlatformTime::Seconds() - FindingSince < 25.0) return;
+	UE_LOG(LogTemp, Log, TEXT("[MPSessions] FindSessions called. Subsystem=%s MaxResults=%d"), *SubsystemName, MaxSearchResults);
 
 	if (!SessionInterface.IsValid())
 	{
@@ -379,7 +424,24 @@ void UMultiplayerSessionsSubsystem::FindSessions(int32 MaxSearchResults)
 		return;
 	}
 
-	FindSessionsCompleteDelegateHandle =SessionInterface->AddOnFindSessionsCompleteDelegate_Handle(FindSessionsCompleteDelegate);
+	bFinding = true;
+	FindingSince = FPlatformTime::Seconds();
+#if MPSESSIONS_OWN_SEARCH
+	if (IOnlineSubsystem::Get()->GetSubsystemName() == STEAM_SUBSYSTEM && SteamMatchmaking() && SteamUtils() && SteamUser())
+	{
+		LastSessionSearch = MakeShareable(new FOnlineSessionSearch());
+		LastSessionSearch->MaxSearchResults = MaxSearchResults;
+		SteamTries = 0;
+		SteamCall = 0;
+		AskSteam();
+		FTSTicker::GetCoreTicker().RemoveTicker(SteamTickerHandle);
+		SteamTickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &ThisClass::TickSteamSearch), 0.f);
+		return;
+	}
+#endif
+
+	SessionInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindSessionsCompleteDelegateHandle);
+	FindSessionsCompleteDelegateHandle = SessionInterface->AddOnFindSessionsCompleteDelegate_Handle(FindSessionsCompleteDelegate);
 
 	LastSessionSearch = MakeShareable(new FOnlineSessionSearch());
 	LastSessionSearch->MaxSearchResults = MaxSearchResults;
@@ -396,20 +458,85 @@ void UMultiplayerSessionsSubsystem::FindSessions(int32 MaxSearchResults)
 	if (!LastSessionSearch->bIsLanQuery && SteamMatchmaking() != nullptr)
 	{
 		SteamMatchmaking()->AddRequestLobbyListDistanceFilter(k_ELobbyDistanceFilterWorldwide);
-		UE_LOG(LogTemp, Warning, TEXT("[MPSessions] Applied WORLDWIDE lobby distance filter (nearby-first selection in menu)"));
 	}
 #endif
 
 	const bool bStarted = SessionInterface->FindSessions(*LocalNetId, LastSessionSearch.ToSharedRef());
-	UE_LOG(LogTemp, Warning, TEXT("[MPSessions] FindSessions started=%s bIsLanQuery=%d"), bStarted ? TEXT("true") : TEXT("false"), LastSessionSearch->bIsLanQuery);
-
 	if (!bStarted)
 	{
+		bFinding = false;
 		UE_LOG(LogTemp, Error, TEXT("[MPSessions] FindSessions call returned FALSE (search did not start)"));
 		SessionInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindSessionsCompleteDelegateHandle);
 
 		MultiplayerOnFindSessionsComplete.Broadcast(TArray<FOnlineSessionSearchResult>(), false);
 	}
+}
+
+void UMultiplayerSessionsSubsystem::AskSteam()
+{
+#if MPSESSIONS_OWN_SEARCH
+	++SteamTries;
+	SteamCallSince = FPlatformTime::Seconds();
+	if (!SteamUser()->BLoggedOn()) UE_LOG(LogTemp, Warning, TEXT("[MPSessions] Steam says it is offline"));
+	SteamMatchmaking()->AddRequestLobbyListDistanceFilter(k_ELobbyDistanceFilterWorldwide);
+	SteamMatchmaking()->AddRequestLobbyListResultCountFilter(LastSessionSearch->MaxSearchResults);
+	SteamCall = SteamMatchmaking()->RequestLobbyList();
+#endif
+}
+
+bool UMultiplayerSessionsSubsystem::TickSteamSearch(float DeltaTime)
+{
+#if MPSESSIONS_OWN_SEARCH
+	if (!bFinding || !LastSessionSearch.IsValid()) return false;
+	bool bBroken = SteamMatchmaking() == nullptr || SteamUtils() == nullptr;
+	bool bAnswered = false;
+	LobbyMatchList_t Answer;
+	FMemory::Memzero(Answer);
+	const double Waited = FPlatformTime::Seconds() - SteamCallSince;
+	if (!bBroken && SteamCall != k_uAPICallInvalid && SteamUtils()->IsAPICallCompleted(SteamCall, &bBroken))
+	{
+		bool bBad = false;
+		bAnswered = !bBroken && SteamUtils()->GetAPICallResult(SteamCall, &Answer, sizeof(Answer), Answer.k_iCallback, &bBad) && !bBad;
+		bBroken = !bAnswered;
+		SteamCall = k_uAPICallInvalid;
+	}
+	else if (!bBroken && SteamCall != k_uAPICallInvalid && Waited < MPKeys::AnswerWithin) return true;
+	if (!bAnswered)
+	{
+		// Said no at once: a moment to breathe before the second question
+		if (SteamTries < MPKeys::MostTries && SteamMatchmaking() && SteamUtils() && SteamUser())
+		{
+			SteamCall = k_uAPICallInvalid;
+			if (Waited >= 1.5) AskSteam();
+			return true;
+		}
+		UE_LOG(LogTemp, Warning, TEXT("[MPSessions] No answer from Steam to %d questions"), SteamTries);
+		OnFindSessionsComplete(false);
+		return false;
+	}
+
+	// What a match says about itself comes with the list. One that cannot be read is left out, the others stay
+	IOnlineSubsystem* Online = IOnlineSubsystem::Get();
+	const IOnlineIdentityPtr Identity = Online ? Online->GetIdentityInterface() : nullptr;
+	const FNamedOnlineSession* Mine = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
+	const FString MyLobby = Mine && Mine->SessionInfo.IsValid() ? Mine->SessionInfo->GetSessionId().ToString() : FString();
+	int32 Unread = 0;
+	for (uint32 i = 0; Identity.IsValid() && i < Answer.m_nLobbiesMatching; ++i)
+	{
+		const CSteamID Lobby = SteamMatchmaking()->GetLobbyByIndex(i);
+		if (!Lobby.IsValid() || !Lobby.IsLobby()) { ++Unread; continue; }
+		const FString Id = FString::Printf(TEXT("%llu"), Lobby.ConvertToUint64());
+		if (Id == MyLobby) continue;
+		const FUniqueNetIdPtr LobbyId = Identity->CreateUniquePlayerId(Id);
+		FOnlineSessionSearchResult One;
+		// A Steam id of any kind is the same class; its header is the engine's own
+		if (LobbyId.IsValid() && FillSessionFromLobbyData(static_cast<FOnlineSubsystemSteam*>(Online), *reinterpret_cast<const FUniqueNetIdSteam*>(LobbyId.Get()), One.Session, &One)) LastSessionSearch->SearchResults.Add(MoveTemp(One));
+		else ++Unread;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[MPSessions] Steam knows %u matches, %d could not be read, asked %d times, %.2f s"), Answer.m_nLobbiesMatching, Unread, SteamTries, FPlatformTime::Seconds() - FindingSince);
+	OnFindSessionsComplete(true);
+#endif
+	return false;
 }
 
 void UMultiplayerSessionsSubsystem::JoinSession(const FOnlineSessionSearchResult& SessionResult)
@@ -500,28 +627,13 @@ void UMultiplayerSessionsSubsystem::OnFindSessionsComplete(bool bWasSuccessful)
 		SessionInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindSessionsCompleteDelegateHandle);
 	}
 
-	const int32 NumResults = LastSessionSearch.IsValid() ? LastSessionSearch->SearchResults.Num() : -1;
-	UE_LOG(LogTemp, Warning, TEXT("[MPSessions] OnFindSessionsComplete bWasSuccessful=%d NumResults=%d"), bWasSuccessful, NumResults);
-
-	if (LastSessionSearch.IsValid())
-	{
-		for (int32 i = 0; i < LastSessionSearch->SearchResults.Num(); ++i)
-		{
-			const FOnlineSessionSearchResult& Result = LastSessionSearch->SearchResults[i];
-			FString FoundMatchType;
-			Result.Session.SessionSettings.Get(FName("MatchType"), FoundMatchType);
-			UE_LOG(LogTemp, Warning, TEXT("[MPSessions]   Result[%d] Owner=%s MatchType=%s Ping=%d"),
-				i, *Result.Session.OwningUserName, *FoundMatchType, Result.PingInMs);
-		}
-	}
-
-	if (!LastSessionSearch.IsValid() || LastSessionSearch->SearchResults.Num() <= 0)
-	{
-		MultiplayerOnFindSessionsComplete.Broadcast(TArray<FOnlineSessionSearchResult>(), false);
-		return;
-	}
-
-	MultiplayerOnFindSessionsComplete.Broadcast(LastSessionSearch->SearchResults, bWasSuccessful);
+	bFinding = false;
+	const TArray<FOnlineSessionSearchResult> Results = LastSessionSearch.IsValid() ? LastSessionSearch->SearchResults : TArray<FOnlineSessionSearchResult>();
+	UE_LOG(LogTemp, Log, TEXT("[MPSessions] OnFindSessionsComplete bWasSuccessful=%d NumResults=%d"), bWasSuccessful, Results.Num());
+	for (const FOnlineSessionSearchResult& Result : Results) UE_LOG(LogTemp, Verbose, TEXT("[MPSessions]   Owner=%s MatchType=%s Ping=%d"), *Result.Session.OwningUserName, *GetMatchType(Result), Result.PingInMs);
+	if (Results.IsEmpty() && SteamMissing()) bWasSuccessful = false;
+	// Nobody plays, or nobody answered: two different things for whoever looks at the list
+	MultiplayerOnFindSessionsComplete.Broadcast(Results, bWasSuccessful);
 }
 
 void UMultiplayerSessionsSubsystem::OnJoinSessionComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result)

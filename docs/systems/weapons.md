@@ -68,6 +68,8 @@ value in `BeginPlay`; weapons that want SSR bind `HighPingDelegate` (`AddUniqueD
 unbind on drop. `OnPingTooHigh` sets `bUseServerSideRewind = bWantsServerSideRewind && !bPingTooHigh`, so high ping can
 turn SSR off and back on, but never on for a weapon configured without it.
 
+**Never asleep in the air:** a stutter of about 0.12 s made `WatchFall` believe the gun had landed. It now counts only the time physics really moved, and a gun may only sleep while it touches something (`TouchesSomething`). Tests: `gun.Throws stutter`, `gun.Stall 0.12`, `gun.Hanging`.
+
 **Despawn & respawn (T-0004):** a dropped weapon is destroyed after `DestroyWeaponTime` (50 s) unless picked up again
 (timer cleared on equip; flags never despawn). Map-placed weapons (`EWS_intial` at `BeginPlay`) remember their
 `SpawnTransform`; the first pickup calls `ScheduleRespawn()`, which sets a **world** timer (`RespawnDelay`, 60 s;
@@ -167,3 +169,9 @@ Both are built by `docs/weapons/make_new_guns.py` (values, firing clips, bluepri
 4. Create a BP from `AHitScanWeapon` / `Ashotgun` / `AProjectileWeapon`, set `FireType`, `WeaponType`, sockets
    (`MuzzleFlash`, `AmmoEject`, `LeftHandSocket`), crosshairs, sounds.
 5. Optional pickup: BP from `AAmmoPickUp` with the new `weaponType`; add to a `BP_PickUpSpawnPoint`.
+
+## MAC-10 numbers (0.25.0)
+Body 20, head 35, one shot every 0.067 s, falling to 55 % between 12 m and 35 m. Up close: five hits to the body or three to the head. They stand in `BP_SMG`.
+
+## Fingers in an inspect
+While a gun is being inspected, middle, ring and little finger of the trigger hand close on the grip and the thumb is pressed on (`FInspectHands::Close` in `ShooterComponent/InspectMoves.cpp`, `close` and `shape look_grip…` lines in `InspectMoves.inl`, fitted to each gun: `docs/weapons/grip_fit/README.md`); the plain hold is untouched. Check: `hand.Fingers <name>` starts and `hand.Fingers` ends a measurement, the gaps are written to the log as `[Fingers]` (not in the Shipping build).

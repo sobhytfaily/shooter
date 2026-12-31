@@ -440,13 +440,17 @@ public:
 	/** The kick of the shot being fired now (X to the right, Y up, degrees), and the share that comes back */
 	FVector2D TakeRecoil(float Now, float& OutReturn);
 
+	/** The part of AirSpreadDeg that stays with the sights up. The sniper keeps all of it: nobody hits with a jump shot through a scope */
+	float GetAimedAirShare() const { return WeaponType == EWeaponType::EWT_SniperRifle ? 1.f : WeaponType == EWeaponType::EWT_Marksman ? 1.4f : 0.8f; }
+	/** Seconds from the landing until the gun is steady again */
+	float GetLandingTime() const { return WeaponType == EWeaponType::EWT_SniperRifle ? 0.5f : WeaponType == EWeaponType::EWT_Marksman ? 0.35f : WeaponType == EWeaponType::EWT_LMG ? 0.3f : 0.2f; }
 	float GetBaseSpreadDeg(bool bIsAiming) const;
 	float GetBloomDeg(float Now) const;
 	void AddShotBloom(float Now);
 	void ResetBloom() { Bloom = 0.f; }
 	// Trace end inside a cone of HalfAngleDeg around the aim (center-weighted, like the old sphere scatter)
-	FVector TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg) const;
-	static FVector RandomDirInCone(const FVector& Dir, float HalfAngleDeg);
+	FVector TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg, float Even = 0.f) const;
+	static FVector RandomDirInCone(const FVector& Dir, float HalfAngleDeg, float Even = 0.f);
 	FVector GetMuzzleLocation() const;
 	/** Where the left wrist belongs on the gun (world, no scale) */
 	FTransform GetLeftHandGrip(float OffsetAlpha = 1.f) const;
@@ -491,6 +495,8 @@ protected:
 	bool bHasLanded = false;
 	/** Some guns never came to rest on their own and trembled on the floor: lying in one place, they are put to sleep */
 	void ComeToRest();
+	/** Something solid at or right under it */
+	bool TouchesSomething() const;
 	FTimerHandle RestTimer;
 	FVector RestAt = FVector::ZeroVector;
 	virtual void OnEquippedSecondary();

@@ -273,6 +273,7 @@ protected:
 				// button is held; releasing launches immediately. Set on the owning client and the server.
 				bool bGrenadeHeld = false;
 				bool bGrenadeLaunched = false;
+				bool bLiveGrenadeFell = false;
 				// Seconds into ThrowGrenadeMontage where the wind-up freezes while the button is held (tune in BP)
 				UPROPERTY(EditAnywhere, Category = "Grenade")
 				float GrenadeHoldPoseTime = 0.35f;
@@ -443,6 +444,10 @@ private:
 	float CrosshairShootingFactor;
 	// Smoothed spread shown by the crosshair (degrees)
 	float DisplayedSpreadDeg = 0.f;
+	// 1 in a jump, going back to 0 after the landing
+	float AirShare = 0.f;
+	float AirTime = 0.f;
+	void UpdateAirShare(float DeltaTime);
 	float ShotSpreadDeg = 0.f;   // cone for the shot being fired (set in Fire)
 	float AimUp = 0.f;           // the player's own sights coming up, see GetAimedShare
 	double AimPressedAt = 0.;
@@ -451,6 +456,8 @@ public:
 	float GetCurrentSpreadDeg() const;
 	// The same from the hip or with the sights up; on the way up it is between the two
 	float GetSpreadDeg(bool bAimed) const;
+	/** 1 in a jump, back to 0 a moment after the landing */
+	float GetAirShare() const;
 	// 0 = from the hip, 1 = the sights are up. As fast as the gun comes up on the screen, so aim speed counts
 	float GetAimedShare() const;
 #if !UE_BUILD_SHIPPING
@@ -575,6 +582,8 @@ public:
 
 	// Cancels any held/in-flight grenade throw (elimination). Safe to call on any machine.
 	void CancelGrenade();
+	/** Server, at the moment of death: a frag with its pin out falls from the hand and still goes off */
+	void DropLiveGrenade();
 
 	UPROPERTY(ReplicatedUsing = OnRep_HoldingTheFlag)
 	bool bHoldingTheFlag = false;

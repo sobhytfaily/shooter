@@ -73,4 +73,8 @@ KNIVES = 'field Field Knife,bayonet Bayonet,karambit Karambit,butterfly Butterfl
 FINISHES = [[x.strip() for x in line[3:].split('|')] for line in open(os.path.join(HERE, '..', 'weapons', 'knives', 'finishes.txt'), encoding='utf-8') if line.startswith('== ')]
 out['knife'] = {'attachments': [], 'camos': [{'id': f'{k.split()[0]}.{f}', 'name': string.capwords(k.split(' ', 1)[1] + ' ' + name), 'by': 'pack', 'need': 0, 'rarity': 4} for k in KNIVES for f, name in FINISHES]}
 print('knife', len(out['knife']['camos']))
+# The gloves, the same way: every pair in docs/characters/gloves/skins.cpp
+GLOVES = 'cognac oxblood noir baroque riviera emerald volt sakura heatwave fjord redline hornet bengal porcelain'.split()   # as in Source/Shooter/ShooterComponent/Gloves.cpp
+out['gloves'] = {'attachments': [], 'camos': [{'id': g, 'name': g.capitalize(), 'by': 'pack', 'need': 0, 'rarity': 5} for g in GLOVES]}
+print('gloves', len(out['gloves']['camos']))
 with open(os.path.join(HERE, 'server', 'unlocks.json'), 'w', encoding='utf-8', newline='\n') as f: json.dump(out, f, indent=1)

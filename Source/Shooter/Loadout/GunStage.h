@@ -101,6 +101,7 @@ private:
 	UPROPERTY() TObjectPtr<class UCameraComponent> Eye;
 	UPROPERTY() TObjectPtr<class UStaticMeshComponent> Back;
 	UPROPERTY() TArray<TObjectPtr<class URectLightComponent>> Lights;
+	UPROPERTY() TObjectPtr<class URectLightComponent> Soft;
 	TArray<float> Strength;
 	TMap<TWeakObjectPtr<class USkyLightComponent>, float> Sky;   // as it was
 	UPROPERTY() TObjectPtr<AWeapon> Gun;

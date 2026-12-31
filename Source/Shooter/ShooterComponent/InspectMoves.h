@@ -33,6 +33,8 @@ struct FInspectLook
 	double SlingKeep[2] = {};      // cm along the barrel it stays before: the trigger guard, a grip mounted there
 	FVector Trigger[3];            // the trigger finger off the trigger: where its three joints point, in the gun's axes (X left, Y barrel, Z up)
 	bool bTrigger = false;
+	FName Closed;                  // middle, ring and little finger of the trigger hand as they lie on this gun's grip, seen from the side
+	FVector4 Nearer = FVector4(0., 0., 0., 0.);   // and where the hand is against the hold: cm lower on the grip, cm nearer to the gun's right side; the thumb pressed on, degrees; cm further ahead
 	double Live = 1.;              // how much it sways while it is shown; a heavy gun in both hands less
 	double UpFrom = 0., UpTo = 0.; // a folded magnifier is in the way of the left hand: it pushes it up at UpFrom and back at UpTo
 	double End = 0.;
@@ -89,12 +91,17 @@ private:
 	void PoseHand(int32 Side, TArray<FTransform>& Pose, const FReferenceSkeleton& Own, FHandShapes& Shapes, const FInspectLook* Look, double Time, const FTransform& BodyInView, double Ahead, const FVector& Sway, float Soft);
 	/** Finger after finger opens and closes again on the grip */
 	void Settle(int32 Side, TArray<FTransform>& Pose, const FReferenceSkeleton& Own, float Soft) const;
+	/** The hold is made for the eyes behind the gun. Seen from the side its fingers ran past the front of the grip and their tips hung in the air: here they lie on it, and so does the thumb. Gun: its turn in the pose */
+	void Close(TArray<FTransform>& Pose, const FReferenceSkeleton& Own, FHandShapes& Shapes, const FQuat& Gun, float Much) const;
 	/** The grip of the trigger hand: it leads the gun, settles, and its finger is off the trigger */
-	void PoseGrip(TArray<FTransform>& Pose, const FReferenceSkeleton& Own, const FQuat& Gun, const FQuat& Body, float Soft) const;
+	void PoseGrip(TArray<FTransform>& Pose, const FReferenceSkeleton& Own, FHandShapes& Shapes, const FQuat& Gun, const FQuat& Body, float Soft) const;
 	void Hang(const USkeletalMeshComponent& Gun, const FReferenceSkeleton& Bones, TArray<FTransform>& Pose);
 
 	FHand Hands[2];
 	float Straight = 0.f;                     // the trigger finger
+	float Beside = 0.f;                       // the other fingers closed on the grip
+	FName Closed;                             // their shape, and how the hand lies for it: cm lower on the grip, cm to the left, and the thumb pressed on, degrees
+	FVector4 Nearer = FVector4(0., 0., 0., 0.);
 	FVector Trigger[3];
 	FQuat Lies = FQuat::Identity;             // how the gun lies in the trigger hand, in its own axes
 	double Open[2][5] = {};                   // little to index finger and the thumb of either hand, degrees

@@ -21,6 +21,16 @@ difficulty, player team, fill teams) is saved in the `BotMatchSettings` save slo
 (`[/Script/Shooter.BotMatchSubsystem]` in `DefaultGame.ini`), defaulting to `BP_ShooterGameMode`, `BP_TeamsGameMode`,
 `BP_CTFGameMode` under `/Game/BluePrints/GameModes/`. Allowed maps per mode: FFA any; Teams `Teams`/`CaptureTheFlag`; CTF `CaptureTheFlag`.
 Lobby → match travel: `ALobbyGameMode` (game-flow.md). Leave → `UReturnToMainMenu` (controller-and-hud.md).
+### Finding matches (own Steam search since 2026-12-31)
+The engine's lobby search asks Steam again for every lobby and waits for exactly as many answers. One missing or late answer = 15 s of waiting,
+then **every** result is thrown away; the leftovers spoil the next search too, so the list stayed empty until a restart. Seen in a test: one match known, nothing shown.
+- Packaged game with Steam (`MPSESSIONS_OWN_SEARCH`): `AskSteam()` + `TickSteamSearch()` ask with worldwide filter, 8 s limit, one retry, and read each
+  lobby with the engine's `FillSessionFromLobbyData`; one that cannot be read is skipped. The editor and `-nosteam` still use the engine's search.
+- One search at a time (`bFinding`). `false` in `MultiplayerOnFindSessionsComplete` = no answer (not "none found"): the list keeps what it had and tries again after 3 s; an empty list asks again after 7 s.
+- `UAVERSION` in the session = ProjectVersion. Other versions are listed with a chip, cannot be joined and QUICK JOIN skips them.
+- `GameServerQueryPort=65535` in `Config/DefaultEngine.ini` (not in git): with the usual port 27015 taken by another program, Steam stayed off for the whole session. `SteamMissing()` says so in the list.
+- Test two copies on one PC: `-BuildIdOverride=777` (hidden from real players), one hosts, the other searches.
+
 Note: `UMenu::MenuSetup`'s default `LobbyPath` is now `/Game/Maps/Lobby` (T-0016; a BP that passes its own path still wins).
 T-0016: `JoinSession` destroys a stale `NAME_GameSession` first (`bJoinSessionOnDestroy`, then joins from `OnDestroySessionComplete`);
 Create/Find/Join validate world + local player + net id and broadcast failure (menu re-enables buttons). The subsystem

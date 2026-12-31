@@ -32,6 +32,8 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PhysicsEngine/BodyInstance.h"
+#include "PhysicsEngine/PhysicsSettings.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundAttenuation.h"
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
@@ -510,7 +512,8 @@ void AWeapon::ScheduleRespawn()
 	bRespawnScheduled = true;
 
 	// Timer lives on the world (not this actor) so it still fires if this weapon is later dropped and despawns.
-	const TSubclassOf<AWeapon> WeaponClass = GetClass();
+	// Held strongly: with the last gun of its kind gone the class itself was cleaned up before the time was over, and the host crashed
+	const TStrongObjectPtr<UClass> WeaponClass(GetClass());
 	const FTransform RespawnTransform = SpawnTransform;
 	FTimerHandle RespawnHandle;
 	World->GetTimerManager().SetTimer(
@@ -521,7 +524,7 @@ void AWeapon::ScheduleRespawn()
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			// The transform has the gun's whole size in it already. Left alone, the engine takes that times the blueprint's own: a rifle of 0.9 came back at 0.81, then 0.73, ...
 			Params.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
-			World->SpawnActor<AWeapon>(WeaponClass, RespawnTransform, Params);
+			if (WeaponClass) World->SpawnActor<AWeapon>(WeaponClass.Get(), RespawnTransform, Params);
 		}),
 		FMath::Max(RespawnDelay, 0.1f),
 		false);
@@ -1105,7 +1108,13 @@ void AWeapon::SetGrip(bool bLanded)
 		Each->UpdateDampingProperties();
 	}
 	RestAt = FVector(UE_BIG_NUMBER);
-	if (bLanded) GetWorldTimerManager().SetTimer(RestTimer, this, &AWeapon::ComeToRest, 0.25f, true, 0.3f);
+	if (bLanded)
+	{
+		FTimerManagerTimerParameters Soon;
+		Soon.bLoop = Soon.bMaxOncePerFrame = true;   // twice in one picture it has not moved in between
+		Soon.FirstDelay = 0.3f;
+		GetWorldTimerManager().SetTimer(RestTimer, this, &AWeapon::ComeToRest, 0.25f, Soon);
+	}
 	else
 	{
 		FallAt = 0.;
@@ -1115,6 +1124,12 @@ void AWeapon::SetGrip(bool bLanded)
 	}
 }
 
+bool AWeapon::TouchesSomething() const
+{
+	const FBoxSphereBounds& Room = WeaponMesh->Bounds;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GunRests), false, this);
+	return GetWorld()->OverlapBlockingTestByChannel(Room.Origin - FVector(0., 0., 4.), FQuat::Identity, WeaponMesh->GetCollisionObjectType(), FCollisionShape::MakeBox(Room.BoxExtent + FVector(4.)), Params, FCollisionResponseParams(WeaponMesh->GetCollisionResponseToChannels()));
+}
 void AWeapon::ComeToRest()
 {
 	if (WeaponState != EWeaponState::EWS_Dropped || !WeaponMesh->IsSimulatingPhysics()) { GetWorldTimerManager().ClearTimer(RestTimer); return; }
@@ -1123,10 +1138,19 @@ void AWeapon::ComeToRest()
 	const FVector At = WeaponMesh->GetCenterOfMass();
 	if (FVector::DistSquared(At, RestAt) < FMath::Square(2.5))
 	{
+		// Never asleep in the air. Lying, it is looked at again now and then: what is under it can break
+		if (!TouchesSomething())
+		{
+			SetGrip(false);
+			WeaponMesh->WakeAllRigidBodies();
+			return;
+		}
 		WeaponMesh->SetAllPhysicsLinearVelocity(FVector::ZeroVector);
 		WeaponMesh->SetAllPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 		WeaponMesh->PutAllRigidBodiesToSleep();
-		GetWorldTimerManager().ClearTimer(RestTimer);
+		FTimerManagerTimerParameters Seldom;
+		Seldom.bLoop = Seldom.bMaxOncePerFrame = true;
+		GetWorldTimerManager().SetTimer(RestTimer, this, &AWeapon::ComeToRest, 1.f, Seldom);
 	}
 	RestAt = At;
 }
@@ -1136,11 +1160,14 @@ void AWeapon::WatchFall()
 	if (WeaponState != EWeaponState::EWS_Dropped || !WeaponMesh->IsSimulatingPhysics()) { GetWorldTimerManager().ClearTimer(RestTimer); return; }
 	// In the air it only ever gets faster downwards. Something that takes that away is ground; a wall does not
 	const FVector Speed = WeaponMesh->GetPhysicsLinearVelocity();
-	const double Now = GetWorld()->GetTimeSeconds(), Pull = -GetWorld()->GetGravityZ() * (Now - FallAt), Pushed = Speed.Z - FallSpeed + Pull;
+	// A picture that took longer than the physics step at most: the gun fell for less time than has gone by, which looked like ground under it
+	const UPhysicsSettings* Rules = UPhysicsSettings::Get();
+	const double Most = Rules->bSubstepping ? Rules->MaxSubstepDeltaTime * Rules->MaxSubsteps : Rules->MaxPhysicsDeltaTime;
+	const double Now = GetWorld()->GetTimeSeconds(), Pull = -GetWorld()->GetGravityZ() * FMath::Min(Now - FallAt, Most), Pushed = Speed.Z - FallSpeed + Pull;
 	const bool bFirst = FallAt <= 0.;
 	FallAt = Now;
 	FallSpeed = Speed.Z;
-	if (bFirst || Pushed < FMath::Max(Pull * 0.7, 8.)) return;
+	if (bFirst || Pushed < FMath::Max(Pull * 0.7, 8.) || !TouchesSomething()) return;
 	if (UShooterAudioSubsystem* Audio = Pushed > 60. && GetNetMode() != NM_DedicatedServer ? UShooterAudioSubsystem::Get(this) : nullptr)
 	{
 		Audio->PlayFall(this, FMath::GetMappedRangeValueClamped(FVector2D(60., 600.), FVector2D(0.35, 1.), Pushed));
@@ -1412,11 +1439,11 @@ void AWeapon::AddShotBloom(float Now)
 	LastBloomShotTime = Now;
 }
 
-FVector AWeapon::RandomDirInCone(const FVector& Dir, float HalfAngleDeg)
+FVector AWeapon::RandomDirInCone(const FVector& Dir, float HalfAngleDeg, float Even)
 {
 	if (HalfAngleDeg <= KINDA_SMALL_NUMBER) return Dir;
 	// Linear radius = more hits near the center than at the edge (same feel as the old sphere scatter)
-	const float Angle = FMath::DegreesToRadians(HalfAngleDeg) * FMath::FRand();
+	const float Angle = FMath::DegreesToRadians(HalfAngleDeg) * FMath::Pow(FMath::FRand(), 1.f - 0.5f * Even);   // Even 1: as many at the edge as in the middle
 	const float Roll = FMath::FRand() * 2.f * PI;
 	FVector Y, Z;
 	Dir.FindBestAxisVectors(Y, Z);
@@ -1534,10 +1561,10 @@ FVector AWeapon::GetShotOrigin() const
 	return KeepBeforeBodies(Candidate);
 }
 
-FVector AWeapon::TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg) const
+FVector AWeapon::TraceEndWithSpread(const FVector& HitTarget, float HalfAngleDeg, float Even) const
 {
 	const FVector TraceStart = GetShotOrigin();
 	const FVector Dir = (HitTarget - TraceStart).GetSafeNormal();
 	if (HalfAngleDeg <= KINDA_SMALL_NUMBER || Dir.IsNearlyZero()) return HitTarget;
-	return TraceStart + RandomDirInCone(Dir, HalfAngleDeg) * TRACE_LENGHT;
+	return TraceStart + RandomDirInCone(Dir, HalfAngleDeg, Even) * TRACE_LENGHT;
 }

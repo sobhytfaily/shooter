@@ -26,6 +26,8 @@ public:
 
 	/** Something covers the view */
 	bool IsShowing() const { return Overlay.IsValid(); }
+	/** Nothing of the match can be seen: a menu or the chat opened now would take the keys without anybody knowing */
+	static bool IsCovering(const UObject* Context);
 
 	// Read by the screen while it draws, from whatever thread that happens on
 	struct FLook

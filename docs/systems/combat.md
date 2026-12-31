@@ -115,11 +115,18 @@ when full/empty (montage section `ShotgunEnd`).
 - Swap: `AShooterCharacter::SwapToPrimary/SecondaryWeapon` → `SwapWeapon` (:507) (server; client predicts montage +
   `ServerSwapWeapon`). Swap montage notifies `FinishSwapWeapons` (re-attach) and `FinishSwap` (state → Unoccupied).
 
+## Shooting in the air (2026-12-31)
+Sights do not save a jump shot: `AirSpreadDeg` stays with `GetAimedAirShare()` (sniper all of its 10 degrees, Dragunov 1.4 times its 5, the rest 0.8) instead of
+`AimedPenaltyScale`, and the shots lie evenly in the cone, not close to its middle. `GetAirShare()`: 1 from the first moment of a jump, after 0.12 s when walking
+off an edge (stairs do not count), back to 0 in `GetLandingTime()` after the landing (sniper 0.5 s, others 0.2 to 0.35). The marks open round iron sights, the
+scope's cross opens and its middle is empty. Bots keep their old numbers. Test: `gun.Air` (how many of 4000 shots hit at 10, 20, 40 m). Sniper in a jump: 65 % at 10 m before, 9 % now.
+
 ## Grenades (hold to aim, release to throw — changed 2026-11-19)
 - **Press** (`GrenadeButtonPressed`) → `ThrowGernade` (owner) + `ServerThrowGernade` (server): state `ThrowingGernade`,
   montage, show `AttachedGernade`, decrement count (server), `bGrenadeHeld = true` on owner **and** server.
 - **Hold:** owner starts `GrenadeHoldTimer` (`GrenadeHoldPoseTime`, default 0.35 s, EditAnywhere) →
   `PauseGrenadeMontage()` freezes the wind-up while `bGrenadeHeld`.
+- **Dying with it in the hand:** `Elim()` → `DropLiveGrenade()` (server): it falls at the body with the fuse that is left and belongs to the one who cooked it. `AProjectileGranade::Falls` sends the speed along, or other players saw it thrown.
 - **Release** (`GrenadeButtonReleased`) → `ReleaseGrenade()`: clear timer, `ResumeGrenadeMontage(GrenadeReleasePlayRate)`
   (default 1.75×). Tapping before the hold point just speeds the throw up.
 - **Montage notify `LunchGernade`** (hand-release frame): on the owner, if released → `LaunchGrenadeNow()`: owner predicts

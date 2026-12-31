@@ -1596,6 +1596,170 @@ int32 UShooterEditorUtils::FillHands(USkeletalMesh* Mesh, USkeletalMesh* From, c
 #endif
 }
 
+int32 UShooterEditorUtils::SetLodShares(USkeletalMesh* Mesh, const TArray<float>& Shares)
+{
+#if WITH_EDITOR
+	if (Mesh == nullptr) return -1;
+	int32 Set = 0;
+	for (int32 i = 0; i < Shares.Num(); ++i)
+	{
+		FSkeletalMeshLODInfo* Lod = Mesh->GetLODInfo(i);
+		if (Lod == nullptr) break;
+		Lod->ReductionSettings.TerminationCriterion = SMTC_NumOfTriangles;
+		Lod->ReductionSettings.NumOfTrianglesPercentage = Shares[i];
+		Lod->ReductionSettings.BaseLOD = 0;
+		++Set;
+	}
+	return Set;
+#else
+	return -1;
+#endif
+}
+
+int32 UShooterEditorUtils::TrimHands(USkeletalMesh* Mesh, float Beyond)
+{
+#if WITH_EDITOR
+	if (Mesh == nullptr) return -1;
+	int32 All = 0;
+	float Edge = 0.f;   // where the sleeve ends
+	// The levels for further away are meshes of their own
+	for (int32 Lod = 0; Lod < Mesh->GetLODNum(); ++Lod)
+	{
+		FMeshDescription Desc;
+		if (!Mesh->HasMeshDescription(Lod) || !Mesh->CloneMeshDescription(Lod, Desc)) continue;
+		FSkeletalMeshConstAttributes In(Desc);
+		const auto Places = In.GetVertexPositions();
+		const auto UVs = In.GetVertexInstanceUVs();
+		// Pieces as they are cut out in the picture: a sleeve and its closing edge are others than the glove in it
+		TMap<FIntVector, int32> Known;
+		TArray<int32> Of, First;
+		TArray<float> From;
+		auto Top = [&Of](int32 Id) { while (Of[Id] != Id) Id = Of[Id] = Of[Of[Id]]; return Id; };
+		TArray<FTriangleID> All3;
+		for (const FTriangleID Each : Desc.Triangles().GetElementIDs())
+		{
+			int32 One = INDEX_NONE;
+			for (const FVertexInstanceID Corner : Desc.GetTriangleVertexInstances(Each))
+			{
+				const FVertexID Vertex = Desc.GetVertexInstanceVertex(Corner);
+				const FVector2f UV = UVs.Get(Corner, 0);
+				const FIntVector Key(Vertex.GetValue(), FMath::RoundToInt(UV.X * 2000.f), FMath::RoundToInt(UV.Y * 2000.f));
+				int32* Has = Known.Find(Key);
+				const int32 Id = Has ? *Has : Known.Add(Key, Of.Add(Of.Num()));
+				if (Has == nullptr) From.Add(FMath::Abs(Places[Vertex].X));
+				if (One == INDEX_NONE) { One = Id; First.Add(Id); All3.Add(Each); continue; }
+				const int32 A = Top(One), B = Top(Id);
+				if (A != B) { Of[B] = A; From[A] = FMath::Min(From[A], From[B]); }
+			}
+		}
+		TArray<FTriangleID> Gone;
+		for (int32 i = 0; i < All3.Num(); ++i)
+		{
+			float Far = 0.f;
+			for (const FVertexID Vertex : Desc.GetTriangleVertices(All3[i])) Far = FMath::Max(Far, FMath::Abs(Places[Vertex].X));
+			// In the levels for further away the pieces have grown together: what is past the sleeve's edge of the first level goes in any case
+			if (From[Top(First[i])] > Beyond || (Lod > 0 && Far > Edge + 0.6f)) Gone.Add(All3[i]);
+			else if (Lod == 0) Edge = FMath::Max(Edge, Far);
+		}
+		if (Lod == 0)
+		{
+			// What there is round the wrist, to find where a sleeve ends and the glove in it begins
+			TMap<int32, FBox3f> Pieces;
+			TMap<int32, int32> Sizes;
+			for (int32 i = 0; i < All3.Num(); ++i)
+			{
+				++Sizes.FindOrAdd(Top(First[i]));
+				for (const FVertexID Vertex : Desc.GetTriangleVertices(All3[i])) Pieces.FindOrAdd(Top(First[i]), FBox3f(ForceInit)) += FVector3f(FMath::Abs(Places[Vertex].X), Places[Vertex].Y, Places[Vertex].Z);
+			}
+			for (const TPair<int32, FBox3f>& Each : Pieces) if (Each.Value.Max.X > 68.f)
+				UE_LOG(LogTemp, Display, TEXT("[Trim] piece of %d: %.1f to %.1f, %.1f wide, %.1f high"), Sizes[Each.Key], Each.Value.Min.X, Each.Value.Max.X, Each.Value.GetSize().Y, Each.Value.GetSize().Z);
+		}
+		UE_LOG(LogTemp, Display, TEXT("[Trim] %s level %d: %d of %d triangles off"), *Mesh->GetName(), Lod, Gone.Num(), All3.Num());
+		if (Gone.IsEmpty()) continue;
+		Desc.DeleteTriangles(Gone);
+		FElementIDRemappings Map;
+		Desc.Compact(Map);
+		Mesh->Modify();
+		Mesh->CreateMeshDescription(Lod, MoveTemp(Desc));
+		if (!Mesh->CommitMeshDescription(Lod)) return -1;
+		All += Gone.Num();
+	}
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	return All;
+#else
+	return -1;
+#endif
+}
+
+int32 UShooterEditorUtils::SaveHands(USkeletalMesh* Mesh, FName Slot, const FString& File)
+{
+#if WITH_EDITOR
+	FMeshDescription Desc;
+	if (Mesh == nullptr || !Mesh->CloneMeshDescription(0, Desc)) return -1;
+	FSkeletalMeshConstAttributes In(Desc);
+	const auto Places = In.GetVertexPositions();
+	const auto Ways = In.GetVertexInstanceNormals();
+	const auto Colors = In.GetVertexInstanceColors();
+	const auto UVs = In.GetVertexInstanceUVs();
+	const auto Weights = In.GetVertexSkinWeights();
+	TArray<uint8> Out;
+	auto Put = [&Out](const void* From, int32 Size) { Out.Append(static_cast<const uint8*>(From), Size); };
+	auto Number = [&Put](uint32 Value) { Put(&Value, 4); };
+	auto Word = [&](FName Name) { const FString Text = Name.ToString(); Number(Text.Len()); Put(TCHAR_TO_ANSI(*Text), Text.Len()); };
+	const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+	Number(0x32444E48);
+	Number(Ref.GetRawBoneNum());
+	for (int32 Bone = 0; Bone < Ref.GetRawBoneNum(); ++Bone)
+	{
+		FTransform At = FTransform::Identity;
+		for (int32 Up = Bone; Up != INDEX_NONE; Up = Ref.GetRawParentIndex(Up)) At = At * Ref.GetRawRefBonePose()[Up];
+		Word(Ref.GetBoneName(Bone));
+		Number(0);
+		const FVector3f Place(At.GetLocation());
+		Put(&Place, 12);
+	}
+	TArray<FVertexInstanceID> Corners;
+	TArray<uint32> Ids;
+	TMap<FVertexInstanceID, uint32> Known;
+	for (const FTriangleID Triangle : Desc.Triangles().GetElementIDs())
+	{
+		if (In.GetPolygonGroupMaterialSlotNames()[Desc.GetTrianglePolygonGroup(Triangle)] != Slot) continue;
+		for (const FVertexInstanceID Corner : Desc.GetTriangleVertexInstances(Triangle))
+		{
+			const uint32* Has = Known.Find(Corner);
+			Ids.Add(Has ? *Has : Known.Add(Corner, Corners.Add(Corner)));
+		}
+	}
+	Number(1);
+	Word(Slot);
+	Number(Corners.Num());
+	Number(Ids.Num() / 3);
+	for (const FVertexInstanceID Corner : Corners)
+	{
+		const FVertexID Vertex = Desc.GetVertexInstanceVertex(Corner);
+		const FVector3f Place = Places[Vertex], Way = Ways[Corner];
+		const FVector4f Colour = Colors[Corner];
+		FVector2f Uv[4] = {};
+		for (int32 u = 0; u < FMath::Min(4, UVs.GetNumChannels()); ++u) Uv[u] = UVs.Get(Corner, u);
+		uint8 Tone[4], Bone[4] = {}, Share[4] = {};
+		for (int32 i = 0; i < 4; ++i) Tone[i] = (uint8)FMath::Clamp(FMath::RoundToInt32(Colour[i] * 255.f), 0, 255);
+		int32 k = 0;
+		for (const UE::AnimationCore::FBoneWeight Each : Weights.Get(Vertex)) if (k < 4) { Bone[k] = (uint8)Each.GetBoneIndex(); Share[k++] = (uint8)FMath::RoundToInt32(Each.GetWeight() * 255.f); }
+		Put(&Place, 12);
+		Put(&Way, 12);
+		Put(Tone, 4);
+		Put(Uv, 32);
+		Put(Bone, 4);
+		Put(Share, 4);
+	}
+	Put(Ids.GetData(), Ids.Num() * 4);
+	return FFileHelper::SaveArrayToFile(Out, *File) ? Ids.Num() / 3 : -1;
+#else
+	return -1;
+#endif
+}
+
 int32 UShooterEditorUtils::SplitHand(USkeletalMesh* Mesh, float Beyond)
 {
 #if WITH_EDITOR

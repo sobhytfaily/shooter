@@ -42,6 +42,7 @@ private:
 	bool bChosen = false;
 	FString Name, Mode, Players;
 	int32 Ping = -1;
+	int32 Version = 0;   // the host has an older (-1) or a newer game (1)
 	bool bPrivate = false, bBots = false, bFull = false;
 
 	void Restyle();
@@ -64,7 +65,7 @@ public:
 	void Open(APlayerController* PC);
 	void Focus(APlayerController* PC);
 	// Called by the menu
-	void SetResults(const TArray<FOnlineSessionSearchResult>& Results);
+	void SetResults(const TArray<FOnlineSessionSearchResult>& Results, bool bAnswered);
 	void SetBusy(bool bBusy, const FString& Status);
 	// A picked match or a friend's: joins it, or asks for its code first
 	void JoinThis(const FOnlineSessionSearchResult& Result);
@@ -103,6 +104,8 @@ private:
 	bool bBusyNow = false;
 	bool bSearching = false;
 	bool bSearched = false;
+	bool bNoAnswer = false;   // the last search got nothing from Steam: what was found before stays
+	double SearchSince = 0.0;
 	double LastClick = 0.0;
 	int32 LastClicked = -1;
 	double NextSearch = 0.0;

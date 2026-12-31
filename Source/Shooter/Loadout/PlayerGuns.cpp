@@ -15,6 +15,7 @@
 #include "Shooter/Search/SearchHands.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
+#include "Shooter/ShooterComponent/Gloves.h"
 #include "Shooter/Weapon.h"
 #include "TimerManager.h"
 
@@ -27,7 +28,7 @@ namespace PlayerGuns
 		for (const FAttachMount& Mount : Plain.Mounts) for (const FAttachFit& Fit : Mount.Fits) Out.Add(Fit.What);
 		return Out;
 	}
-	constexpr uint8 TheKnife = 250;   // in place of a gun's number
+	constexpr uint8 TheKnife = 250, TheGloves = 251;   // in place of a gun's number
 	constexpr double Between = 5.;   // seconds between two changes that are told; the server is a little more patient
 }
 
@@ -60,10 +61,10 @@ namespace PlayerGuns
 	/** How one gun or the knife goes to the host. Class: UGunSetups::General or one of the classes */
 	bool Write(const UGunSetups& Setups, int32 Gun, int32 Class, FSentGun& One)
 	{
-		const FString Key = Gun == TheKnife ? FString(GunSetup::Knife) : FString(GunSetup::All()[Gun].Key);
+		const FString Key = Gun == TheKnife ? FString(GunSetup::Knife) : Gun == TheGloves ? FString(GunSetup::Gloves) : FString(GunSetup::All()[Gun].Key);
 		One.Gun = Gun;
 		One.Camo = Setups.CamoOf(Key, Class);
-		if (Gun == TheKnife) return !One.Camo.IsNone();
+		if (Gun >= TheKnife) return !One.Camo.IsNone();
 		const FThings On = Setups.On(Key, Class);
 		if (On.Num() == 0) return !One.Camo.IsNone();
 		const FThings Fitting = Fits(*GunSetup::ClassOf(Key).GetDefaultObject());
@@ -84,7 +85,7 @@ void UPlayerGuns::Send()
 		FSentGun One;
 		if (PlayerGuns::Write(*Setups, i, UGunSetups::General, One)) Guns.Add(One);
 	}
-	if (FSentGun One; PlayerGuns::Write(*Setups, PlayerGuns::TheKnife, UGunSetups::General, One)) Guns.Add(One);
+	for (const uint8 What : { PlayerGuns::TheKnife, PlayerGuns::TheGloves }) if (FSentGun One; PlayerGuns::Write(*Setups, What, UGunSetups::General, One)) Guns.Add(One);
 	if (bSent && Guns == Sent) return;   // the first time also when there is nothing on them: only what comes after it is a change
 	bSent = true;
 	Sent = Guns;
@@ -113,7 +114,7 @@ void UPlayerGuns::TellClass()
 	New.Big = PlayerGuns::NumberOf(Class.Big);
 	New.Small = PlayerGuns::NumberOf(Class.Small);
 	New.bFlash = Class.bFlash;
-	for (const int32 Gun : { int32(New.Big), int32(New.Small), int32(PlayerGuns::TheKnife) }) if (FSentGun One; PlayerGuns::Write(*Setups, Gun, Which, One)) New.Looks.Add(One);
+	for (const int32 Gun : { int32(New.Big), int32(New.Small), int32(PlayerGuns::TheKnife), int32(PlayerGuns::TheGloves) }) if (FSentGun One; PlayerGuns::Write(*Setups, Gun, Which, One)) New.Looks.Add(One);
 	if (bClassSent && New == SentClass) return;
 	bClassSent = true;
 	SentClass = New;
@@ -137,7 +138,7 @@ bool UPlayerGuns::WantsFlash(const AController* Who, bool bOtherwise)
 void UPlayerGuns::ServerClass_Implementation(const FSentClass& Class)
 {
 	const TArrayView<const FGunOnPage> All = GunSetup::All();
-	if (!bClasses || !All.IsValidIndex(Class.Big) || !All.IsValidIndex(Class.Small) || Class.Looks.Num() > 3) return;
+	if (!bClasses || !All.IsValidIndex(Class.Big) || !All.IsValidIndex(Class.Small) || Class.Looks.Num() > 4) return;
 	if (!GunClasses::Big().Contains(All[Class.Big].Key) || !GunClasses::Small().Contains(All[Class.Small].Key)) return;
 	const bool bFirst = Wanted.Big == 255;
 	Wanted = Class;
@@ -197,6 +198,11 @@ void UPlayerGuns::Read(const TArray<FSentGun>& Guns, FSet& Out)
 		if (One.Gun == PlayerGuns::TheKnife)
 		{
 			if (FName Knife, Finish; KnifeLook::Read(One.Camo.ToString(), Knife, Finish)) Out.Camos.Add(GunSetup::Knife, KnifeLook::IdOf(Knife, Finish));
+			continue;
+		}
+		if (One.Gun == PlayerGuns::TheGloves)
+		{
+			if (FGloves::Has(One.Camo)) Out.Camos.Add(GunSetup::Gloves, One.Camo);
 			continue;
 		}
 		if (One.Gun >= All.Num() || One.On.Num() > 16) continue;   // one for each place at most, there are eleven
@@ -296,8 +302,11 @@ void UPlayerGuns::DressCarried()
 	if (UKnifeComponent* Hand = Body ? Body->GetKnife() : nullptr)
 	{
 		FName Knife, Finish;
-		if (KnifeLook::Read((Armed == Body && HasClasses() ? WornMine : Mine).Camos.FindRef(GunSetup::Knife).ToString(), Knife, Finish)) Hand->SetKnife(Knife, Finish, ULevelSubsystem::IdOf(PC->PlayerState));
-		else Hand->SetKnife(NAME_None, NAME_None);
+		const TMap<FString, FName>& Looks = (Armed == Body && HasClasses() ? WornMine : Mine).Camos;
+		const FString Id = ULevelSubsystem::IdOf(PC->PlayerState);
+		if (KnifeLook::Read(Looks.FindRef(GunSetup::Knife).ToString(), Knife, Finish)) Hand->SetKnife(Knife, Finish, Id);
+		else Hand->SetKnife(NAME_None, NAME_None, Id);
+		Hand->SetGloves(Looks.FindRef(GunSetup::Gloves), Id);
 	}
 	const UCombatComponent* Combat = Body ? Body->GetCombat() : nullptr;
 	if (Combat == nullptr) return;

@@ -28,7 +28,7 @@ struct FOpened
 	FString Id;
 	FString Name;
 	bool bCamo = false;
-	int32 Rarity = INDEX_NONE;       // of what only comes out of packs: 0 common, 1 rare, 2 epic, 3 legendary, 4 a knife
+	int32 Rarity = INDEX_NONE;       // of what only comes out of packs: 0 common, 1 rare, 2 epic, 3 legendary, 4 a knife or gloves
 };
 
 /** What there is to open on a gun */
@@ -94,14 +94,15 @@ struct FCrate
 	FString Id, Name;
 	int32 Price = 0, Have = 0;
 	int32 Unseen = 1;         // camos it can still bring, besides those in the packs that wait
-	float Odds[5] = {};       // per cent
+	static constexpr int32 Most = 6;   // common, rare, epic, legendary, a knife, gloves
+	float Odds[Most] = {};    // per cent
 	int32 Until = 0;          // opened that many more, an epic or better is certain
 	bool bPick = false;       // the player says for which gun
-	bool bKnives = false;     // the server gives them out
+	int32 Kinds = 4;          // so many of these the server gives out
 	int32 Back = 0;           // brass, where it lands on a rarity they have all of
 	uint8 Full = 0;           // those rarities, a bit for each
 	TMap<FString, uint8> GunsFull;
-	TMap<FString, TStaticArray<float, 5>> Guns;   // then these are its odds for each of them. Not there: nothing left for that gun
+	TMap<FString, TStaticArray<float, Most>> Guns;   // then these are its odds for each of them. Not there: nothing left for that gun
 };
 
 /** Brass for money, paid in Steam's own window */

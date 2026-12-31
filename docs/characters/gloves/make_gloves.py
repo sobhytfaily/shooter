@@ -1,9 +1,9 @@
 """Brings the gloves of forge.cpp into the game: /Game/BluePrints/Characters/Gloves. Run in the editor's Python after `forge make Saved/Gloves/out`.
-DO=models,stuff,skins,split (all of them without it); SKINS=cognac,volt limits the looks. split: once, gives the soldiers' own arms the slot Band (see docs/systems/gloves.md)."""
+DO=models,stuff,skins,show,split (all of them without it); SKINS=cognac,volt limits the looks. split: once, gives the soldiers' own arms the slot Band (see docs/systems/gloves.md)."""
 import json, os, unreal
 L, T, E, X, P = unreal.MaterialEditingLibrary, unreal.AssetToolsHelpers.get_asset_tools(), unreal.EditorAssetLibrary, unreal, unreal.MaterialProperty
 FROM = os.path.dirname(os.path.abspath(__file__)).replace('\\', '/').replace('docs/characters/gloves', 'Saved/Gloves/out/'); TO = '/Game/BluePrints/Characters/Gloves'; ARMS = '/Game/BluePrints/Characters/Renovated/Arms/'
-DO = [x for x in os.environ.get('DO', 'models,stuff,skins,split').split(',') if x]; ONLY = [x for x in os.environ.get('SKINS', '').split(',') if x]
+DO = [x for x in os.environ.get('DO', 'models,stuff,skins,show,split,body').split(',') if x]; ONLY = [x for x in os.environ.get('SKINS', '').split(',') if x]
 def log(*a): unreal.log_warning('[PY] ' + ' '.join(map(str, a)))
 def read(n): return json.load(open(FROM + n))
 
@@ -70,7 +70,31 @@ if 'skins' in DO:
 		i = instance('MI_Glove_' + s['key'], unreal.load_asset(TO + '/MI_Shape_' + s['model'])); L.set_material_instance_texture_parameter_value(i, 'Colour', picture(s['key'] + '_col.png', 'T_Glove_%s' % s['key'], 'colour'))
 		for k, n in enumerate(s['stuff']): q = kinds[n]; L.set_material_instance_texture_parameter_value(i, 'Stuff%d' % k, unreal.load_asset(TO + '/Textures/T_Stuff_' + n)); L.set_material_instance_scalar_parameter_value(i, 'Size%d' % k, q['size']); L.set_material_instance_vector_parameter_value(i, 'Kind%d' % k, unreal.LinearColor(q['rough'], q['metal'], q['sheen'], {'suede': 1.9, 'nappa': 1.25, 'knit': 1.2}.get(n, 1.)))
 		L.update_material_instance(i); log(s['key'], E.save_loaded_asset(i, False))
+if 'show' in DO:   # the pairs that stand in the menu: forge show out/<Model>.hnd out/<Model>.msh, and ../Hands/glove.hnd out/Issued.msh Hand
+	p = TO + '/M_GloveInside'; m = unreal.load_asset(p) if E.does_asset_exist(p) else T.create_asset('M_GloveInside', TO, unreal.Material, unreal.MaterialFactoryNew()); L.delete_all_material_expressions(m)
+	tone = L.create_material_expression(m, X.MaterialExpressionConstant3Vector, -600, 0); tone.set_editor_property('constant', unreal.LinearColor(.022, .020, .019)); deep = L.create_material_expression(m, X.MaterialExpressionVertexColor, -600, 200); by = L.create_material_expression(m, X.MaterialExpressionMultiply, -300, 0); rough = L.create_material_expression(m, X.MaterialExpressionConstant, -300, 200); rough.set_editor_property('r', .95)
+	L.connect_material_expressions(tone, '', by, 'A'); L.connect_material_expressions(deep, 'R', by, 'B'); L.connect_material_property(by, '', P.MP_BASE_COLOR); L.connect_material_property(rough, '', P.MP_ROUGHNESS); L.connect_material_property(deep, 'R', P.MP_AMBIENT_OCCLUSION); L.recompile_material(m); E.save_loaded_asset(m, False)
+	arms = unreal.load_asset(ARMS + 'SK_FP_Arms_Green'); issued = [s.material_interface for s in arms.materials if str(s.material_slot_name) == 'Hand'][0]
+	for M in models + ['Issued']:
+		at = TO + '/SM_Glove_' + M; mesh = unreal.load_asset(at) if E.does_asset_exist(at) else T.create_asset('SM_Glove_' + M, TO, unreal.StaticMesh, None)
+		names = [str(n) for n in unreal.ShooterEditorUtils.fill_mesh(mesh, FROM + M + '.msh')]
+		for k, n in enumerate(names): mesh.set_material(k, m if n == 'Inside' else issued if M == 'Issued' else unreal.load_asset(TO + '/MI_Shape_' + M))
+		log('SM_Glove_' + M, names, mesh.get_num_triangles(0), 'saved', E.save_loaded_asset(mesh, False))
 if 'split' in DO:
 	for p in E.list_assets(ARMS, False):
 		m = unreal.load_asset(p)
 		if isinstance(m, unreal.SkeletalMesh): n = unreal.ShooterEditorUtils.split_hand(m); log(m.get_name(), 'moved', n, [str(s.material_slot_name) for s in m.materials], E.save_loaded_asset(m, False) if n > 0 else '')
+if 'body' in DO:   # what others see: each soldier once more without his hands, and the gloves in his size (forge worn out/<Model>.hnd out/Soldier.hnd out/<Model>_body.hnd)
+	SOLDIERS = '/Game/BluePrints/Characters/Renovated/'; U = unreal.ShooterEditorUtils; sub = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem); BEYOND = float(os.environ.get('BEYOND', 78.6)); SLEEVE = {'Grey1': 71.6, 'IceWhite': 73.2, 'IceOrange1': 73.2, 'Solo': 76.5, 'Pilot': 77.4, 'Grey2': 78.4, 'IceOrange2': 78.4}   # between where the sleeve's closing edge and where the glove begins: '[Trim] piece' lines in the log
+	for p in [x.split('.')[0] for x in E.list_assets(SOLDIERS, False) if '/SK_Soldier_' in x]:
+		name = p.split('/')[-1]; at = TO + '/Body/' + name + '_Bare'
+		if ONLY and name not in ONLY: continue
+		if E.does_asset_exist(at): E.delete_asset(at)
+		m = E.duplicate_asset(p, at); n = U.trim_hands(m, SLEEVE.get(name[11:], BEYOND)); log(name, 'off', n, [sub.get_num_verts(m, i) for i in range(sub.get_lod_count(m))], E.save_loaded_asset(m, False))
+	for M in models:
+		if ONLY and M not in ONLY: continue
+		at = TO + '/Body/SK_Glove_' + M + '_Body'
+		if E.does_asset_exist(at): E.delete_asset(at)
+		m = E.duplicate_asset(SOLDIERS + 'SK_Soldier_Green', at); U.set_lod_shares(m, [.4, .12, .035, .012]); n = U.fill_hands(m, unreal.load_asset(ARMS + 'SK_FP_Arms_Green'), FROM + M + '_body.hnd', ['clavicle_l', 'clavicle_r'], .5); slots = m.materials
+		for k in range(len(slots)): s = slots[k]; s.set_editor_property('material_interface', unreal.load_asset(TO + '/MI_Shape_' + M)); slots[k] = s
+		m.set_editor_property('materials', slots); log(M, n, [sub.get_num_verts(m, i) for i in range(sub.get_lod_count(m))], [str(s.material_slot_name) for s in m.materials], 'saved', E.save_loaded_asset(m, False))

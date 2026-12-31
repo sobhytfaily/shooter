@@ -4,9 +4,11 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Shooter/ShooterComponent/Gloves.h"
 
 namespace PackShapes
 {
+	constexpr float Upright = 90.f;
 	constexpr double Cell = 100.;   // each of the two has a square of this size, side by side
 }
 
@@ -41,10 +43,13 @@ void APackShapes::BeginPlay()
 	Film->InitAutoFormat(2048, 1024);
 	Film->UpdateResourceImmediate(true);
 	Lens->TextureTarget = Film;
-	for (const FKnifeShape& Shape : KnifeLook::All())
+	TArray<FName> All;
+	for (const FKnifeShape& Shape : KnifeLook::All()) All.Add(Shape.Key);
+	for (int32 Cut = 0; Cut < FGloves::NumShapes; ++Cut) All.Add(FGloves::All().FindByPredicate([Cut](const FGloves::FLook& Each) { return Each.Shape == Cut; })->Key);
+	for (const FName Key : All)
 	{
 		FKnifeParts& Knife = Knives.AddDefaulted_GetRef();
-		Knife.Take(this, Shape.Key, NAME_None, [this](UStaticMeshComponent* Part)
+		Knife.Take(this, Key, NAME_None, [this](UStaticMeshComponent* Part)
 		{
 			Part->SetupAttachment(RootComponent);
 			Part->SetCastShadow(false);
@@ -81,6 +86,7 @@ void APackShapes::Next(float Over)
 	Side.Which = Bag.Pop();
 	Side.Way = Way;
 	Side.Tilt = Way * FMath::FRandRange(53.f, 62.f);   // the wall lies on its side: seen from the front it leans a good 30 degrees
+	if (FGloves::Has(Knives[Side.Which].Knife)) Side.Tilt = PackShapes::Upright + FMath::FRandRange(-9.f, 9.f);   // fingers up
 	Knives[Side.Which].Show(true);
 	Pace = 1.f / FMath::Max(Over, 0.01f);
 	bOn = true;
@@ -108,7 +114,7 @@ void APackShapes::Tick(float DeltaTime)
 		// It turns past the side it is known from, slower the longer it is there, and comes a little closer
 		const float Turn = Side.Way * (-46.f + 62.f * (1.f - FMath::Exp(-Side.Age * 1.5f)));
 		const FQuat Pose = FQuat(FVector::XAxisVector, FMath::DegreesToRadians(Side.Tilt)) * FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Turn)) * FQuat(FVector::YAxisVector, FMath::DegreesToRadians(Side.Way * -14.f));
-		const double Size = PackShapes::Cell * 0.90 / FMath::Max(Boxes[Side.Which].GetSize().Y, 1.) * (0.93 + 0.07 * (1. - FMath::Exp(-Side.Age * 1.2)));
+		const double Size = PackShapes::Cell * (FGloves::Has(Knife.Knife) ? 0.74 : 0.90) / FMath::Max(Boxes[Side.Which].GetSize().Y, 1.) * (0.93 + 0.07 * (1. - FMath::Exp(-Side.Age * 1.2)));
 		const FVector At = GetActorLocation() + FVector(0., PackShapes::Cell * (i ? 0.5 : -0.5), 0.) - Pose.RotateVector(Boxes[Side.Which].GetCenter() * Size);
 		Knife.Place(FTransform(Pose, At, FVector(Size)), { 0.f, 0.f });
 		for (const TWeakObjectPtr<UStaticMeshComponent>& Part : Knife.Pieces) if (Part.IsValid()) Lens->ShowOnlyComponents.Add(Part.Get());

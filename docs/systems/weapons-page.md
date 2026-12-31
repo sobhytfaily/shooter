@@ -47,3 +47,6 @@ A bare gun is exactly as it always was. Nothing is only better, except small thi
 ## Trying it
 
 Development builds: `-LevelsAll` opens everything, `-MyGuns=ar:Silencer_02,Reddot_04;pistol:Laser_02` chooses without the page, `-GunPictures` writes the silhouettes to `Saved/GunPictures`. Playtest scripts keep their choice in a file of their own (`GunSetupsTest`). `drag x y right down` turns the gun.
+
+## Groups (2026-12-30)
+Twelve guns, the knife and the gloves stand in six groups: ASSAULT, CLOSE RANGE, SNIPERS, PISTOLS, LAUNCHERS, KNIFE & GLOVES (`WeaponsPage::Groups`). Only the group of the chosen gun is unfolded, the others show their name. A click on a name goes to the gun one was last at in there; up/down and Q/E step through all guns as before and unfold on the way. The strip above an open gun works the same, and so does the list behind a class's cell. A new gun: add its key to its group.

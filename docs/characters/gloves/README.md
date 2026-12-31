@@ -10,6 +10,8 @@ Gloves are colours and materials: leather, knit, suede, carbon, stitching, pipin
 | `skins.cpp` | the designs: a colour for each part, four materials, and a drawing where there is one |
 | `forge.cpp` | `forge look <skin> <picture.jpg> [width] [view]`: a studio picture in a few seconds |
 | `make.cpp` | `forge make <folder> [model]`: mesh for both hands, flat pieces, baked pictures |
+| `worn.cpp` | the glove in the size of the soldier others see (see [systems/gloves.md](../../systems/gloves.md)) |
+| `make_cards.py` | the small pictures for the page and the packs |
 | `make_gloves.py` | brings all of it into `/Game/BluePrints/Characters/Gloves` |
 
 ## From an idea to the game

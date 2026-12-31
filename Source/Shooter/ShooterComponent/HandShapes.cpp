@@ -44,6 +44,7 @@ void FHandShapes::Read(const FString& Text)
 				else if (W[i] == TEXT("roll")) S.Roll = N(++i);
 				else if (W[i] == TEXT("spread")) S.Spread = N(++i);
 				else if (W[i] == TEXT("thumb")) { S.Thumb = FVector(N(i + 1), N(i + 2), N(i + 3)); i += 3; }
+				else if (W[i] == TEXT("fans")) { for (int32 k = 0; k < 4; ++k) S.Fans[k] = N(i + 1 + k); i += 4; }
 				else if (W[i] == TEXT("curl")) { S.bFixed = true; for (int32 k = 0; k < 12; ++k) S.Curl[k / 3][k % 3] = N(i + 1 + k); i += 12; }
 			}
 		}
@@ -172,7 +173,7 @@ const FHandShapes::FSolved* FHandShapes::Solve(int32 Side, FName Name)
 		}
 		// Bones: the same turns about the axis in the hand's own frame
 		const FVector Real = H.Frame.TransformVectorNoScale(H.Axis[f]);
-		const FQuat Fan(H.Frame.TransformVectorNoScale(FVector::ZAxisVector), FMath::DegreesToRadians(S->Spread * (1.5 - f) * 0.67));
+		const FQuat Fan(H.Frame.TransformVectorNoScale(FVector::ZAxisVector), FMath::DegreesToRadians(S->Spread * (1.5 - f) * 0.67 + S->Fans[f]));
 		double Sum = 0.;
 		for (int32 j = 0; j < 3; ++j) { Sum += Curl[j]; Out.Turn[f][j] = Rest[H.Hand].GetRotation().Inverse() * (Fan * FQuat(Real, FMath::DegreesToRadians(Sum)) * Rest[H.Joints[f][j]].GetRotation()); }
 	}

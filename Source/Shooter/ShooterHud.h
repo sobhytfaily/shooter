@@ -21,6 +21,7 @@ public:
 	 UTexture2D* CrosshairsLeft;
 	 UTexture2D* CrosshairsTop;
 	 UTexture2D* CrosshairsBottom;
+	 float AirShare = 0.f;   // 1 in a jump
 	 float CrosshairSpreadDeg = 0.f;   // shot cone half-angle; the HUD converts it to pixels with the camera FOV
 	 float CrosshairKickPx = 0.f;
 	 FLinearColor CrosshairColor;

@@ -523,7 +523,8 @@ void AShooterCharacter::Tick(float DeltaTime)
 	if (CameraBoom && !inFirst && !Changefov && IsLocallyControlled() && IsPlayerControlled())
 	{
 		// Aiming through a scope over the shoulder: the camera moves to the eyepiece, and back out afterwards
-		const bool bScope = IsScoped() && !bElimed;
+		const bool bSight = WantsEyeAtSight();
+		const bool bScope = (IsScoped() || bSight) && !bElimed;
 		if (bScope || bScopePulledIn)
 		{
 			const FVector Offset = bScope ? FVector(25.f, 10.f, bIsCrouched ? -15.f : 15.f) : FVector(0.f, 100.f, 50.f);
@@ -537,8 +538,9 @@ void AShooterCharacter::Tick(float DeltaTime)
 				CameraBoom->TargetArmLength = Arm;
 			}
 		}
+		bEyeAtSight = bSight && CameraBoom->TargetArmLength < 40.f;   // not before: gun and arms would hang in front of a camera that is still behind the back
 	}
-	else bScopePulledIn = false;
+	else bScopePulledIn = bEyeAtSight = false;
 	HideCameraWhenCharacterClose();
 	ShareView();
 
@@ -1387,8 +1389,8 @@ void AShooterCharacter::GetSeenAimLine(FVector& Start, FVector& Way) const
 
 void AShooterCharacter::ShareView()
 {
-	if (Changefov || bElimed || !IsLocallyControlled() || !IsPlayerControlled() || bShoulderView == !inFirst) return;
-	bShoulderView = !inFirst;
+	if (Changefov || bElimed || !IsLocallyControlled() || !IsPlayerControlled() || bShoulderView == !(inFirst || bEyeAtSight)) return;
+	bShoulderView = !(inFirst || bEyeAtSight);
 	if (!HasAuthority()) ServerSetShoulderView(bShoulderView);
 }
 
@@ -1873,7 +1875,7 @@ void AShooterCharacter::HideCameraWhenCharacterClose()
 	// when pitching down. Other players still see them normally (bOwnerNoSee
 	// only hides from the local owner).
 	const bool bScopedSniper = IsScoped() && !bExitingFirstPerson;
-	const bool bThroughScope = bScopedSniper && !inFirst;   // over the shoulder, the eye goes to the scope
+	const bool bThroughScope = (bScopedSniper || bEyeAtSight) && !inFirst;   // over the shoulder, the eye goes to the scope
 	const bool bTPClose = !bExitingFirstPerson && !inFirst && FollowCamera
 		&& (FollowCamera->GetComponentLocation() - GetActorLocation()).Size() < CameraThreshold;
 	// From above one sees the own soldier like anybody else, with what it wears on its head. The last part of the dive goes through
@@ -2601,6 +2603,7 @@ void AShooterCharacter::MulticaseElim_Implementation(bool bPlayerLeftGame, FVect
 
 void AShooterCharacter::Elim(bool bPlayerLeftGame)
 {
+	if (Combat && !bPlayerLeftGame) Combat->DropLiveGrenade();
 	DropOrDestroyWeapons();
 	MulticaseElim(bPlayerLeftGame, bPlayerLeftGame ? FVector::ZeroVector : LastPush, bLastHitHead);
 }
@@ -2630,6 +2633,21 @@ const FTeamLook* AShooterCharacter::GetWornLook(ETeam Team, bool* bOutNew) const
 	return New;
 }
 
+USkeletalMesh* AShooterCharacter::GetWholeBody() const
+{
+	const FTeamLook* Look = LookTeam == ETeam::ET_MAX ? nullptr : GetWornLook(LookTeam);
+	return Look && Look->Body ? Look->Body.Get() : GetClass()->GetDefaultObject<AShooterCharacter>()->GetMesh()->GetSkeletalMeshAsset();
+}
+
+void AShooterCharacter::WearBody(USkeletalMesh* Bare)
+{
+	USkeletalMesh* Body = Bare ? Bare : GetWholeBody();
+	if (Body == nullptr || GetMesh() == nullptr || GetMesh()->GetSkeletalMeshAsset() == Body) return;
+	UPhysicsAsset* HitBoxes = GetMesh()->GetPhysicsAsset();
+	GetMesh()->SetSkeletalMesh(Body, false);
+	if (HitBoxes && GetMesh()->GetPhysicsAsset() != HitBoxes) GetMesh()->SetPhysicsAsset(HitBoxes);   // as easy to hit as before
+}
+
 void AShooterCharacter::SetTeamColor(ETeam Team)
 {
 	if (GetMesh() == nullptr || Team == ETeam::ET_MAX || bElimed) return;
@@ -2651,6 +2669,7 @@ void AShooterCharacter::SetTeamColor(ETeam Team)
 		if (Headwear) MaskMesh->SetStaticMesh(Headwear);
 		MaskMesh->SetMaterial(0, Look && Look->Headwear ? Clothes : Defaults->MaskMesh->GetMaterial(0));
 	}
+	if (Knife) Knife->ShowGloves();
 }
 
 const FTeamLook* AShooterCharacter::GetNewSleeves() const
@@ -2705,9 +2724,10 @@ void AShooterCharacter::Destroyed()
 	}
 	AShooterGameMode* ShooterGameMode = Cast<AShooterGameMode>(UGameplayStatics::GetGameMode(this));
 	bool bMatchNotInProgress = ShooterGameMode && ShooterGameMode->GetMatchState() != MatchState::InProgress;
-	if (Combat && Combat->EquippedWeapon && bMatchNotInProgress)
+	if (Combat && bMatchNotInProgress)
 	{
-		Combat->EquippedWeapon->Destroy();
+		// Both: the one on the back or the leg stayed in the air when a bot made room before the match
+		for (AWeapon* Each : { Combat->EquippedWeapon, Combat->SecondaryWeapon }) if (IsValid(Each)) Each->Destroy();
 	}
 	// Somebody who left the match in the middle of it: the guns would hang in the air
 	else if (HasAuthority() && GetWorld() && !GetWorld()->bIsTearingDown) DropOrDestroyWeapons();
@@ -3833,8 +3853,23 @@ bool AShooterCharacter::IsScoped() const
 	if (Combat == nullptr || !Combat->bAiming || Combat->EquippedWeapon == nullptr || !Combat->EquippedWeapon->bThroughScope) return false;   // a sniper rifle with a small sight is not
 	if (!IsPlayerControlled() || !IsLocallyControlled()) return true;
 	// Aim still held while the hands reload or throw: the eye leaves the scope and comes back by itself. The scope stayed, and the rifle being loaded was seen in it
+	return !AreHandsOffSights();
+}
+
+bool AShooterCharacter::AreHandsOffSights() const
+{
+	if (Combat == nullptr) return false;
 	const UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
-	return Combat->CombatState != ECombatState::ECS_Reloading && Combat->CombatState != ECombatState::ECS_ThrowingGernade && !(Anim && ReloadMontage && Anim->Montage_IsActive(ReloadMontage));
+	return Combat->CombatState == ECombatState::ECS_Reloading || Combat->CombatState == ECombatState::ECS_ThrowingGernade || (Anim && ReloadMontage && Anim->Montage_IsActive(ReloadMontage));
+}
+
+bool AShooterCharacter::WantsEyeAtSight() const
+{
+	if (Combat == nullptr || !Combat->bAiming || bElimed || inFirst || Changefov || bIsOnLadder || bUsingBomb || !IsLocallyControlled() || !IsPlayerControlled()) return false;
+	const AWeapon* Gun = Combat->EquippedWeapon;
+	// The large scopes have their own way (IsScoped). A small sight without magnification stays over the shoulder like on any gun
+	if (Gun == nullptr || Gun->bThroughScope || Gun->GetZoomedFov() > 45.f || !Gun->GetClass()->GetDefaultObject<AWeapon>()->bThroughScope) return false;
+	return !AreHandsOffSights() && !IsClimbing();
 }
 
 bool AShooterCharacter::IsPlayingHandsAction() const

@@ -2,6 +2,7 @@
 // and writes where it landed, how far it went from there, how far it turned and when it lay still. "gun.Grip 0" before it: as it was in 0.21.0
 #include "CoreMinimal.h"
 #if !UE_BUILD_SHIPPING
+#include "Shooter/Weapon/ProjectileGranade.h"
 #include "Shooter/Weapon.h"
 #include "Shooter/ShooterCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -18,6 +19,8 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogThrows, Display, All);
 
+static TAutoConsoleVariable<float> CVarStall(TEXT("gun.Stall"), 0.4f, TEXT("Test: how long the picture stands still each time in gun.Throws stutter"));
+
 namespace ThrowTesting
 {
 	struct FFlight
@@ -31,6 +34,7 @@ namespace ThrowTesting
 	};
 	TArray<FFlight> Flights;
 	FTimerHandle Watch;
+	double FloorZ = 0.;
 
 	void Look(UWorld* World)
 	{
@@ -57,9 +61,9 @@ namespace ThrowTesting
 			if ((bStill && Now - F.StillSince > 0.4f) || Now - F.Start > 9.f)
 			{
 				F.bDone = true;
-				UE_LOG(LogThrows, Display, TEXT("[Throws] %-28s flew %3.0f cm, then went on %3.0f cm (path %3.0f), turned %4.0f deg, still after %.2f s%s, lean %.0f"), *F.Name, FVector::Dist2D(F.From, F.Down), FVector::Dist2D(F.Down, At), F.Path, F.Turned,
-					F.StillSince >= 0.f ? F.StillSince - F.DownAt : -1.f, bStill ? TEXT("") : TEXT(" NOT STILL"), 90. - FMath::RadiansToDegrees(FMath::Acos(FMath::Abs(Turn.GetForwardVector().Z))));
-				Gun->Destroy();
+				UE_LOG(LogThrows, Display, TEXT("[Throws] %-28s flew %3.0f cm, then went on %3.0f cm (path %3.0f), turned %4.0f deg, still after %.2f s%s, lean %.0f, %.0f cm over the floor%s"), *F.Name, FVector::Dist2D(F.From, F.Down), FVector::Dist2D(F.Down, At), F.Path, F.Turned,
+					F.StillSince >= 0.f ? F.StillSince - F.DownAt : -1.f, bStill ? TEXT("") : TEXT(" NOT STILL"), 90. - FMath::RadiansToDegrees(FMath::Acos(FMath::Abs(Turn.GetForwardVector().Z))), At.Z - FloorZ, At.Z - FloorZ > 40. ? TEXT(" HANGS IN THE AIR") : TEXT(""));
+				if (At.Z - FloorZ < 40.) Gun->Destroy();
 			}
 			else ++Open;
 		}
@@ -86,7 +90,9 @@ namespace ThrowTesting
 		}
 	}
 
-	void Run(UWorld* World)
+
+
+	void Run(UWorld* World, bool bStutter, bool bFall)
 	{
 		const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 		AShooterCharacter* Me = PC ? Cast<AShooterCharacter>(PC->GetPawn()) : nullptr;
@@ -102,6 +108,7 @@ namespace ThrowTesting
 			Slab->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
 			Slab->SetActorScale3D(FVector(120.f, 120.f, 1.f));
 		}
+		FloorZ = Slab->GetActorLocation().Z + 50.;
 		FRandomStream Dice(7);
 		int32 Lane = 0;
 		for (const TCHAR* Key : { TEXT("BP_AK"), TEXT("BP_AssualtRifle"), TEXT("BP_LMG"), TEXT("BP_SMG"), TEXT("BP_shotgun"), TEXT("BP_SniperRifle"), TEXT("BP_Glock"), TEXT("BP_Pistol"), TEXT("BP_RocketLuncher"), TEXT("BP_GranadeLuncher"), TEXT("BP_DesertEagle"), TEXT("BP_Dragunov") })
@@ -120,7 +127,7 @@ namespace ThrowTesting
 				if (Gun == nullptr) continue;
 				Gun->bDestroyWeapon = false;
 				Gun->Dropped();
-				Gun->Throw(From, Way * 480. + FVector(0., 0., 170.), Side * -190. + FVector(0., 0., Dice.FRandRange(-90.f, 90.f)));
+				if (!bFall) Gun->Throw(From, Way * 480. + FVector(0., 0., 170.), Side * -190. + FVector(0., 0., Dice.FRandRange(-90.f, 90.f)));
 				FFlight F;
 				F.Gun = Gun; F.From = From; F.Start = World->GetTimeSeconds();
 				F.Name = FString::Printf(TEXT("%s %+.0f"), Key, Pitch);
@@ -130,13 +137,74 @@ namespace ThrowTesting
 					for (const FBodyInstance* Body : Gun->GetWeaponMesh()->Bodies) UE_LOG(LogThrows, Display, TEXT("[Throws] %s: %d bodies, %.1f kg, damping %.2f / %.2f, simulates %d"), Key, Gun->GetWeaponMesh()->Bodies.Num(), Body->GetBodyMass(), Body->LinearDamping, Body->AngularDamping, Body->IsInstanceSimulatingPhysics());
 			}
 		}
+		// A computer that stands still for a moment while they fly, as it does when a match loads something: "gun.Throws stutter". With "fall" they are let go without a push, like the gun of somebody who died
+		static FTimerHandle Stutter;
+		static int32 Stops;
+		Stops = 0;
+		if (bStutter) World->GetTimerManager().SetTimer(Stutter, FTimerDelegate::CreateWeakLambda(World, [World] { FPlatformProcess::Sleep(CVarStall.GetValueOnGameThread()); if (++Stops * CVarStall.GetValueOnGameThread() >= 2.4f) World->GetTimerManager().ClearTimer(Stutter); }), 0.01f, true, 0.2f);
 		World->GetTimerManager().SetTimer(Watch, FTimerDelegate::CreateWeakLambda(World, [World] { Look(World); }), 0.0166f, true);
 	}
 
 	static FAutoConsoleCommandWithWorldAndArgs Command(TEXT("gun.Throws"), TEXT("Test: throws every gun and writes how far it slides and turns on the ground"),
-		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World) { Run(World); }));
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { Run(World, Args.Contains(TEXT("stutter")), Args.Contains(TEXT("fall"))); }));
 	static FAutoConsoleCommandWithWorldAndArgs StretchCommand(TEXT("gun.Stretch"), TEXT("Test: is a strap drawn out?"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World) { if (World) Stretch(World); }));
+	/** Every loose gun with nothing under it, twice a second as long as the match runs: "gun.Hanging" */
+	void Hanging(UWorld* World)
+	{
+		static FTimerHandle Again;
+		static TMap<TWeakObjectPtr<AWeapon>, TPair<FVector, int32>> Seen;
+		Seen.Reset();
+		World->GetTimerManager().SetTimer(Again, FTimerDelegate::CreateWeakLambda(World, [World]
+		{
+			int32 Loose = 0, Hang = 0;
+			for (TActorIterator<AWeapon> It(World); It; ++It)
+			{
+				USkeletalMeshComponent* Mesh = It->GetWeaponMesh();
+				if (Mesh == nullptr || It->GetAttachParentActor() || Mesh->GetAttachParent() || (It->GetWeaponState() == EWeaponState::EWS_intial && It->IsNetStartupActor())) continue;   // new guns that nobody took stay where they were made
+				++Loose;
+				const FBoxSphereBounds Box = Mesh->Bounds;
+				FHitResult Floor;
+				FCollisionQueryParams Params(SCENE_QUERY_STAT(Hanging), true, *It);
+				FCollisionObjectQueryParams What(ECC_WorldStatic);
+				What.AddObjectTypesToQuery(ECC_WorldDynamic);
+				What.AddObjectTypesToQuery(ECC_PhysicsBody);
+				const bool bFloor = World->LineTraceSingleByObjectType(Floor, Box.Origin, Box.Origin - FVector(0., 0., 3000.), What, Params);
+				const double Gap = bFloor ? Floor.Distance - Box.BoxExtent.Z : 9999.;
+				TPair<FVector, int32>& Last = Seen.FindOrAdd(*It, TPair<FVector, int32>(FVector::ZeroVector, 0));
+				Last.Value = FVector::DistSquared(Last.Key, Box.Origin) < 1. ? Last.Value + 1 : 0;
+				Last.Key = Box.Origin;
+				if (Gap < 12. || Last.Value < 2) continue;
+				++Hang;
+				if (Last.Value == 2 || Last.Value % 20 == 0) UE_LOG(LogThrows, Display, TEXT("[Hang] %s state %d, %.0f cm over %s, still for %.1f s, simulates %d, awake %d, gravity %d, owner %s, at %s"), *It->GetName(), (int32)It->GetWeaponState(), Gap, bFloor ? *GetNameSafe(Floor.GetActor()) : TEXT("nothing"), Last.Value * 0.5f, Mesh->IsSimulatingPhysics(), Mesh->RigidBodyIsAwake(), Mesh->IsGravityEnabled(), *GetNameSafe(It->GetOwner()), *Box.Origin.ToCompactString());
+			}
+			static int32 Count = 0;
+			if (++Count % 20 == 0) UE_LOG(LogThrows, Display, TEXT("[Hang] %d loose guns, %d hang"), Loose, Hang);
+		}), 0.5f, true);
+	}
+	/** Every frag that is about, five times a second: "gun.Frags" */
+	void Frags(UWorld* World)
+	{
+		static FTimerHandle Again;
+		static TSet<FName> Known;
+		World->GetTimerManager().SetTimer(Again, FTimerDelegate::CreateWeakLambda(World, [World]
+		{
+			TSet<FName> Now;
+			for (TActorIterator<AProjectileGranade> It(World); It; ++It)
+			{
+				Now.Add(It->GetFName());
+				FHitResult Floor;
+				World->LineTraceSingleByChannel(Floor, It->GetActorLocation(), It->GetActorLocation() - FVector(0., 0., 1000.), ECC_WorldStatic, FCollisionQueryParams(SCENE_QUERY_STAT(Frags), true, *It));
+				UE_LOG(LogThrows, Display, TEXT("[Frag] %s of %s at %s, %.0f cm over the ground, speed %.0f"), *It->GetName(), *GetNameSafe(It->GetInstigator()), *It->GetActorLocation().ToCompactString(), Floor.Distance, It->GetVelocity().Size());
+			}
+			for (const FName& Each : Known) if (!Now.Contains(Each)) UE_LOG(LogThrows, Display, TEXT("[Frag] %s is gone"), *Each.ToString());
+			Known = Now;
+		}), 0.2f, true);
+	}
+	static FAutoConsoleCommandWithWorldAndArgs FragCommand(TEXT("gun.Frags"), TEXT("Test: writes where every grenade is"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World) { if (World) Frags(World); }));
+	static FAutoConsoleCommandWithWorldAndArgs HangCommand(TEXT("gun.Hanging"), TEXT("Test: writes every loose gun with nothing under it, as long as the match runs"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World) { if (World) Hanging(World); }));
 	/** Places where something ends high above the ground: for the smoke that has to pour over the edge */
 	void Ledges(UWorld* World)
 	{

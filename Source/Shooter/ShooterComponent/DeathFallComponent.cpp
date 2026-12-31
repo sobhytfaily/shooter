@@ -7,6 +7,7 @@
 #include "Shooter/Audio/ShooterAudioSubsystem.h"
 #include "Shooter/Search/Bomb.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/Knife/KnifeComponent.h"
 #include "Shooter/Weapon/WeaponTypes.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -66,6 +67,7 @@ bool UDeathFallComponent::Begin(const FVector& Push, const FVector& Moving, bool
 	if (Body == nullptr || Joints == nullptr || Body->GetSkeletalMeshAsset() == nullptr || GetNetMode() == NM_DedicatedServer || IsFalling()) return false;
 	Age = 0.f;
 
+	if (const AShooterCharacter* Who = Cast<AShooterCharacter>(GetOwner()); Who && Who->GetKnife()) Who->GetKnife()->ShowGloves();   // the player's own body is seen from now on
 	Body->bPauseAnims = true;   // the pose of this moment is what the muscles hold on to
 	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	Body->SetPhysicsAsset(Joints, true);

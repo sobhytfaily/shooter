@@ -66,7 +66,7 @@ private:
 
 	void Leave();
 	enum class EView : uint8 { Guns, Classes };   // all the guns; the five classes
-	enum EPart : int32 { Big, Small, Tactical, Blade, NumParts };
+	enum EPart : int32 { Big, Small, Tactical, Blade, Hands, NumParts };
 	EView View = EView::Guns;
 	int32 OfClass = INDEX_NONE;             // whose things are being looked at
 	int32 Part = 0;                         // of the class
@@ -102,12 +102,27 @@ private:
 	void PutParts(const FVector2f& Screen);
 	void PaintHead(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F) const;
 	void PaintClasses(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F, float Since) const;
-	bool IsKnife() const { return Rows.IsValidIndex(Gun) && Rows[Gun].Key == GunSetup::Knife; }   // no places on it, only the row of all there are
-	int32 NumKinds() const { return IsKnife() ? KnifeLook::All().Num() : 4; }
+	static bool IsExtra(const FString& Key) { return Key == GunSetup::Knife || Key == GunSetup::Gloves; }   // the knife and the gloves: no places on them, only the row of all there are
+	bool IsExtra() const { return Rows.IsValidIndex(Gun) && IsExtra(Rows[Gun].Key); }
+	bool IsGloves() const { return Rows.IsValidIndex(Gun) && Rows[Gun].Key == GunSetup::Gloves; }
+	FName OnStage(FName Camo) const;        // what the stage is told to show: the standard gloves have a name there
+	int32 NumKinds() const;
+	/** The guns in groups of two or three; only the one of the chosen gun is open. One line is the name of a group (Row none) or a gun of an open one.
+	 *  At, Size: from the top in the list, from the middle in the row above a gun, on a screen of 1920 x 1080 */
+	struct FLine { int32 Group = 0, Row = INDEX_NONE; float At = 0.f, Size = 0.f, Much = 1.f; };
+	static constexpr int32 NumGroups = 6;
+	float GroupOpen[NumGroups] = {}, GroupLit[NumGroups] = {};
+	int32 LastOf[NumGroups] = { INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE };   // where one was in it
+	int32 OverGroup = INDEX_NONE;
+	static int32 GroupOf(const FString& Key);
+	TArray<FLine> LinesDown() const;
+	TArray<FLine> LinesAcross() const;
+	int32 GroupUnder(const FVector2f& Screen, const FVector2f& At) const;   // a closed one's name
+	void ChooseGroup(int32 Which);
 	const TCHAR* KindName(int32 Kind) const;
 	void ChooseGun(int32 New);
 	void OpenGun();
-	void SetCard(FItem& Of, const FString& Name);   // the picture of a knife
+	void SetCard(FItem& Of, const FString& Name);   // the picture of a knife or a pair of gloves
 	void GreyOut(FItem& Of);                // not theirs yet: its picture without colour
 	void ReadPlaces();                      // of the gun that is open
 	void ChoosePlace(int32 New, bool bOpenIt = true);   // not open: only the line to it is lit
@@ -128,7 +143,6 @@ private:
 	int32 KindUnder(const FVector2f& Screen, const FVector2f& At) const;
 	void ChooseKind(int32 Kind);
 	int32 GunUnder(const FVector2f& Screen, const FVector2f& At) const;    // of those above
-	float GunsApart() const { return FMath::Min(168.f, 1560.f / FMath::Max(1, Listed.Num())); }
 	void PaintGuns(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F) const;
 	void PaintWall(const struct FHudPaint& P, int32 L, const FVector2f& Screen, float F, double Time) const;
 	void Try(int32 Item);                   // on the gun in the picture only

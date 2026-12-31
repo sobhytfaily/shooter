@@ -19,6 +19,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Shooter/ShooterComponent/Gloves.h"
 #include "Shooter/Weapon.h"
 #include "UObject/ConstructorHelpers.h"
 #include "UObject/UObjectIterator.h"
@@ -46,6 +47,8 @@ namespace GunStage
 		{ FVector(95., 130., 25.), 40.f, 150.f, 30.f, FLinearColor(0.62f, 0.78f, 1.f) },       // cool edge from the other side
 		{ FVector(-120., 40., -70.), 180.f, 60.f, 3.6f, FLinearColor(0.80f, 0.86f, 1.f) },      // a little from below, so the dark side is not a hole
 	};
+	// The same lamps on leather and cloth: made for metal, they would wash a black glove out to grey
+	static const float OnCloth[] = { 0.42f, 0.10f, 0.34f, 0.34f, 0.8f };
 	struct FView { float Yaw, Lean, Near, Pull; };   // how the gun turns for a place on it; closer; how far the place moves to the middle
 	static FView ViewOf(EAttachSlot Slot)
 	{
@@ -144,6 +147,20 @@ AGunStage::AGunStage()
 		Lights.Add(Each);
 		Strength.Add(Lamp.Candela);
 	}
+	// Gloves beside a gun have a soft lamp of their own: the others stay as strong as metal needs them
+	Soft = CreateDefaultSubobject<URectLightComponent>(TEXT("Soft"));
+	Soft->SetupAttachment(RootComponent);
+	Soft->SetMobility(EComponentMobility::Movable);
+	Soft->SetRelativeLocationAndRotation(FVector(-90., -80., 110.), FVector(90., 80., -110.).Rotation());
+	Soft->SetIntensityUnits(ELightUnits::Candelas);
+	Soft->SetSourceWidth(200.f);
+	Soft->SetSourceHeight(80.f);
+	Soft->SetBarnDoorLength(0.f);
+	Soft->SetLightColor(GunStage::Lamps[0].Colour);
+	Soft->SetAttenuationRadius(700.f);
+	Soft->SetIntensity(0.f);
+	Soft->SetCastShadows(false);
+	Soft->SetLightingChannels(false, false, true);
 }
 
 void AGunStage::EndPlay(const EEndPlayReason::Type Reason)
@@ -354,10 +371,11 @@ void AGunStage::TakeExtras(bool bAnew)
 		{
 			AActor* Hook = SpawnHook();
 			Each.Actor = Hook;
-			auto SetUp = [Hook](UStaticMeshComponent* Part)
+			const bool bGloves = !FGloves::PairPath(What.Camo).IsEmpty();
+			auto SetUp = [Hook, bGloves](UStaticMeshComponent* Part)
 			{
 				Part->SetupAttachment(Hook->GetRootComponent());
-				Part->SetLightingChannels(false, true, false);
+				Part->SetLightingChannels(false, !bGloves, bGloves);
 				Part->bForceMipStreaming = true;
 				Part->SetTextureForceResidentFlag(true);
 			};
@@ -374,8 +392,8 @@ void AGunStage::TakeExtras(bool bAnew)
 			}
 			else
 			{
-				FName Kind = TEXT("field"), Finish;
-				KnifeLook::Read(What.Camo.ToString(), Kind, Finish);
+				FName Kind, Finish;
+				KnifeLook::ReadAny(What.Camo, Kind, Finish);
 				Each.Knife.Take(Hook, Kind, Finish, SetUp, 0.9f);
 				Each.Knife.Show(true);
 				Box = Each.Knife.GetBox();
@@ -435,8 +453,8 @@ void AGunStage::TakeKnife()
 		Blade = SpawnHook();
 		Knife = FKnifeParts();
 	}
-	FName Kind = TEXT("field"), Finish;
-	KnifeLook::Read(Camo.ToString(), Kind, Finish);
+	FName Kind, Finish;
+	KnifeLook::ReadAny(Camo, Kind, Finish);
 	Knife.Take(Blade, Kind, Finish, [this](UStaticMeshComponent* Part)
 	{
 		Part->SetupAttachment(Blade->GetRootComponent());
@@ -512,9 +530,9 @@ void AGunStage::Paint(FName New)
 	if (bNext || IsEmpty()) return;
 	if (Gun == nullptr)
 	{
-		FName Kind = TEXT("field"), Finish;
-		KnifeLook::Read(Camo.ToString(), Kind, Finish);
-		if (Kind != Knife.Knife) { bNext = true; Next = nullptr; return; }   // another knife, and not only another paint
+		FName Kind, Finish;
+		KnifeLook::ReadAny(Camo, Kind, Finish);
+		if (!KnifeLook::IsAlike(Kind, Knife.Knife)) { bNext = true; Next = nullptr; return; }   // another knife, and not only another paint
 		TakeKnife();
 	}
 	else
@@ -774,7 +792,9 @@ void AGunStage::Tick(float DeltaTime)
 	}
 	Flash = FMath::Max(0.f, Flash - Dt / 0.35f);
 	const float Glow = FMath::SmoothStep(0.f, 1.f, Light) * (1.f + 0.35f * Flash * Flash);
-	for (int32 i = 0; i < Lights.Num(); ++i) Lights[i]->SetIntensity(Strength[i] * Glow * (i == 1 ? FMath::SmoothStep(0.3f, 1.f, Light) : 1.f));
+	Soft->SetIntensity(Extras.ContainsByPredicate([](const FExtra& Each) { return !FGloves::PairPath(Each.What.Camo).IsEmpty(); }) ? 22.f * Glow : 0.f);
+	const bool bCloth = Gun == nullptr && (FGloves::Has(Camo) || Camo == FGloves::Issued);
+	for (int32 i = 0; i < Lights.Num(); ++i) Lights[i]->SetIntensity(Strength[i] * (bCloth && i < UE_ARRAY_COUNT(GunStage::OnCloth) ? GunStage::OnCloth[i] : 1.f) * Glow * (i == 1 ? FMath::SmoothStep(0.3f, 1.f, Light) : 1.f));
 	for (int32 i = 2; i < 4 && i < Lights.Num(); ++i)
 	{
 		Lights[i]->SetLightColor(FMath::Lerp(Lamps[i].Colour, RimTone, FMath::Clamp(RimMuch, 0.f, 1.f)));

@@ -21,11 +21,12 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "GeneralProjectSettings.h"
 #include "Styling/CoreStyle.h"
 
 namespace ServerUI
 {
-	const double RefreshEvery = 20.0;
+	const double RefreshEvery = 20.0, RefreshEmpty = 7.0, AgainAfter = 3.0, GiveUpAfter = 30.0;
 	const float Room = 44.f, Corner = 6.f;   // of the panel
 	const FLinearColor Quiet(0.78f, 0.77f, 0.75f, 1.f);   // second to the names, still easy to read
 
@@ -100,6 +101,7 @@ void UServerRow::Setup(UServerListPanel* InPanel, int32 InIndex, const FOnlineSe
 	Ping = ServerUI::ShownPing(Result);
 	bPrivate = SS::IsPrivate(Result);
 	bBots = SS::HasBots(Result);
+	Version = SS::CompareVersion(Result);
 	bFull = SS::GetPlayers(Result) >= SS::GetCapacity(Result);
 }
 
@@ -144,6 +146,7 @@ TSharedRef<SWidget> UServerRow::RebuildWidget()
 		ServerUI::Place(Who, P->MakeText(this, Name, 15, T::Text, true));
 		if (bPrivate) ServerUI::Place(Who, Chip(TEXT("PRIVATE"), T::Accent), VAlign_Center, FMargin(12.f, 0.f, 0.f, 0.f));
 		if (bBots) ServerUI::Place(Who, Chip(TEXT("BOTS"), T::Grey), VAlign_Center, FMargin(8.f, 0.f, 0.f, 0.f));
+		if (Version != 0) ServerUI::Place(Who, Chip(Version > 0 ? TEXT("NEWER VERSION") : TEXT("OLDER VERSION"), T::Grey), VAlign_Center, FMargin(8.f, 0.f, 0.f, 0.f));
 		Cell(Line, Who, UServerListPanel::NameW);
 		Cell(Line, P->MakeText(this, Mode, 14, ServerUI::Quiet, true), UServerListPanel::ModeW);
 		Cell(Line, P->MakeText(this, bFull ? FString(TEXT("FULL")) : Players, 15, bFull ? T::Danger : T::Text, true), UServerListPanel::PlayersW);
@@ -426,17 +429,24 @@ void UServerListPanel::Search()
 {
 	if (bSearching || bBusyNow || !Menu.IsValid()) return;
 	bSearching = true;
+	SearchSince = FPlatformTime::Seconds();
 	NextSearch = FPlatformTime::Seconds() + ServerUI::RefreshEvery;
 	UpdateButtons();
 	if (Found.Num() == 0) Rebuild();
 	Menu->FindFromPanel();
 }
 
-void UServerListPanel::SetResults(const TArray<FOnlineSessionSearchResult>& Results)
+void UServerListPanel::SetResults(const TArray<FOnlineSessionSearchResult>& Results, bool bAnswered)
 {
 	bSearching = false;
+	bNoAnswer = !bAnswered;
+	if (bNoAnswer)
+	{
+		NextSearch = FPlatformTime::Seconds() + ServerUI::AgainAfter;
+		Rebuild();
+		return;
+	}
 	bSearched = true;
-	NextSearch = FPlatformTime::Seconds() + ServerUI::RefreshEvery;
 	Found.Reset();
 	TSet<FString> Seen;
 	for (const FOnlineSessionSearchResult& Result : Results)
@@ -457,12 +467,14 @@ void UServerListPanel::SetResults(const TArray<FOnlineSessionSearchResult>& Resu
 		Result.Session.OwningUserName = Hosts[i % 6];
 		Result.PingInMs = 24 + i * 37 % 240;
 		Result.Session.SessionSettings.NumPublicConnections = 12;
-		Result.Session.NumOpenPublicConnections = i * 5 % 12;
+		Result.Session.NumOpenPublicConnections = (i + 1) * 5 % 12;
 		Result.Session.SessionSettings.Set(FName(TEXT("MatchType")), FString(FHostSettings::ModeType(i % FHostSettings::NumModes())), EOnlineDataAdvertisementType::ViaOnlineService);
 		Result.Session.SessionSettings.Set(FName(TEXT("UAPRIVATE")), int32(i % 4 == 1), EOnlineDataAdvertisementType::ViaOnlineService);
 		Result.Session.SessionSettings.Set(FName(TEXT("UABOTS")), int32(i % 3 != 1), EOnlineDataAdvertisementType::ViaOnlineService);
+		if (i % 7 != 3) Result.Session.SessionSettings.Set(FName(TEXT("UAVERSION")), i ? GetDefault<UGeneralProjectSettings>()->ProjectVersion : FString(TEXT("99.0")), EOnlineDataAdvertisementType::ViaOnlineService);
 	}
 #endif
+	NextSearch = FPlatformTime::Seconds() + (Found.Num() ? ServerUI::RefreshEvery : ServerUI::RefreshEmpty);
 	Rebuild();
 }
 
@@ -513,8 +525,14 @@ void UServerListPanel::Rebuild()
 	if (bEmpty)
 	{
 		const bool bLooking = bSearching || !bSearched;
-		EmptyText->SetText(FText::FromString(bLooking ? TEXT("LOOKING FOR MATCHES...") : Found.Num() > 0 ? TEXT("NO MATCH IN THIS MODE") : TEXT("NO MATCHES RIGHT NOW")));
-		EmptyHint->SetText(FText::FromString(bLooking ? TEXT(" ") : Found.Num() > 0 ? TEXT("Choose ALL to see more") : TEXT("Create one")));
+		if (bNoAnswer)
+		{
+			const bool bOff = UMultiplayerSessionsSubsystem::SteamMissing();
+			EmptyText->SetText(FText::FromString(bOff ? TEXT("NOT CONNECTED TO STEAM") : TEXT("STEAM DOES NOT ANSWER")));
+			EmptyHint->SetText(FText::FromString(bOff ? TEXT("Start Steam, then start the game again") : TEXT("Trying again")));
+		}
+		else EmptyText->SetText(FText::FromString(bLooking ? TEXT("LOOKING FOR MATCHES...") : Found.Num() > 0 ? TEXT("NO MATCH IN THIS MODE") : TEXT("NO MATCHES RIGHT NOW")));
+		if (!bNoAnswer) EmptyHint->SetText(FText::FromString(bLooking ? TEXT(" ") : Found.Num() > 0 ? TEXT("Choose ALL to see more") : TEXT("Create one")));
 	}
 	int32 People = 0;
 	for (const FOnlineSessionSearchResult& Result : Found) People += SS::GetPlayers(Result);
@@ -564,6 +582,7 @@ void UServerListPanel::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 	SetRenderOpacity(FMath::Min(1.f, GetRenderOpacity() + InDeltaTime * 6.f));
 	const bool bTyping = CodeRow && CodeRow->GetVisibility() == ESlateVisibility::Visible;
 	const bool bCreating = Menu.IsValid() && Menu->IsCreatePageOpen();
+	if (bSearching && FPlatformTime::Seconds() - SearchSince > ServerUI::GiveUpAfter) SetResults({}, false);   // or REFRESH stays grey for good
 	if (!bBusyNow && !bSearching && !bTyping && !bCreating && FPlatformTime::Seconds() > NextSearch) Search();
 }
 
@@ -615,7 +634,10 @@ void UServerListPanel::RowClicked(int32 Index)
 void UServerListPanel::JoinThis(const FOnlineSessionSearchResult& Result)
 {
 	Pending = Result;
-	if (UMultiplayerSessionsSubsystem::GetPlayers(Result) >= UMultiplayerSessionsSubsystem::GetCapacity(Result)) SetBusy(false, TEXT("THAT MATCH IS FULL"));
+	const int32 Version = UMultiplayerSessionsSubsystem::CompareVersion(Result);
+	if (Version > 0) SetBusy(false, TEXT("THAT MATCH HAS A NEWER VERSION. RESTART THE GAME TO UPDATE"));
+	else if (Version < 0) SetBusy(false, TEXT("THAT HOST STILL HAS AN OLDER VERSION"));
+	else if (UMultiplayerSessionsSubsystem::GetPlayers(Result) >= UMultiplayerSessionsSubsystem::GetCapacity(Result)) SetBusy(false, TEXT("THAT MATCH IS FULL"));
 	else if (UMultiplayerSessionsSubsystem::IsPrivate(Result)) AskForCode(true);
 	else Join(Result, FString());
 }
@@ -677,7 +699,7 @@ void UServerListPanel::OnQuick()
 	for (int32 i : Shown)
 	{
 		const FOnlineSessionSearchResult& Result = Found[i];
-		if (SS::IsPrivate(Result) || SS::GetPlayers(Result) >= SS::GetCapacity(Result)) continue;
+		if (SS::IsPrivate(Result) || SS::CompareVersion(Result) != 0 || SS::GetPlayers(Result) >= SS::GetCapacity(Result)) continue;
 		const int32 Ping = ServerUI::ShownPing(Result);
 		const int32 Score = ((Ping < 0 ? 300 : Ping) / 25) * 100 - SS::GetPlayers(Result);
 		if (Score < BestScore)

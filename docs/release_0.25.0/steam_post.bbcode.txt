@@ -1,0 +1,25 @@
+Happy New Year! 2027 starts with gloves, and with fixes for the things you reported most. Thank you to everyone who played, found bugs and told us about them. See you in the next match.
+[h2]Gloves[/h2]
+[list]
+[*][b]14 Gloves:[/b] Leather, sport and motorcycle gloves in colors and patterns, from plain Cognac to the tiger stripes of Bengal.
+[*][b]Where to Get Them:[/b] Only in packs, and rare: 0.8% in Standard, 2% in Match Grade and 4% in Custom Shop. You never get the same one twice.
+[*][b]Seen by Everyone:[/b] Other players see your gloves too.
+[/list]
+[h2]Gameplay[/h2]
+[list]
+[*][b]Jump Shots:[/b] Shots in the air spread on every gun, most of all on the sniper.
+[*][b]MAC-10:[/b] More damage. Five hits to the body or three to the head kill at close range.
+[*][b]Grenades:[/b] If you are killed while holding a live grenade, it drops and still explodes.
+[*][b]Weapons Page:[/b] The guns are sorted into groups.
+[/list]
+[h2]Fixes[/h2]
+[list]
+[*][b]Server List:[/b] The search is more reliable, so open matches show up without restarting the game.
+[*][b]Next Match:[/b] Your controls no longer freeze if you open the menu between two matches.
+[*][b]Host Crash:[/b] A crash that could end a match for everyone is gone.
+[*][b]3x Sight on Snipers:[/b] It now opens the scope in third person as well.
+[*][b]Reloading:[/b] The view no longer zooms in during a reload.
+[*][b]Black Ice:[/b] No more gaps to see and shoot through between stacked blocks.
+[*][b]Dropped Guns:[/b] They no longer hang in the air.
+[*][b]Inspecting:[/b] The hand now really holds the grip, and fingers no longer run into each other.
+[/list]

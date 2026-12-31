@@ -7,6 +7,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Shooter/PlayerState/ShooterPlayerState.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/Knife/KnifeComponent.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
 #include "Shooter/Weapon.h"
 #include "UObject/ConstructorHelpers.h"
@@ -94,6 +95,7 @@ void ASpawnDrone::Wrap(UMeshComponent* Mesh, TObjectPtr<UMaterialInterface>& Own
 	if (Mesh == nullptr || PrintLook == nullptr) return;
 	UMaterialInterface* Now = Mesh->GetMaterial(0);
 	if (Now == nullptr || (Copy && Now == Copy)) return;
+	if (AShooterCharacter* Who = Soldier.Get(); Who && Who->GetMesh() == Mesh && Who->GetKnife()) { Who->GetKnife()->bArriving = true; Who->GetKnife()->ShowGloves(); }
 	// New, or the team's clothes have just arrived
 	Own = Now;
 	Copy = Dress(PrintLook, Own, this);
@@ -115,6 +117,7 @@ void ASpawnDrone::Unwrap()
 	AShooterCharacter* Who = Soldier.Get();
 	if (Who == nullptr) return;
 	if (Who->ArrivingSleeves == SleeveCopy) Who->ArrivingSleeves = nullptr;
+	if (UKnifeComponent* Hands = Who->GetKnife(); Hands && Hands->bArriving) { Hands->bArriving = false; Hands->ShowGloves(); }
 	if (BodyCopy && Who->GetMesh() && Who->GetMesh()->GetMaterial(0) == BodyCopy) Who->GetMesh()->SetMaterial(0, BodyOwn);
 	if (HeadCopy && Who->GetHeadwear() && Who->GetHeadwear()->GetMaterial(0) == HeadCopy) Who->GetHeadwear()->SetMaterial(0, HeadOwn);
 	if (Held.IsValid()) Held->SetActorHiddenInGame(false);

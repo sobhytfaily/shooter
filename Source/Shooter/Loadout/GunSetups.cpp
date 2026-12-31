@@ -20,6 +20,7 @@
 #include "TextureResource.h"
 #include "Engine/Texture2D.h"
 #include "Shooter/Knife/KnifeLook.h"
+#include "Shooter/ShooterComponent/Gloves.h"
 #include "Shooter/Levels/LevelGuns.h"
 #include "Shooter/Levels/LevelSubsystem.h"
 #include "Shooter/Weapon.h"
@@ -225,7 +226,7 @@ FName UGunSetups::CamoOf(const FString& Gun, int32 Class) const
 	const ULevelSubsystem* Levels = GetGameInstance()->GetSubsystem<ULevelSubsystem>();
 	if (Saved == nullptr || (Levels && !Levels->IsOpen(Gun, *Saved))) return NAME_None;
 	FName Knife, Finish;
-	return (Gun == GunSetup::Knife ? KnifeLook::Read(*Saved, Knife, Finish) : UGunPaint::Find(**Saved) != nullptr) ? FName(**Saved) : NAME_None;
+	return (Gun == GunSetup::Knife ? KnifeLook::Read(*Saved, Knife, Finish) : Gun == GunSetup::Gloves ? FGloves::Has(**Saved) : UGunPaint::Find(**Saved) != nullptr) ? FName(**Saved) : NAME_None;
 }
 
 void UGunSetups::PutCamo(const FString& Gun, FName Camo)

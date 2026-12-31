@@ -19,6 +19,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Shooter/ShooterGameMode.h"
 #include "Shooter/HUD/Announcement.h"
+#include "Shooter/HUD/LoadingScreens.h"
 #include "Shooter/HUD/ReturnToMainMenu.h"
 #include "Kismet/GameplayStatics.h"
 #include "Shooter/ShooterComponent/CombatComponent.h"
@@ -279,6 +280,7 @@ void AShooterPlayerController::ShowReturnToMainMenu()
 		// Derive open state from the widget itself (a stale flag survived level travel)
 		if (!ReturnToMainMenu->IsInViewport())
 		{
+			if (ULoadingScreens::IsCovering(this)) return;
 			ReturnToMainMenu->MenuSetup();
 		}
 		else
@@ -945,6 +947,8 @@ void AShooterPlayerController::ReceivedPlayer()
 	Super::ReceivedPlayer();
 	if (IsLocalController())
 	{
+		// The view outlives the match, and so does "menus only": a menu still open when the last match went took every key along into this one
+		SetInputMode(FInputModeGameOnly());
 		ServerRequestServerTime(GetWorld()->GetTimeSeconds());
 	}
 }

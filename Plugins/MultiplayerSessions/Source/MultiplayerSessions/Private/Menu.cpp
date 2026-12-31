@@ -159,7 +159,7 @@ void UMenu::OnFindSessions(const TArray<FOnlineSessionSearchResult>& SessionResu
 		return;
 	}
 
-	if (ServerList) ServerList->SetResults(SessionResults);
+	if (ServerList) ServerList->SetResults(SessionResults, bWasSuccessful);
 }
 
 void UMenu::OnJoinSession(EOnJoinSessionCompleteResult::Type Result)

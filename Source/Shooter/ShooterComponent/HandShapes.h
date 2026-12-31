@@ -49,7 +49,7 @@ public:
 	static void At(const FTrack& Track, float Time, FName& From, FName& To, float& Share);
 
 private:
-	struct FShape { int32 Kind = 0; FVector Middle = FVector(8.6, 0., 3.), Half = FVector(1.4, 8., 1.4); float Lean = 0.f, Tilt = 0.f, Roll = 0.f; FVector Thumb = FVector(9., 2.5, 5.); float Curl[4][3] = {}; bool bFixed = false; float Spread = 0.f; };
+	struct FShape { int32 Kind = 0; FVector Middle = FVector(8.6, 0., 3.), Half = FVector(1.4, 8., 1.4); float Lean = 0.f, Tilt = 0.f, Roll = 0.f; FVector Thumb = FVector(9., 2.5, 5.); float Curl[4][3] = {}; bool bFixed = false; float Spread = 0.f, Fans[4] = {}; };
 	struct FHand { FTransform Frame; int32 Hand = INDEX_NONE; int32 Joints[5][3]; FVector Axis[5]; double PalmSign = 1.; };
 	struct FSolved { FQuat Turn[5][3]; };
 	void Refresh(const FReferenceSkeleton& Own);

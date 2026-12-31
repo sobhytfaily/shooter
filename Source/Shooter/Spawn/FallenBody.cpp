@@ -1,4 +1,5 @@
 #include "FallenBody.h"
+#include "Shooter/ShooterComponent/BodyGlove.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -7,6 +8,8 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Shooter/GameState/ShooterGameState.h"
 #include "Shooter/ShooterCharacter.h"
+#include "Shooter/Knife/KnifeComponent.h"
+#include "Shooter/ShooterComponent/Gloves.h"
 #include "Shooter/Spawn/SpawnDrone.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -50,6 +53,7 @@ AFallenBody* AFallenBody::Leave(AShooterCharacter* Soldier)
 		New->Headwear->SetMaterial(0, Hat->GetMaterial(0));
 		New->Headwear->SetWorldTransform(Hat->GetComponentTransform());
 	}
+	if (const UKnifeComponent* Hands = Soldier->GetKnife(); Hands && From->GetSkeletalMeshAsset() != Soldier->GetWholeBody()) FGloves::DressBody(New->Body, Hands->GetSeenGloves(), New->Gloves);
 	return New;
 }
 
@@ -92,5 +96,6 @@ void AFallenBody::Tick(float DeltaTime)
 	}
 	const float Left = 1.f - (Age - LieSeconds) / FadeSeconds;
 	if (Left <= 0.f) { Destroy(); return; }
+	if (Left < 0.6f && Gloves.IsValid()) Gloves->DestroyComponent();
 	for (UMaterialInstanceDynamic* Each : Fading) Each->SetScalarParameterValue(TEXT("Fade"), FMath::SmoothStep(0.f, 1.f, Left));
 }
